@@ -54,7 +54,10 @@
 // is clickable. Exact value mapping goes through the wrapper's own
 // plainFromNormalized/normalizedFromPlain (octavox_params.h) so every UI
 // gesture produces values on the SAME quantized grid the host surface
-// defines (0.01 st pitch steps etc.). Double-click any control = default.
+// defines (0.01 st pitch steps etc.). Double-click a CONTINUOUS control
+// (slider / value field) = its default; the DISCRETE controls (steppers,
+// toggles) step/flip on EVERY click -- a quick same-spot "+" pair is +2,
+// never a reset (the R34.1 hotfix).
 //
 // TELEMETRY: the bottom panel renders the R31 vendor telemetry live:
 // per-voice Hz (derived from id 7's cents-from-C4; the -65535 no-pitch
@@ -100,8 +103,9 @@ public:
     //--- input (from the platform layer's event source) -------------------
     /// Mouse button 1 pressed at view pixel (x, y). Starts a gesture (and
     /// performs the first value change for absolute controls), or fires a
-    /// discrete edit (toggle/stepper), or -- on a detected double-click --
-    /// resets the control to its documented default.
+    /// discrete edit (toggle/stepper -- every click counts; no double-click
+    /// reset), or -- on a detected double-click of a CONTINUOUS control --
+    /// resets it to its documented default.
     void press(int x, int y);
     /// Mouse moved to (x, y) while a gesture is active.
     void dragTo(int x, int y);

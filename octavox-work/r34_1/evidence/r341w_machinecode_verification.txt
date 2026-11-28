@@ -1,0 +1,48 @@
+R34.1-W MACHINE-CODE & STRUCTURAL VERIFICATION (Windows x64 cross-build, zig 0.13.0)
+==================================================================================
+Date (UTC): 2026-11-28 (R34.1 -- the voices-stepper hotfix round)
+
+Method: identical to the R32-W/R33-W/R34-W records (objdump -d/-p on the
+cross-built PE, byte-sequence kernel presence, GUID byte search). The
+R34.1 delta is the editor's press() double-click gate (a UI-layer logic
+change in octavox_minimal_view.cpp) -- the DSP is untouched.
+
+1) FINAL DLL SCAN (objdump -d on the shipped module):
+   PitchLab_Lagrange6_Balanced.vst3: ymm=275 vfmadd=26 cpuid=3 xgetbv=1
+
+   IDENTICAL to the R32-W/R33-W/R34-W records: the hotfix does not
+   disturb the DSP dispatch (ymm 275 = 207 simd_avx2.obj + 68
+   simd_fma.obj; vfmadd 26 = simd_fma.obj only; cpuid 3 + xgetbv 1 =
+   the R24-W explicit Windows detection path).
+
+2) THE HOTFIX TU (octavox_minimal_view.cpp.obj): ymm=0 vfmadd=0
+   (baseline ISA; the change is control flow in the press() handler --
+   the added Ctl-kind gate before the double-click test -- no new
+   instruction class).
+
+3) X11 ABSENCE (the Windows build must reference no X11 symbol):
+   XOpenDisplay/XCreateSimpleWindow/XPutImage occurrences in the final
+   DLL: 0
+
+4) STRUCTURAL CHECKS:
+   format: PE32+ executable for MS Windows 6.00 (DLL), x86-64
+   export: GetPluginFactory (single export, VST3 module contract)
+   imports (12, all system): GDI32.dll, KERNEL32.dll, USER32.dll,
+     ole32.dll + 8 api-ms-win-crt-* -- the same set as R33-W/R34-W
+     (the hotfix adds NO import)
+   GUIDs (byte search, little-endian):
+     processor FUID  6F4E6258-9A31-42E1-8F3C-5A971D2B4E60: FOUND
+     IPitchTelemetry IID D1A60F31-8C4B-4E39-9A67-31D1-8E4F5A21: FOUND
+   moduleinfo.json: byte-identical to the Linux twin (cmp; the
+     host-side moduleinfotool bridge copies the fresh build_r341
+     twin's compile-time factory metadata -- 39 parameters, same
+     FUIDs, same version)
+
+5) HONESTY NOTE (unchanged): no Windows execution in this sandbox (no
+   wine, no PE runner) -- the Windows module is verified by machine
+   code + structure + the byte-identical moduleinfo, while the
+   IDENTICAL editor logic (the same octavox_minimal_view.cpp
+   translation unit, including the hotfix) is executed end-to-end on
+   Linux by the ui suite (11/11 Release + ASan, incl. the new
+   same-spot rapid-click regression pins), the wrapper tests (22/22)
+   and the module integration suite (18/18).

@@ -1,0 +1,80 @@
+R34.1 BUILD ENVIRONMENT RECORD
+==============================
+Date (UTC): 2026-11-28
+Recorded for: PitchLab R34.1 -- the voices-stepper hotfix (the reported
+bug: "a voices + gombja nem mindig reagál, sőt néha visszaáll 1-re a
+számláló" -- the + button sometimes does not respond, and sometimes the
+counter resets to 1).
+
+SOURCE BASELINE
+  branch            : r31-telemetry-demo (AGE-T/Pitchlab) line = the
+                      pushed R34 reconciliation (2bd5a47) + this hotfix
+  source line       : octavox-work/r26/source
+  R34.1 delta       : octavox_minimal_view.cpp/.h (the press() handler:
+                      the double-click default-reset now gates on the
+                      control KIND -- continuous controls only; the
+                      discrete steppers/toggles step/flip on every
+                      click) + octavox_ui_tests.cpp (the same-spot
+                      rapid-click regression pins) + VST3_WRAPPER.md
+                      (the doc line). The DSP core, the parameter
+                      surface, the state blob and the renderer are
+                      UNTOUCHED (the golden frame hash is unchanged:
+                      FNV-1a 0x929df78511dc9220).
+
+ROOT CAUSE (recorded for the report)
+  The pre-hotfix press() applied the double-click -> default-reset to
+  EVERY control kind. On the 18x14 px stepper boxes a fast same-spot
+  "+","+" pair (the normal gesture for +2) had its second click
+  consumed as a double-click on kVoices, performing defaultPlain = 1
+  instead of the step -- so the counter "sometimes does not respond"
+  (the +1 was replaced by a reset to 1) and, from values > 1, "resets
+  to 1". The old UI test deliberately spaced its clicks > 4 px apart
+  ("so the double-click detector stays quiet"), so the real-user
+  gesture was never exercised -- the new pins click the EXACT same
+  pixel.
+
+TOOLCHAINS
+  native            : g++ 14.2.0 (Debian), cmake 4.4.5 via pip
+                      (re-installed after ANOTHER sandbox reset)
+  Windows cross     : Zig 0.13.0 (re-acquired from ziglang.org after
+                      the reset; ~/toolchains/zig-linux-x86_64-0.13.0),
+                      the env-driven wrappers at octavox-work/r24/win-zig/
+                      (ZIG_BIN override; the attrib host-shim needed
+                      chmod +x after the reset)
+  X server          : Xvfb :99 (restarted; the pixel-identity proof +
+                      the UI ASan run need a real X server)
+
+BUILD DIRECTORIES (fresh; no cache reuse)
+  native core       : build_r341 (+ build_r341_asan)
+  vst3 Linux        : build_r341 (+ build_r341_asan, validator built
+                      in-tree)
+  vst3 Windows      : build_win_r341 (twin moduleinfo from build_r341
+                      via OCTAVOX_TWIN_MODULEINFO; the moduleinfotool
+                      host shim planted at <build>/bin/moduleinfotool.exe
+                      -- NOTE for future rounds: the Unix Makefiles
+                      generator invokes bin/moduleinfotool.exe, NOT
+                      bin/Release/moduleinfotool.exe; planting at the
+                      wrong path cost one failed build pass this round)
+
+VERIFICATION (all green; logs in this directory)
+  core suite Release : 126/126 (UI-layer change; the core is untouched
+                       and the run re-confirms it) + ASan/UBSan/LSan
+                       126/126, zero reports
+  wrapper tests      : 22/22 Release + ASan (the 39-param surface, state
+                       v3 -- unchanged by the hotfix)
+  ui tests           : 11/11 Release + ASan, incl. the NEW regression
+                       pins: three same-spot rapid "+" clicks step
+                       1 -> 4 (no reset), a rapid "-" pair steps down,
+                       every rapid click emits its own begin/perform/
+                       end triple, a rapid mute pair flips twice back
+                       to the pre-pair state; the golden frame hash
+                       UNCHANGED (0x929df78511dc9220 -- the hotfix is
+                       behavioural, not visual)
+  module integration : 18/18 Release + ASan/LSan (fresh bundle)
+  validator          : 47/47 (Steinberg VST3 validator, Linux bundle)
+  Windows module     : machine-code + structural record
+                       (r341w_machinecode_verification.txt): ymm=275
+                       vfmadd=26 cpuid=3 xgetbv=1 (identical to
+                       R32-W/R33-W/R34-W), the hotfix TU baseline-ISA,
+                       zero X11 refs, same 12 system-DLL imports,
+                       moduleinfo byte-identical to the fresh Linux twin

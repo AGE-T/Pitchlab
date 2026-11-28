@@ -67,6 +67,7 @@ octavox-work/r26/source/vst3/build_win_r32/
 octavox-work/r32/stage/
 # R34 regenerable build trees + package staging (zip tracked in public/)
 octavox-work/r34/stage/
+octavox-work/r34_1/stage/
 # secrets: session tokens uploaded to upload/ are moved to ~/.secrets and must never be committed
 upload/token.txt
 upload/*_token*

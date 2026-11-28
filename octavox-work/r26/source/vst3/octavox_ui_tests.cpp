@@ -13,7 +13,9 @@
 //      reachable from the layout), the mouse gesture state machine, the
 //      beginEdit/performEdit/endEdit protocol through a MOCK host handler,
 //      exact quantized value mapping (the wrapper's own conversion
-//      functions), double-click default reset, and the R31 telemetry
+//      functions), double-click default reset (the CONTINUOUS controls
+//      only -- the R34.1 hotfix pinned the discrete steppers/toggles to
+//      step/flip on every click), and the R31 telemetry
 //      display values (220 Hz -> id 7 = -300.009 cents, the same pin the
 //      module-integration suite uses; the -65535 sentinel on silence).
 //
@@ -601,6 +603,48 @@ static void caseToggleAndStepper(CaseResult& c) {
     m2.press(419, 77);
     m2.release(419, 77);
     check(c, m2.cachedPlain(kVoices) == 1.0, "voices - clamps at 1");
+
+    // R34.1 regression pin (the reported bug): rapid SAME-SPOT clicks on
+    // the + box are the NORMAL stepper gesture ("+ twice" = +2). The
+    // pre-hotfix code read the second click of a fast pair as a
+    // double-click and performed the DEFAULT (1) instead of the step --
+    // "the + button sometimes does not respond, and the counter resets
+    // to 1". Every click must now step; nothing may reset.
+    MinimalUiModel m5(p, p, "V");
+    m5.tick();
+    check(c, m5.cachedPlain(kVoices) == 1.0, "hotfix baseline voices = 1");
+    const size_t bh = mh.ev.size();
+    m5.press(559, 77);   // the exact same pixel, three times, each within
+    m5.release(559, 77); // the 400 ms window and the 4 px radius of the
+    m5.press(559, 77);   // previous click -- under the old code click 2
+    m5.release(559, 77); // reset to the default 1 and click 3 stepped to 2
+    m5.press(559, 77);
+    m5.release(559, 77);
+    check(c, m5.cachedPlain(kVoices) == 4.0,
+          "same-spot rapid + clicks step 1 -> 4 (no reset)");
+    // And the rapid pair on "-" steps back down, never resets to default.
+    m5.press(419, 77);
+    m5.release(419, 77);
+    m5.press(419, 77);
+    m5.release(419, 77);
+    check(c, m5.cachedPlain(kVoices) == 2.0,
+          "same-spot rapid - clicks step 4 -> 2 (no reset)");
+    // Each click performed exactly one begin/perform/end triple (3 clicks
+    // on + then 2 on - = 5 clicks since the baseline).
+    check(c, mh.ev.size() - bh == 5 * 3,
+          "every rapid click = its own protocol triple");
+    // The mute toggle: a rapid same-spot pair flips TWICE and returns to
+    // the pre-pair state (p's mute is 1 since m's flip above) -- the old
+    // code read click 2 as a double-click and stuck the DEFAULT (0).
+    MinimalUiModel m6(p, p, "V");
+    m6.tick();
+    check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
+    m6.press(24 + 42, 243);
+    m6.release(24 + 42, 243);
+    m6.press(24 + 42, 243);
+    m6.release(24 + 42, 243);
+    check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
+          "rapid mute pair flips twice, back to 1 (no reset stick)");
 
     // Harmony map toggle: ON -> OFF.
     MinimalUiModel m3(p, p, "V");

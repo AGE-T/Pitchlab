@@ -1174,3 +1174,61 @@ untouched.
   the demo page re-checked in the browser (R34 section, zip download
   200 + byte-identical, screenshots loaded, 390px fits, clean
   console); lint clean.
+
+## ROUND 34.1 DELIVERY (2026-11-28) — THE VOICES-STEPPER HOTFIX (user-reported bug) + THE R35 RESEARCH REQUEST ACKNOWLEDGED
+
+**User report:** "A voices + (hozzáadás) gombja nem mindig reagál, sőt
+néha visszaáll 1-re a számláló." — and the R35 research request (a sub
++ bass-harmonics DSP at the chain end; LOVEND/RBASS-class tools).
+
+- **Root cause (editor layer, NOT DSP):** the R33 `press()` applied the
+  double-click -> default-reset to EVERY control kind. On the 18x14 px
+  stepper boxes a fast same-spot "+","+" pair (the NORMAL +2 gesture)
+  had its second click consumed by the double-click detector (same
+  parameter, same pixel, < 400 ms) and performed `defaultPlain(kVoices)
+  = 1` instead of the step — reading as "does not respond" (from 1) or
+  "resets to 1" (from higher). The original UI test deliberately spaced
+  its clicks > 4 px apart "so the double-click detector stays quiet" —
+  the real-user gesture was never exercised; that is how the bug
+  survived the R33 matrix.
+- **The fix:** the double-click reset now gates on the control KIND —
+  CONTINUOUS controls only (absolute sliders, relative value fields);
+  the DISCRETE controls (steppers, toggles) step/flip on EVERY click.
+  Files: octavox_minimal_view.cpp/.h + the doc lines
+  (VST3_WRAPPER.md). The DSP core, the parameter surface, the state
+  blob and the renderer are UNTOUCHED — the golden frame hash is
+  UNCHANGED (FNV-1a 0x929df78511dc9220; the fix is behavioural, not
+  visual).
+- **Regression pins (new, in the ui suite):** three same-spot rapid
+  "+" clicks step 1 -> 4 (no reset); a rapid "-" pair steps down; every
+  rapid click emits its own begin/perform/end triple; a rapid mute pair
+  flips twice back to the pre-pair state.
+- **Verification (all green; logs in octavox-work/r34_1/evidence/):**
+  fresh builds (build_r341 / build_r341_asan / build_win_r341) after
+  ANOTHER sandbox reset (cmake via pip re-installed, Zig 0.13.0
+  re-acquired, Xvfb restarted, the attrib shim chmod +x again):
+  core 126/126 Release AND ASan/UBSan/LSan · wrapper 22/22 Release +
+  ASan · ui 11/11 Release + ASan (incl. the new pins) · module
+  integration 18/18 Release + ASan/LSan · validator 47/47 · Windows
+  machine-code record IDENTICAL to R34-W (ymm=275 vfmadd=26 cpuid=3
+  xgetbv=1; the hotfix TU baseline-ISA; moduleinfo byte-identical to
+  the fresh twin). One build-process note recorded: the Unix Makefiles
+  generator invokes `<build>/bin/moduleinfotool.exe`, NOT
+  `bin/Release/` — planting the host shim at the wrong path cost one
+  failed pass.
+- **Deliverables:** the R34 zip REBUILT with the hotfix on both
+  platforms (public/PitchLab_R34_Stereo_Width_VST3.zip, now 37 files;
+  SHA-256 37e93842735bd5bf116d4aeb91ec48822326496b26a8552000f82153e5070fb5
+  + the updated sidecar) · the report's §7 R34.1 addendum
+  (OCTAVOX_R34_STEREO_WIDTH.md) · the web R34 section updated (hotfix
+  meta row, card title/description/badges) · the R34.1 evidence set (8
+  records).
+- **R35 research (the second request):** the options research for the
+  sub + bass-harmonics stage delivered as
+  OCTAVOX_R35_SUB_BASS_RESEARCH.md (root + the web page R35 section) —
+  the pitch-tracked sub-octave divider, the harmonic-synthesis family
+  (saw/square AddSub-style, RBASS-class multiband harmonic excitation),
+  the LOVEND-class sub-regeneration approach, and the decision record;
+  implementation awaits the user's pick (the R34 two-phase pattern).
+- **Process:** everything on the r31-telemetry-demo branch line; main
+  untouched.

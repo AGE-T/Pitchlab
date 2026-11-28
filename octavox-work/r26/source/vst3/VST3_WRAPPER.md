@@ -447,8 +447,11 @@ in the top panel; per-voice transpose fields (relative drags), gain bars,
 delay fields and mute buttons in the voice panel; the header bypass LED is
 clickable. Every gesture maps through the wrapper's own
 `normalizedFromPlain`/`plainFromNormalized` — UI edits land on the exact
-quantized grid the host surface defines. Double-click any control = its
-documented default. The edit protocol is `beginEdit` →
+quantized grid the host surface defines. Double-click a CONTINUOUS control
+(slider / value field) = its documented default; the DISCRETE controls
+(steppers, toggles) step/flip on EVERY click -- a rapid same-spot "+" pair
+is +2, never a reset (the R34.1 hotfix for the reported voices bug). The
+edit protocol is `beginEdit` →
 `setParamNormalized` + `performEdit` (per change) → `endEdit` through the
 public `EditController` API — verified by the mock-handler protocol test.
 

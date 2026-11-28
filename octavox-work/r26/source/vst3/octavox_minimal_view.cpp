@@ -258,7 +258,17 @@ void MinimalUiModel::press(int x, int y) {
     const Ctl c = hitTest(x, y, &param, &map);
     if (c == Ctl::Miss) return;
 
-    const bool dbl = isDoubleClick(x, y, param);
+    // Double-click = the documented default, for the CONTINUOUS controls
+    // ONLY (the absolute sliders and the relative value fields -- the idiom
+    // belongs to dragged values). The steppers and toggles are DISCRETE
+    // controls: every click is a deliberate step or flip, and a quick
+    // same-spot pair is the NORMAL gesture ("+ twice" = +2). The former
+    // blanket reset read the second click of a fast "+" pair as a
+    // double-click on the same 18x14 box and performed defaultPlain
+    // (= 1) instead of the step -- the reported voices bug ("the + button
+    // sometimes does not respond, and sometimes the counter resets to 1").
+    const bool dbl = (c == Ctl::SliderAbs || c == Ctl::ValueRel) &&
+                    isDoubleClick(x, y, param);
     // Record this click for the next double-click check (after the test).
     lastClickNs_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
@@ -267,7 +277,7 @@ void MinimalUiModel::press(int x, int y) {
     lastClickY_ = y;
     lastClickParam_ = param;
 
-    // Double-click any control = its documented default.
+    // Double-click on a CONTINUOUS control = its documented default.
     if (dbl) {
         discreteEdit(param, paramSpec(param).defaultPlain);
         return;

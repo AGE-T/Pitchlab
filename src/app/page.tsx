@@ -110,6 +110,11 @@ const R34_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R34_STEREO_WIDTH.md")
 const R34_RESEARCH =
   "/home/z/my-project/OCTAVOX_R34_STEREO_WIDTH_RESEARCH.md";
 const R34_RESEARCH_LOCAL = path.join(process.cwd(), "OCTAVOX_R34_STEREO_WIDTH_RESEARCH.md");
+// R35 Part A: the sub + bass-harmonics options research (pending round —
+// implementation awaits the user's pick).
+const R35_RESEARCH =
+  "/home/z/my-project/OCTAVOX_R35_SUB_BASS_RESEARCH.md";
+const R35_RESEARCH_LOCAL = path.join(process.cwd(), "OCTAVOX_R35_SUB_BASS_RESEARCH.md");
 const R33_REPORT =
   "/home/z/my-project/OCTAVOX_R33_MINIMAL_UI.md";
 const R33_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R33_MINIMAL_UI.md");
@@ -173,6 +178,7 @@ function readFirstExisting(paths: string[]): string | null {
 function readMarkdown(): string {
   const r34Report = readFirstExisting([R34_REPORT, R34_REPORT_LOCAL]);
   const r34Research = readFirstExisting([R34_RESEARCH, R34_RESEARCH_LOCAL]);
+  const r35Research = readFirstExisting([R35_RESEARCH, R35_RESEARCH_LOCAL]);
   const r33Report = readFirstExisting([R33_REPORT, R33_REPORT_LOCAL]);
   const r32Report = readFirstExisting([R32_REPORT, R32_REPORT_LOCAL]);
   const r31Report = readFirstExisting([R31_REPORT, R31_REPORT_LOCAL]);
@@ -199,6 +205,13 @@ function readMarkdown(): string {
       "\n\n---\n\n" +
         r34Research
           .replace(/^# /m, "## ") // demote the research record H1
+          .trim(),
+    );
+  if (r35Research)
+    parts.push(
+      "\n\n---\n\n" +
+        r35Research
+          .replace(/^# /m, "## ") // demote the R35 research H1 (pending round)
           .trim(),
     );
   if (r33Report)

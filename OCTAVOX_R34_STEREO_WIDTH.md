@@ -192,3 +192,47 @@ in the test), the suite re-run green. Product code was not affected.
   verified only (no PE execution in this sandbox; the identical stage
   logic is executed end-to-end on Linux).
 * Not a DAW compatibility claim.
+
+---
+
+## 7. R34.1 ADDENDUM — the voices-stepper hotfix (same day, user-reported)
+
+**The report:** "the voices + button sometimes does not respond, and
+sometimes the counter resets to 1."
+
+**Root cause (editor layer, not DSP):** the R33 `press()` handler
+applied the double-click → default-reset to EVERY control kind. On the
+18×14 px stepper boxes a fast same-spot "+","+" pair — the normal
+gesture for +2 — had its second click consumed by the double-click
+detector (same parameter, same pixel, within 400 ms) and performed
+`defaultPlain(kVoices) = 1` instead of the step. From 1 that reads as
+"did not respond" (1 → 2 → reset to 1); from higher values it reads as
+"resets to 1". The original UI test deliberately spaced its clicks
+> 4 px apart "so the double-click detector stays quiet" — the real-user
+gesture was never exercised, which is how the bug survived the R33
+verification matrix.
+
+**The fix:** the double-click default-reset now gates on the control
+KIND — it applies to the CONTINUOUS controls only (the absolute sliders
+and the relative value fields, where the idiom belongs). The DISCRETE
+controls (steppers, toggles) step/flip on EVERY click: a rapid
+same-spot "+" pair is +2, never a reset. The mute/bypass toggles and
+the Harmony Map toggle get the same correction (a rapid pair flips
+twice, returning to the pre-pair state).
+
+**Verification (all green; logs in `octavox-work/r34_1/evidence/`):**
+fresh builds (build_r341 / build_r341_asan / build_win_r341), core
+126/126 Release AND ASan/UBSan/LSan (re-run; the core is untouched),
+wrapper 22/22 Release + ASan, ui 11/11 Release + ASan — including the
+NEW regression pins (three same-spot rapid "+" clicks step 1 → 4 with
+no reset; a rapid "−" pair steps down; every rapid click emits its own
+begin/perform/end triple; a rapid mute pair flips twice) — module
+integration 18/18 Release + ASan/LSan, validator 47/47, and the Windows
+cross-build machine-code record IDENTICAL to R34-W (ymm=275 vfmadd=26
+cpuid=3 xgetbv=1; the hotfix TU baseline-ISA; moduleinfo byte-identical
+to the fresh Linux twin). The golden full-frame hash is UNCHANGED
+(FNV-1a 0x929df78511dc9220): the fix is behavioural, not visual.
+
+**The package** (`public/PitchLab_R34_Stereo_Width_VST3.zip`, 37 files)
+is rebuilt with the hotfix on both platforms; the SHA-256 sidecar is
+updated.
