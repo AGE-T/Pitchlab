@@ -1161,5 +1161,16 @@ untouched.
   exposed (future work; the law extends trivially); macOS not implemented;
   Windows machine-code verified only; not a DAW compatibility claim.
 - **Process:** everything on the r31-telemetry-demo branch line (the
-  push-first sandbox strategy — the local worktree carries the delta;
-  push pending at write time, to be completed in this session).
+  push-first sandbox strategy — the local worktree carries the delta).
+  PUSH COMPLETED: `62f642b` (parent `4aae128`) on r31-telemetry-demo,
+  2026-11-28 13:30 UTC — 38 files (18 A + 20 M, ZERO deletions; the
+  .gitignore gained `octavox-work/r34/stage/`; no upload/ content on
+  the branch). Reconciled in the reconnected session after ANOTHER
+  sandbox reset (token re-secured from the user's re-upload to
+  ~/.secrets, credentials + remote re-added; the push had already
+  landed in the lost-context session): re-verified 5511/5511 blobs
+  BIT-EXACT vs the worktree + the vst3sdk gitlink (cc2adc90)
+  consistent remote/snapshot/local; remote main `42757e7a` UNTOUCHED;
+  the demo page re-checked in the browser (R34 section, zip download
+  200 + byte-identical, screenshots loaded, 390px fits, clean
+  console); lint clean.
