@@ -330,8 +330,8 @@ void caseComponentInit(CaseResult& c) {
     check(c, inBuses == 1 && outBuses == 1,
           "expected symmetric single Main audio buses");
     // the parameter surface is published at initialization (host contract)
-    check(c, g_edit->getParameterCount() == 39,
-          "getParameterCount() != 39 on the loaded instance after initialize");
+    check(c, g_edit->getParameterCount() == 49,
+          "getParameterCount() != 49 on the loaded instance after initialize");
     addValue(c, "parameter_count", (double)g_edit->getParameterCount());
     c.pass = c.note.empty();
 }
@@ -982,8 +982,8 @@ void caseMinimalEditorSurface(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize failed");
     addValue(c, "view_width", (double)(vr.right - vr.left));
     addValue(c, "view_height", (double)(vr.bottom - vr.top));
-    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 416,
-          "expected the fixed 784x416 editor size");
+    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 520,
+          "expected the fixed 784x520 editor size (the R35 re-pin)");
 #if defined(__linux__)
     check(c, view->isPlatformTypeSupported("X11EmbedWindowID") == kResultTrue,
           "X11EmbedWindowID must be supported");
@@ -1045,14 +1045,14 @@ void caseMinimalEditorSurface(CaseResult& c) {
                         if (children) XFree(children);
                     }
                     if (child) {
-                        XImage* img = XGetImage(dpy, child, 0, 0, 784, 416,
+                        XImage* img = XGetImage(dpy, child, 0, 0, 784, 520,
                                                 AllPlanes, ZPixmap);
                         if (img && img->data) {
                             size_t panel = 0, accent = 0, bg = 0;
                             const uint32_t* px =
                                 reinterpret_cast<const uint32_t*>(img->data);
                             for (size_t i = 0;
-                                 i < 784u * 416u && i < (size_t)(img->bytes_per_line / 4) * 416u;
+                                 i < 784u * 520u && i < (size_t)(img->bytes_per_line / 4) * 520u;
                                  ++i) {
                                 const uint32_t v = px[i] & 0xFFFFFFu;
                                 if (v == 0x1C1F24u) ++panel;
@@ -1263,6 +1263,114 @@ void caseStereoWidth(CaseResult& c) {
     c.pass = c.note.empty();
 }
 
+// R35: the Low End parameters drive the chain-end stage through the SHIPPED
+// module (a real IParameterChanges queue): with the sub section enabled and
+// an 82.41 Hz (bass low E, above the detector's 60 Hz floor) dual-mono
+// input, (a) the output differs from the default run and the DIFFERENCE
+// signal's dominant frequency is the sub octave f0/2 (a hysteresis-banded
+// excursion count on the steady window -- plain zero-crossings would count
+// float-rounding flips near the sine's own zero crossings), (b) the sub is
+// mono-centered (dual-mono in stays bitwise dual-mono out), and (c) the
+// engine's bypass gates the stage OFF (bypass + sub-on is bit-identical to
+// bypass-only).
+void caseLowEndModule(CaseResult& c) {
+    if (!g_audio) { c.note = "no processor"; return; }
+    using octavox::vst3wrap::ParamId;
+    using octavox::vst3wrap::normalizedFromPlain;
+    const int N = 96000;  // 2 s; the steady window = the last 1 s
+    const double sr = 48000.0, f0 = 82.41;
+    std::vector<float> inL(N);
+    {
+        double ph = 0.0;
+        const double inc = 2.0 * 3.14159265358979323846 * f0 / sr;
+        for (int i = 0; i < N; ++i) {
+            inL[i] = static_cast<float>(0.5 * std::sin(ph));
+            ph += inc;
+        }
+    }
+
+    auto runModule = [&](std::vector<float>& oL, std::vector<float>& oR,
+                         bool subOn, bool bypass) {
+        check(c, setupLoadedInstance(Setup{}, 2), "activation failed");
+        ParameterChanges ch;
+        if (subOn) {
+            addEvent(ch, ParamId::kSubEnable, 0,
+                     normalizedFromPlain(ParamId::kSubEnable, 1.0));
+            addEvent(ch, ParamId::kSubLevel, 0,
+                     normalizedFromPlain(ParamId::kSubLevel, 0.0));
+        }
+        // Self-contained case hygiene: the bypass state is pinned
+        // EXPLICITLY on every run (an earlier case may have left the shared
+        // instance bypassed -- the surface mirror persists across the
+        // suspend/activate cycles).
+        addEvent(ch, ParamId::kBypass, 0,
+                 normalizedFromPlain(ParamId::kBypass, bypass ? 1.0 : 0.0));
+        for (int off = 0; off < N; off += 3000) {
+            const int n = std::min(3000, N - off);
+            float* inP[2] = {inL.data() + off, inL.data() + off};  // dual-mono
+            float* outP[2] = {oL.data() + off, oR.data() + off};
+            driveLoaded(inP, outP, 2, n, off == 0 ? &ch : nullptr);
+        }
+        teardownLoadedInstance();
+    };
+
+    // (a) the default (sub off) reference run + the sub-on run.
+    std::vector<float> rL(N), rR(N), sL(N), sR(N);
+    runModule(rL, rR, false, false);
+    runModule(sL, sR, true, false);
+
+    long diffAfterSettle = 0;
+    double peakDiff = 0.0;
+    for (int i = 48000; i < N; ++i) {
+        const double d = (double)sL[i] - (double)rL[i];
+        if (d != 0.0) ++diffAfterSettle;
+        peakDiff = std::max(peakDiff, std::fabs(d));
+    }
+    addValue(c, "diff_samples_after_settle", (double)diffAfterSettle);
+    addValue(c, "diff_peak_amplitude", peakDiff);
+    check(c, diffAfterSettle > 24000 && peakDiff > 0.02,
+          "the sub section generated through the module's queue");
+    // The difference signal's dominant frequency = f0/2.
+    {
+        const double h = 0.01;  // the hysteresis band
+        int crossings = 0;
+        int state = 0;  // 0 = inside the band, +1/-1 = the last excursion
+        for (int i = 48000; i < N; ++i) {
+            const double d = (double)sL[i] - (double)rL[i];
+            if (state == 0) {
+                if (d > h) { state = 1; ++crossings; }
+                else if (d < -h) { state = -1; ++crossings; }
+            } else if (state == 1 && d < -h) {
+                state = -1;
+                ++crossings;
+            } else if (state == -1 && d > h) {
+                state = 1;
+                ++crossings;
+            }
+        }
+        const double hz = crossings / 2.0;  // 1 s window: 2 excursions/cycle
+        addValue(c, "sub_dominant_hz", hz);
+        check(c, std::fabs(hz - f0 / 2.0) < 3.0,
+              "the generated layer is the sub octave (dominant ~= 41.2 Hz)");
+    }
+    // (b) mono-center: dual-mono in stays bitwise dual-mono out (the sub is
+    // added identically into L and R).
+    long nonMono = 0;
+    for (int i = 48000; i < N; ++i)
+        if (sL[i] != sR[i]) ++nonMono;
+    addValue(c, "nonmono_samples_after_settle", (double)nonMono);
+    check(c, nonMono == 0, "the sub is mono-centered (dual-mono preserved)");
+    // (c) bypass gates the stage: bypass+sub-on == bypass-only, bitwise.
+    std::vector<float> bL(N), bR(N), cL(N), cR(N);
+    runModule(bL, bR, true, true);
+    runModule(cL, cR, false, true);
+    const bool bitBypass = bitIdentical(bL.data(), cL.data(), N) &&
+                           bitIdentical(bR.data(), cR.data(), N);
+    addValue(c, "bypass_lowend_gate_bitexact", bitBypass ? 1.0 : 0.0);
+    check(c, bitBypass, "low-end stage active during bypass (module)");
+    c.pass = c.note.empty();
+}
+
 void caseTerminateUnload(CaseResult& c) {
     if (!g_component) { c.note = "no component"; return; }
     check(c, g_component->terminate() == kResultOk, "terminate failed");
@@ -1421,6 +1529,11 @@ int main(int argc, char** argv) {
     {
         CaseResult c{"stereo_width_module"};
         caseStereoWidth(c);
+        pushCase(R, std::move(c));
+    }
+    {
+        CaseResult c{"low_end_module"};
+        caseLowEndModule(c);
         pushCase(R, std::move(c));
     }
     {

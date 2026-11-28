@@ -43,6 +43,16 @@ using octavox::vst3wrap::kPitch;
 using octavox::vst3wrap::kVoices;
 using octavox::vst3wrap::kWetDry;
 using octavox::vst3wrap::kStereoWidth;
+using octavox::vst3wrap::kSubEnable;
+using octavox::vst3wrap::kSubLevel;
+using octavox::vst3wrap::kSubOctaves;
+using octavox::vst3wrap::kSubRangeLo;
+using octavox::vst3wrap::kSubRangeHi;
+using octavox::vst3wrap::kHarmEnable;
+using octavox::vst3wrap::kHarmLevel;
+using octavox::vst3wrap::kHarmShape;
+using octavox::vst3wrap::kLowDuck;
+using octavox::vst3wrap::kLowXover;
 using octavox::vst3wrap::normalizedFromPlain;
 using octavox::vst3wrap::plainFromNormalized;
 using octavox::vst3wrap::voiceDelayId;
@@ -241,6 +251,19 @@ int main(int argc, char** argv) {
         addParam(kFeedback, 0.18);
         addParam(kWetDry, 1.0);
         addParam(kStereoWidth, 0.60);  // R34: the width knob mid-travel
+        // R35: the Low End demo state -- the sub ON at +2 dB riding the
+        // 110 Hz input's octave below, the harmonics ON with a 1/n-ish
+        // shape and a moderate low duck (the "small speaker" mix).
+        addParam(kSubEnable, 1.0);
+        addParam(kSubLevel, 2.0);
+        addParam(kSubOctaves, 1.0);
+        addParam(kSubRangeLo, 20.0);
+        addParam(kSubRangeHi, 60.0);
+        addParam(kHarmEnable, 1.0);
+        addParam(kHarmLevel, 0.0);
+        addParam(kHarmShape, 0.35);
+        addParam(kLowDuck, 0.45);
+        addParam(kLowXover, 100.0);
         addParam(voiceOffsetId(1), 7.0);    // V2: a fifth above (spread slot)
         addParam(voiceOffsetId(2), -5.0);   // V3: a fourth below
         addParam(voiceOffsetId(3), 12.0);   // V4: an octave above

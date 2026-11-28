@@ -16,6 +16,7 @@
 
 #include <climits>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace octavox {
@@ -330,6 +331,48 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         surface_.stereoWidth = plain;
         engine_.setStereoWidth(plain);
         return;
+    // -- R35: the Low End section (ids 39..48; one surface field each,
+    // then the rebuilt LowEndParams block goes to the core's stage) -----
+    case ParamId::kSubEnable:
+        surface_.subEnable = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kSubLevel:
+        surface_.subLevelDb = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kSubOctaves:
+        surface_.subOctaves = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kSubRangeLo:
+        surface_.subRangeLoHz = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kSubRangeHi:
+        surface_.subRangeHiHz = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kHarmEnable:
+        surface_.harmEnable = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kHarmLevel:
+        surface_.harmLevelDb = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kHarmShape:
+        surface_.harmShape = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kLowDuck:
+        surface_.lowDuck = plain;
+        applyLowEndToEngine();
+        return;
+    case ParamId::kLowXover:
+        surface_.lowXoverHz = plain;
+        applyLowEndToEngine();
+        return;
     default: break;
     }
     const uint32_t rel = id - static_cast<uint32_t>(ParamId::kVoiceOffsetBase);
@@ -356,6 +399,25 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
     }
 }
 
+void OctavoxNativeProcessor::applyLowEndToEngine() {
+    // R35: the Low End block is rebuilt from the surface mirror and pushed
+    // to the core's chain-end stage (one setParams call; the stage's own
+    // setters are the control path). The surface fields were clamped by
+    // plainFromNormalized at entry, and the core clamps defensively too.
+    LowEndParams p;
+    p.subOn = surface_.subEnable >= 0.5;
+    p.subLevelDb = surface_.subLevelDb;
+    p.subOctaves = (surface_.subOctaves >= 1.5) ? 2 : 1;
+    p.subRangeLoHz = surface_.subRangeLoHz;
+    p.subRangeHiHz = surface_.subRangeHiHz;
+    p.harmOn = surface_.harmEnable >= 0.5;
+    p.harmLevelDb = surface_.harmLevelDb;
+    p.harmShape = surface_.harmShape;
+    p.lowDuck = surface_.lowDuck;
+    p.crossoverHz = surface_.lowXoverHz;
+    engine_.setLowEnd(p);
+}
+
 void OctavoxNativeProcessor::applyFullSurface() {
     // Canonical order (mirrored by the wrapper test's hand-driven
     // reference): spread -> ratio -> per-voice overrides -> gains -> mutes
@@ -376,6 +438,7 @@ void OctavoxNativeProcessor::applyFullSurface() {
     engine_.setFeedback(surface_.feedback);
     engine_.setWetDry(surface_.wetDry);
     engine_.setStereoWidth(surface_.stereoWidth);  // R34
+    applyLowEndToEngine();                          // R35
     engine_.setBypass(surface_.bypass >= 0.5);
 }
 

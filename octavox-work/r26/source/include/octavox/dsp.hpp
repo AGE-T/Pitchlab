@@ -312,6 +312,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "octavox/low_end.hpp"      // R35: LowEndParams/LowEndStage (chain end)
 #include "octavox/pitch_control.hpp"  // R31: ControlState (telemetry observers)
 #include "octavox/simd.hpp"
 
@@ -675,6 +676,19 @@ public:
     /// plugin does nothing), slewing out/in click-free.
     void setStereoWidth(double w);
 
+    /// R35 (16.5.0): the chain-end LOW-END stage -- a pitch-tracked sub
+    /// sine (Option B) + a pitch-tracked bass-harmonic bank (Option E) in
+    /// the Option-G arrangement, driven by the reference engine's R31
+    /// telemetry (trackedHz/lastControlState, read once per block at the
+    /// BLOCK START -- pure feed-forward; see include/octavox/low_end.hpp
+    /// + the R35 research record). DEFAULT: both sections off + duck 0 =
+    /// BIT-NEUTRAL (process() of the stage is a byte-exact no-op; the
+    /// pre-R35 output, the r15 reference hashes and the whole pre-R35
+    /// matrix are unchanged). The stage runs BEFORE the R34 width stage
+    /// (the injected layers are mono-centered and ride the width stage's
+    /// exact mid path). The engine's own bypass gates this stage off too.
+    void setLowEnd(const LowEndParams& p);
+
     bool ready() const;
     int channels() const;
     int latencySamples() const;
@@ -692,6 +706,21 @@ public:
     /// The smoothed input correlation the width stage currently uses
     /// (0.0 while never activated). Diagnostics only.
     double stereoWidthCorrelation() const;
+
+    // -- R35: low-end stage diagnostics (tests/reports only; the stage
+    // itself is documented in octavox/low_end.hpp) ------------------------
+    /// The stage's current (slewed) sub gate in [0,1] (0 while inert).
+    double lowEndSubGate() const;
+    /// The stage's current (slewed) harmonics gate in [0,1].
+    double lowEndHarmGate() const;
+    /// The sub frequency currently generating (0 = gated off/unlocked).
+    double lowEndSubHz() const;
+    /// The tracked f0 the harmonics currently generate from (0 = off).
+    double lowEndHarmHz() const;
+    /// The key-band envelope the generated layers currently ride.
+    double lowEndEnvelope() const;
+    /// The effective duck currently applied (duck * harmGate).
+    double lowEndDuckEffective() const;
 
     // -- R31: telemetry observers, delegated to channel 0 (the reference
     // engine; per-voice DSP state stays per-channel via voiceStats()).

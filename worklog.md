@@ -1232,3 +1232,87 @@ néha visszaáll 1-re a számláló." — and the R35 research request (a sub
   implementation awaits the user's pick (the R34 two-phase pattern).
 - **Process:** everything on the r31-telemetry-demo branch line; main
   untouched.
+
+## ROUND 35 DELIVERY (2026-11-28) — THE LOW END STAGE (SUB + BASS HARMONICS)
+
+**User mandate:** "A láncba kellene egy sub, és egy bass harmonikusokat
+generáló dsp. Erre tudnál keresni megoldást? LOVEND, RBASS vst-k
+használnak ilyet, azt hiszem." — Part A (the options research) delivered
+in the R34.1 session; this round is Part B: "az ajánlottat választom,
+mehet az implementáció és a vst build" (the approved recommendation:
+Option B, the pitch-tracked sub sine + Option E, the pitch-tracked
+harmonic bank, in the Option-G arrangement).
+
+- **The core stage (16.5.0):** `include/octavox/low_end.hpp` +
+  `src/low_end.cpp` — `LowEndStage` at the chain end BEFORE the R34 width
+  stage (engines -> wet/dry -> LOW END -> width -> out; the generated
+  layers are mono-centered and ride the width stage's exact mid path).
+  SUB: phi += 2*pi*(f0/2^octaves)/fs, riding the key-band envelope
+  (LP2 at the crossover, 5 ms attack / 100 ms release), gated by the
+  confidence gate (periodicity >= 0.80 with the R23 100 ms hold) + the
+  range gate (default 20..60 Hz) + the level gate (exact zero after
+  input silence). HARMONICS: sum_{n=2..6} g_n*sin(n*theta),
+  g_n = lerp(1/n, 1, shape) RMS-normalised, HP2 above the crossover,
+  Goertzel phase re-seed on gate (re)open. LOW DUCK: a PHASE-EXACT
+  complementary one-pole pair per channel ((1-dg)*y + dg*HP1(y) twice —
+  LP1+HP1 == x sample-exactly). The f0/conf source is read once per
+  block at the BLOCK START from the reference engine's R31 observers —
+  exactly the telemetry's id-7 law + the id-11 ingredient; zero new
+  analysis on the golden path. DEFAULT: both sections off + duck 0 =
+  BIT-NEUTRAL (byte-exact no-op).
+- **The wrapper surface:** 49 parameters (ids 39..48 appended: Sub
+  Enable/Level/Octaves(1|2)/Range-Lo/Range-Hi, Harmonics
+  Enable/Level/Shape, Low Duck, Low Crossover — the "Low End" unit);
+  state blob v4 (544 bytes; v3/v2/v1 restore bit-neutrally, gated by the
+  new state_v4_backcompat case); the editor's LOW END panel (rows C/D)
+  — the view grew 784x416 -> 784x520 (the documented re-pin; the golden
+  frame re-pinned to 0xea44928190814605; every control reachable incl.
+  the two-value octaves toggle that flips 1|2 per click, never a reset).
+- **Two implementation truths the gates forced (kept as documentation):
+  (1) the LOW DUCK must be phase-exact — the first implementation
+  subtracted a 2nd-order Butterworth LP and the missing-fundamental gate
+  caught it (0.7% reduction: an LP2 rotates the band ~64 deg at 0.7*fc,
+  so x - LP2(x) does not cancel in-phase; the one-pole pair delivers
+  68%); (2) the octave switch must let the sub's phase accumulator run
+  through the gate dip — a phase re-zero at a still-open gate was a
+  one-sample click (0.27 vs the 0.007 steady slope) the
+  octave-switch gate caught.** Both documented in the delivery record +
+  VST3_WRAPPER.md §4b.
+- **Verification (all green; logs in octavox-work/r35/evidence/):** core
+  138/138 Release AND ASan/UBSan/LSan (the 126 pre-R35 cases unchanged —
+  the four r15 reference hashes intact — + the 12 new r35 gates:
+  bit-neutral default, sub purity 25.6x dominance, the range gate, the
+  envelope law + exact-zero-after-silence, the harmonic-only anti-IMD
+  gate (the 1/n series, non-harmonic residue 95x down), the
+  missing-fundamental proxy (duck 100%: the fundamental at 32% while the
+  output stays periodic at f0, autocorr 0.9999), the onset latency
+  62.5 ms (within the documented 250 ms), mono-center through width 0
+  and 1, scripted determinism (bit-identical reruns), RT
+  allocation-freedom, bypass gating, the click-free octave switch) ·
+  wrapper 22/22 (49-param surface, v4/v3/v2 back-compat) · ui 12/12
+  (the new low_end_controls case + the re-pinned coordinates + golden) ·
+  module integration 19/19 (the new low_end_module case on the SHIPPED
+  .so: the sub octave 41.5 Hz measured through a real parameter queue,
+  mono-center, bypass gate bit-exact — NOTE: the case pins kBypass
+  explicitly on every run; an earlier case leaves the shared instance
+  bypassed and the surface persists across suspend/activate) · validator
+  47/47 · Windows cross-build machine-code record IDENTICAL to
+  R32-W/R33-W/R34-W (ymm=275 vfmadd=26 cpuid=3 xgetbv=1; zero X11
+  refs; the same 12 system-DLL imports; moduleinfo byte-identical to
+  the fresh Linux twin). ANOTHER sandbox reset mid-round (cmake/zig/Xvfb
+  + the fresh build dirs lost) — all re-acquired and rebuilt.
+- **Deliverables:** public/PitchLab_R35_LowEnd_VST3.zip (36 files:
+  Linux + Windows bundles + PDB + README + the research + delivery
+  records + the evidence set + the two real-render screenshots; SHA-256
+  5de9a6e0a0cf628d9dcf7699c6d99c8613b42c3f04cb8e68e689765ea9f97b2e) ·
+  OCTAVOX_R35_SUB_BASS.md (the delivery record; root + the zip) · the
+  research record §7 updated to "Part B DELIVERED" · VST3_WRAPPER.md
+  (the 49-param table, the v4 layout, the §4b R35 note) · the web R35
+  section (meta + hero + the R35 card + the R35 screenshots; layout.tsx
+  title/description) · browser-verified (desktop 1280 + mobile 390, the
+  zip download byte-identical, images 200, console clean, lint clean).
+- **PUSH PENDING:** the sandbox reset again deleted the GitHub token +
+  credentials + the remote URL. The R35 commit (source + docs + web +
+  worklog) is prepared locally on the r31-telemetry-demo line; awaiting
+  the token re-upload to push (the standing push-first procedure). Main
+  remains untouched.

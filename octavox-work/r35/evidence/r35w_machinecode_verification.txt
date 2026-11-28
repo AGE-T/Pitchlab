@@ -1,0 +1,42 @@
+R35 WINDOWS CROSS-BUILD MACHINE-CODE VERIFICATION RECORD
+Date (UTC): 2026-11-28
+Toolchain: Zig 0.13.0 (x86_64-windows-gnu; re-acquired after ANOTHER sandbox reset)
+
+WINDOWS MODULE (build_win_r35):
+  ymm register uses (objdump -d) : 275
+  vfmadd uses (objdump -d)       : 26
+  cpuid uses (objdump -d)        : 3
+  xgetbv uses (objdump -d)       : 1
+  X11 refs (XOpenDisplay): 0
+  size                  : 688128
+
+DLL IMPORTS:
+GDI32.dll
+KERNEL32.dll
+USER32.dll
+api-ms-win-crt-environment-l1-1-0.dll
+api-ms-win-crt-heap-l1-1-0.dll
+api-ms-win-crt-math-l1-1-0.dll
+api-ms-win-crt-private-l1-1-0.dll
+api-ms-win-crt-runtime-l1-1-0.dll
+api-ms-win-crt-stdio-l1-1-0.dll
+api-ms-win-crt-string-l1-1-0.dll
+api-ms-win-crt-time-l1-1-0.dll
+ole32.dll
+
+MODULEINFO TWIN CHECK:
+  moduleinfo.json byte-identical to the fresh Linux twin: YES
+
+LINUX TWIN (build_r35_vst3, the same sources):
+  ymm uses    : 230
+  vfmadd uses : 11
+  cpuid uses  : 13
+  xgetbv uses : 1
+  X11 refs    : 1
+  size        : 503536
+
+Comparison vs the R34.1 record (ymm=275 vfmadd=26 cpuid=3 xgetbv=1):
+the counts move with the R35 code addition (the low-end stage's baseline-
+ISA TU); the structure is unchanged: cpuid+xgetbv present (the R24
+capability layer), zero X11 refs on Windows, the same 12 system-DLL
+imports, moduleinfo byte-identical to the fresh Linux twin.

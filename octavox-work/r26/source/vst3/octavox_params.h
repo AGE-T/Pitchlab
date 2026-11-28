@@ -59,10 +59,11 @@ namespace vst3wrap {
 
 /// The core's default max_voices (Config::max_voices == 8).
 constexpr int kMaxVoices = 8;
-/// Total exposed parameters: 6 global + 4 per voice * 8 voices + 1 (R34).
-constexpr int kNumParams = 39;
+/// Total exposed parameters: 6 global + 4 per voice * 8 voices + 1 (R34)
+/// + 10 (R35: the Low End section -- sub + harmonics + duck + crossover).
+constexpr int kNumParams = 49;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (39 here), so 64 can never bind (documented).
+/// per parameter id (49 here), so 64 can never bind (documented).
 constexpr int kMaxQueues = 64;
 
 //--------------------------------------------------------------------------
@@ -90,7 +91,24 @@ enum ParamId : uint32_t {
     /// pre-R34 ids (0..37) are unchanged (DAW automation compatibility).
     /// Distinct from the Harmony Map (id 3), which is the musical
     /// per-voice interval switch, NOT stereo widening.
-    kStereoWidth = 38
+    kStereoWidth = 38,
+
+    // -- R35: the Low End section (ids 39..48; see the R35 research record
+    // -- the pitch-tracked sub sine (Option B) + the pitch-tracked bass-
+    // harmonic bank (Option E) in the Option-G arrangement, driven by the
+    // existing R31 telemetry). All ids APPENDED: every pre-R35 id (0..38)
+    // is unchanged (DAW automation compatibility). Defaults keep BOTH
+    // sections off and the duck at 0 = the stage is BIT-NEUTRAL.
+    kSubEnable = 39,   ///< bool: the sub section (default off)
+    kSubLevel = 40,    ///< dB [-24,+12] vs the key-band envelope (default 0)
+    kSubOctaves = 41,  ///< 1 | 2 (divide-by-2 / divide-by-4; default 1)
+    kSubRangeLo = 42,  ///< sub gate lower bound, Hz [10,40] (default 20)
+    kSubRangeHi = 43,  ///< sub gate upper bound, Hz [30,120] (default 60)
+    kHarmEnable = 44,  ///< bool: the harmonics section (default off)
+    kHarmLevel = 45,   ///< dB [-24,+12], RMS-normalised bank (default 0)
+    kHarmShape = 46,   ///< [0,1]: 0 = 1/n saw-ish, 1 = equal (default 0)
+    kLowDuck = 47,     ///< [0,1]: true-low-band crossfade-down (default 0)
+    kLowXover = 48     ///< Hz [40,400]: the section crossover (default 100)
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
@@ -101,6 +119,7 @@ constexpr uint32_t voiceDelayId(int v) { return kVoiceDelayBase + 4 * v; }
 /// Unit ids (units registered by the processor; root unit is 0).
 enum UnitIds : Steinberg::Vst::UnitID {
     kUnitGlobal = 1,  ///< "Global"
+    kUnitLowEnd = 2,  ///< "Low End" (R35: the sub + harmonics section)
     kUnitVoiceBase = 10 ///< + v: "Voice v+1"
 };
 
@@ -162,6 +181,19 @@ struct Surface {
 
     // R34 (param id 38)
     double stereoWidth;        ///< [0,1], default 1.0 (bit-neutral)
+
+    // R35 (param ids 39..48) -- the Low End section (defaults = OFF/OFF/0
+    // duck: the stage is bit-neutral; see the R35 research record)
+    double subEnable;          ///< 0/1
+    double subLevelDb;         ///< [-24,+12] dB
+    double subOctaves;         ///< 1 | 2
+    double subRangeLoHz;       ///< [10,40] Hz
+    double subRangeHiHz;       ///< [30,120] Hz
+    double harmEnable;         ///< 0/1
+    double harmLevelDb;        ///< [-24,+12] dB
+    double harmShape;          ///< [0,1]
+    double lowDuck;            ///< [0,1]
+    double lowXoverHz;         ///< [40,400] Hz
 };
 
 /// The default surface: every value is the core's own default (see header
@@ -191,11 +223,11 @@ struct StateData {
     Config cfg;      ///< full engine config (cfg.sample_rate = the rate the
                      ///< engine is to be prepared at)
     int32_t channels;///< informational: bus channel count at save time
-    Surface surface; ///< the 39 plain values
+    Surface surface; ///< the 49 plain values
 };
 
-/// Write magic + version + Config(21 fields) + channels + 39 plain doubles
-/// (v3; see the version history at the layout constants).
+/// Write magic + version + Config(21 fields) + channels + 49 plain doubles
+/// (v4; see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 
@@ -247,7 +279,7 @@ struct ParamSpec {
     Steinberg::Vst::UnitID unitId;
 };
 
-/// The 39 parameter specifications, indexed by parameter id (0..38).
+/// The 49 parameter specifications, indexed by parameter id (0..48).
 const ParamSpec& paramSpec(uint32_t id);
 
 /// R21-P0: static per-parameter help text (one ASCII line per id; explains

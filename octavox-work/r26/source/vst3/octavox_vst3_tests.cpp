@@ -390,7 +390,7 @@ static void caseParamRoundtrip(CaseResult& c) {
     auto* p = makeProcessor(Setup{});
     check(c, p->engineReady(), "processor not ready");
     double worst = 0.0;
-    for (uint32_t id = 0; id < 38u; ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         const double n0 = 0.37;
         if (p->setParamNormalized(id, n0) != kResultOk) {
             check(c, false, "setParamNormalized failed for id " + std::to_string(id));
@@ -406,7 +406,7 @@ static void caseParamRoundtrip(CaseResult& c) {
     // (b) plain<->normalized roundtrip (the conversion chain the audio path
     // uses). For step grids the chain is exactly idempotent.
     double worstPlain = 0.0;
-    for (uint32_t id = 0; id < 38u; ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         for (double g = 0.0; g <= 1.0; g += 0.125) {
             const double plain = toEnginePlain(id, g);  // arbitrary probe value
             const double back = octavox::vst3wrap::normalizedFromPlain(id, plain);
@@ -1055,15 +1055,15 @@ static void caseParamMetadata(CaseResult& c) {
         mask |= (1ULL << id);
     }
     addValue(c, "spec_table_entries", nSpecs);
-    check(c, nSpecs == 39, "spec table must have exactly 39 entries");
-    const uint64_t wantMask = (kNumParams == 64) ? ~0ULL : ((1ULL << 39) - 1ULL);
+    check(c, nSpecs == 49, "spec table must have exactly 49 entries");
+    const uint64_t wantMask = (kNumParams == 64) ? ~0ULL : ((1ULL << 49) - 1ULL);
     addValue(c, "id_mask_complete", mask == wantMask ? 1.0 : 0.0);
     check(c, mask == wantMask,
-          "parameter ids must be unique and contiguous 0..38 (mask)");
+          "parameter ids must be unique and contiguous 0..48 (mask)");
 
     // (b) Spec-table integrity: domain sanity, default in domain, stepCount
     //     consistency.
-    for (uint32_t id = 0; id < 39u; ++id) {
+    for (uint32_t id = 0; id < 49u; ++id) {
         const auto& sp = paramSpec(id);
         const auto& d = sp.domain;
         check(c, d.maxPlain > d.minPlain, "bad domain (max<=min) at id " + std::to_string(id));
@@ -1086,9 +1086,9 @@ static void caseParamMetadata(CaseResult& c) {
     //     one object serves both interfaces; the host-visible ParameterInfo
     //     must match the spec table the audio path consults).
     auto* p = makeProcessor(Setup{});
-    check(c, p->getParameterCount() == 39, "processor must expose 39 parameters");
+    check(c, p->getParameterCount() == 49, "processor must expose 49 parameters");
     int mismatches = 0;
-    for (uint32_t id = 0; id < 38u; ++id) {
+    for (uint32_t id = 0; id < 49u; ++id) {
         ParameterInfo info;
         if (p->getParameterInfo(id, info) != kResultOk) {
             check(c, false, "getParameterInfo failed at id " + std::to_string(id));
@@ -1128,7 +1128,7 @@ static void caseParamMetadata(CaseResult& c) {
     //     fractional positions. Step domains must round-trip EXACTLY;
     //     continuous domains within 4 ulp of the plain value.
     int exactFail = 0, ulpFail = 0;
-    for (uint32_t id = 0; id < 38u; ++id) {
+    for (uint32_t id = 0; id < 49u; ++id) {
         const auto& d = domainOf(id);
         const double span = d.maxPlain - d.minPlain;
         double probes[7];
@@ -1616,10 +1616,17 @@ static void caseStateFullSurface(CaseResult& c) {
     std::vector<float> in(N);
     rng.fill(in);
 
-    // The non-default surface (every one of the 39 parameters moved off its
+    // The non-default surface (every one of the 49 parameters moved off its
     // default; bypass stays 0 so the processing path stays exercised -- its
     // restoration is verified through the normalized roundtrip below).
-    double plainVals[39];
+    // R35 NOTE: the Low End VALUES are non-default but both section ENABLES
+    // stay off (and the duck 0) in THIS case -- the stage must be inert for
+    // the live/restore audio comparison: this case drives ONE big reference
+    // block vs the wrapper's 4096-sample split, and the stage's block-rate
+    // gates read the tracker at BLOCK BOUNDARIES (a mid-run lock would make
+    // the split legally diverge from the single block; the ACTIVE stage's
+    // audio-path verification lives in the core suite + the module case).
+    double plainVals[49];
     plainVals[ParamId::kBypass] = 0.0;
     plainVals[ParamId::kPitch] = -7.31;
     plainVals[ParamId::kVoices] = 6.0;
@@ -1627,6 +1634,16 @@ static void caseStateFullSurface(CaseResult& c) {
     plainVals[ParamId::kFeedback] = 0.45;
     plainVals[ParamId::kWetDry] = 0.62;
     plainVals[ParamId::kStereoWidth] = 0.35;  // R34 (mono run: the stage no-ops)
+    plainVals[ParamId::kSubEnable] = 0.0;     // R35 (inert: see the note)
+    plainVals[ParamId::kSubLevel] = -6.5;
+    plainVals[ParamId::kSubOctaves] = 2.0;
+    plainVals[ParamId::kSubRangeLo] = 25.0;
+    plainVals[ParamId::kSubRangeHi] = 55.0;
+    plainVals[ParamId::kHarmEnable] = 0.0;    // R35 (inert: see the note)
+    plainVals[ParamId::kHarmLevel] = 4.5;
+    plainVals[ParamId::kHarmShape] = 0.75;
+    plainVals[ParamId::kLowDuck] = 0.4;
+    plainVals[ParamId::kLowXover] = 250.0;
     for (int v = 0; v < 8; ++v) {
         plainVals[voiceOffsetId(v)] = 3.0 - v;                 // +3 .. -4 st
         plainVals[voiceGainId(v)] = 0.3 + 0.15 * v;            // 0.3 .. 1.35
@@ -1667,6 +1684,23 @@ static void caseStateFullSurface(CaseResult& c) {
         ref.setFeedback(toEnginePlain(ParamId::kFeedback, plainVals[ParamId::kFeedback]));
         ref.setWetDry(toEnginePlain(ParamId::kWetDry, plainVals[ParamId::kWetDry]));
         ref.setStereoWidth(plainVals[ParamId::kStereoWidth]);  // R34 (mono: no-op)
+        {
+            // R35: the reference applies the SAME Low End block the wrapper's
+            // applyLowEndToEngine builds (both sections off + duck 0.4 -> the
+            // duck is gated by the harmonics section: inert).
+            octavox::LowEndParams le;
+            le.subOn = plainVals[ParamId::kSubEnable] >= 0.5;
+            le.subLevelDb = plainVals[ParamId::kSubLevel];
+            le.subOctaves = (plainVals[ParamId::kSubOctaves] >= 1.5) ? 2 : 1;
+            le.subRangeLoHz = plainVals[ParamId::kSubRangeLo];
+            le.subRangeHiHz = plainVals[ParamId::kSubRangeHi];
+            le.harmOn = plainVals[ParamId::kHarmEnable] >= 0.5;
+            le.harmLevelDb = plainVals[ParamId::kHarmLevel];
+            le.harmShape = plainVals[ParamId::kHarmShape];
+            le.lowDuck = plainVals[ParamId::kLowDuck];
+            le.crossoverHz = plainVals[ParamId::kLowXover];
+            ref.setLowEnd(le);
+        }
         ref.setBypass(plainVals[ParamId::kBypass] >= 0.5);
         float* inP[1] = {in.data()};
         float* outP[1] = {refOut.data()};
@@ -1707,6 +1741,36 @@ static void caseStateFullSurface(CaseResult& c) {
         addEvent(ch, ParamId::kStereoWidth, 0,
                  normalizedFromPlain(ParamId::kStereoWidth,
                                      plainVals[ParamId::kStereoWidth]));
+        addEvent(ch, ParamId::kSubEnable, 0,
+                 normalizedFromPlain(ParamId::kSubEnable,
+                                     plainVals[ParamId::kSubEnable]));
+        addEvent(ch, ParamId::kSubLevel, 0,
+                 normalizedFromPlain(ParamId::kSubLevel,
+                                     plainVals[ParamId::kSubLevel]));
+        addEvent(ch, ParamId::kSubOctaves, 0,
+                 normalizedFromPlain(ParamId::kSubOctaves,
+                                     plainVals[ParamId::kSubOctaves]));
+        addEvent(ch, ParamId::kSubRangeLo, 0,
+                 normalizedFromPlain(ParamId::kSubRangeLo,
+                                     plainVals[ParamId::kSubRangeLo]));
+        addEvent(ch, ParamId::kSubRangeHi, 0,
+                 normalizedFromPlain(ParamId::kSubRangeHi,
+                                     plainVals[ParamId::kSubRangeHi]));
+        addEvent(ch, ParamId::kHarmEnable, 0,
+                 normalizedFromPlain(ParamId::kHarmEnable,
+                                     plainVals[ParamId::kHarmEnable]));
+        addEvent(ch, ParamId::kHarmLevel, 0,
+                 normalizedFromPlain(ParamId::kHarmLevel,
+                                     plainVals[ParamId::kHarmLevel]));
+        addEvent(ch, ParamId::kHarmShape, 0,
+                 normalizedFromPlain(ParamId::kHarmShape,
+                                     plainVals[ParamId::kHarmShape]));
+        addEvent(ch, ParamId::kLowDuck, 0,
+                 normalizedFromPlain(ParamId::kLowDuck,
+                                     plainVals[ParamId::kLowDuck]));
+        addEvent(ch, ParamId::kLowXover, 0,
+                 normalizedFromPlain(ParamId::kLowXover,
+                                     plainVals[ParamId::kLowXover]));
         addEvent(ch, ParamId::kBypass, 0,
                  normalizedFromPlain(ParamId::kBypass, plainVals[ParamId::kBypass]));
 
@@ -1741,7 +1805,7 @@ static void caseStateFullSurface(CaseResult& c) {
         check(c, p->setActive(true) == kResultOk, "fresh activate failed");
 
         int valueMismatches = 0;
-        for (uint32_t id = 0; id < 39u; ++id) {
+        for (uint32_t id = 0; id < 49u; ++id) {
             const double wantNorm = normalizedFromPlain(
                 id, toEnginePlain(id, plainVals[id]));
             const double gotNorm = p->getParamNormalized(id);
@@ -1749,7 +1813,7 @@ static void caseStateFullSurface(CaseResult& c) {
         }
         addValue(c, "restored_value_mismatches", valueMismatches);
         check(c, valueMismatches == 0,
-              "every one of the 39 parameter values must be restored exactly "
+              "every one of the 49 parameter values must be restored exactly "
               "(normalized roundtrip equality)");
 
         float* inP[1] = {in.data()};
@@ -1771,31 +1835,56 @@ static void caseStateFullSurface(CaseResult& c) {
 // and layout with the same surface.
 //==========================================================================
 // ---------------------------------------------------------------------------
-// R34: the state blob v3 <-> v2 back-compat -- the 39th double (Stereo
-// Width) appended; a hand-crafted v2 blob (the v3 bytes with the version
-// patched to 2 and the last double removed) must load with the width at
-// the bit-neutral default 1.0 and every other value intact.
+// R35: the state blob v4 <-> v3 <-> v2 back-compat chain -- the 10 Low End
+// doubles (param ids 39..48) appended in v4; a hand-crafted v3 blob (the v4
+// bytes with the version patched to 3 and the last 10 doubles removed) must
+// load with the Low End at the bit-neutral DEFAULTS (both sections off, duck
+// 0) and the width intact; a hand-crafted v2 blob (the v3 bytes patched to
+// 2, the width double removed) must load with the width defaulted to 1.0.
+// (The R34 case shape, extended one link -- every pre-R35 blob stays
+// loadable and restores bit-neutrally.)
 // ---------------------------------------------------------------------------
-static void caseStateV3BackCompat(CaseResult& c) {
+static void caseStateV4BackCompat(CaseResult& c) {
     using octavox::vst3wrap::ParamId;
     namespace vw = octavox::vst3wrap;
 
-    // (a) v3 roundtrip: a width of 0.25 survives save/restore exactly.
-    MemoryStream v3;
+    // (a) v4 roundtrip: a width of 0.25 + an ACTIVE Low End surface survive
+    //     save/restore exactly (every one of the 10 values).
+    MemoryStream v4;
     {
         auto* p = makeProcessor(Setup{});  // stereo
         ParameterChanges ch;
         addEvent(ch, ParamId::kStereoWidth, 0,
                  vw::normalizedFromPlain(ParamId::kStereoWidth, 0.25));
+        addEvent(ch, ParamId::kSubEnable, 0,
+                 vw::normalizedFromPlain(ParamId::kSubEnable, 1.0));
+        addEvent(ch, ParamId::kSubLevel, 0,
+                 vw::normalizedFromPlain(ParamId::kSubLevel, 3.5));
+        addEvent(ch, ParamId::kSubOctaves, 0,
+                 vw::normalizedFromPlain(ParamId::kSubOctaves, 2.0));
+        addEvent(ch, ParamId::kSubRangeLo, 0,
+                 vw::normalizedFromPlain(ParamId::kSubRangeLo, 25.0));
+        addEvent(ch, ParamId::kSubRangeHi, 0,
+                 vw::normalizedFromPlain(ParamId::kSubRangeHi, 55.0));
+        addEvent(ch, ParamId::kHarmEnable, 0,
+                 vw::normalizedFromPlain(ParamId::kHarmEnable, 1.0));
+        addEvent(ch, ParamId::kHarmLevel, 0,
+                 vw::normalizedFromPlain(ParamId::kHarmLevel, -4.5));
+        addEvent(ch, ParamId::kHarmShape, 0,
+                 vw::normalizedFromPlain(ParamId::kHarmShape, 0.75));
+        addEvent(ch, ParamId::kLowDuck, 0,
+                 vw::normalizedFromPlain(ParamId::kLowDuck, 0.6));
+        addEvent(ch, ParamId::kLowXover, 0,
+                 vw::normalizedFromPlain(ParamId::kLowXover, 250.0));
         std::vector<float> sil(256, 0.0f);
         float* inP[2] = {sil.data(), sil.data()};
         float* outP[2] = {sil.data(), sil.data() + 128};
         driveBlock(p, inP, outP, 2, 128, &ch);
         // NOTE: process() queues apply to the ENGINE surface (surface_);
         // the parameter CONTAINER is only updated by setState/performEdit
-        // (the wrapper's documented division) -- the landed value is
+        // (the wrapper's documented division) -- the landed values are
         // verified through the save/restore below.
-        check(c, p->getState(&v3) == kResultOk, "getState failed");
+        check(c, p->getState(&v4) == kResultOk, "getState failed");
         p->terminate();
         p->release();
     }
@@ -1803,28 +1892,87 @@ static void caseStateV3BackCompat(CaseResult& c) {
         auto* p = new OctavoxNativeProcessor();
         check(c, p->initialize(nullptr) == kResultOk, "fresh init failed");
         int64 spos = 0;
-        v3.seek(0, IBStream::kIBSeekSet, &spos);
-        check(c, p->setState(&v3) == kResultOk, "v3 setState failed");
-        check(c, std::fabs(vw::plainFromNormalized(
-                             ParamId::kStereoWidth,
-                             p->getParamNormalized(ParamId::kStereoWidth)) -
-                          0.25) < 1e-12,
-              "v3 restore lost the width");
+        v4.seek(0, IBStream::kIBSeekSet, &spos);
+        check(c, p->setState(&v4) == kResultOk, "v4 setState failed");
+        struct {
+            uint32_t id;
+            double want;
+        } want[] = {
+            {ParamId::kStereoWidth, 0.25}, {ParamId::kSubEnable, 1.0},
+            {ParamId::kSubLevel, 3.5},     {ParamId::kSubOctaves, 2.0},
+            {ParamId::kSubRangeLo, 25.0},  {ParamId::kSubRangeHi, 55.0},
+            {ParamId::kHarmEnable, 1.0},   {ParamId::kHarmLevel, -4.5},
+            {ParamId::kHarmShape, 0.75},   {ParamId::kLowDuck, 0.6},
+            {ParamId::kLowXover, 250.0},
+        };
+        int mism = 0;
+        for (const auto& w : want)
+            if (std::fabs(vw::plainFromNormalized(w.id, p->getParamNormalized(w.id)) -
+                          w.want) > 1e-12)
+                ++mism;
+        check(c, mism == 0, "v4 restore lost one of the 11 pinned values");
         p->terminate();
         p->release();
     }
 
-    // (b) v2 back-compat: the v3 bytes, version patched 3 -> 2, minus the
-    //     last double. Must load; the width takes the DEFAULT 1.0 (a
-    //     restored pre-R34 session is bit-neutral).
+    // (b) v3 back-compat: the v4 bytes, version patched 4 -> 3, minus the
+    //     last 10 doubles. Must load; the Low End takes the DEFAULTS (both
+    //     sections off, duck 0 -- a restored pre-R35 session is
+    //     bit-neutral); the width stays 0.25.
+    const int64 v4Size = v4.getSize();
+    addValue(c, "v4_state_bytes", static_cast<double>(v4Size));
+    check(c, v4Size > 16, "v4 state suspiciously small");
+    MemoryStream v3;
+    {
+        char* bytes = v4.getData();
+        std::vector<char> cut(bytes, bytes + v4Size - 80);  // drop the Low End
+        // patch the version int32 (offset 4, little-endian) to 3
+        cut[4] = 3; cut[5] = 0; cut[6] = 0; cut[7] = 0;
+        int32 written = 0;
+        check(c, v3.write(cut.data(), static_cast<int32>(cut.size()), &written) ==
+                      kResultOk &&
+                  written == (int32)cut.size(),
+              "crafting the v3 blob failed");
+    }
+    {
+        auto* p = new OctavoxNativeProcessor();
+        check(c, p->initialize(nullptr) == kResultOk, "fresh init failed");
+        int64 spos = 0;
+        v3.seek(0, IBStream::kIBSeekSet, &spos);
+        check(c, p->setState(&v3) == kResultOk,
+              "v3 (pre-R35) blob must remain loadable");
+        struct {
+            uint32_t id;
+            double want;
+        } want[] = {
+            {ParamId::kStereoWidth, 0.25},  // intact
+            {ParamId::kSubEnable, 0.0},     // defaulted (bit-neutral)
+            {ParamId::kSubOctaves, 1.0},
+            {ParamId::kSubRangeLo, 20.0},
+            {ParamId::kSubRangeHi, 60.0},
+            {ParamId::kHarmEnable, 0.0},
+            {ParamId::kLowDuck, 0.0},
+            {ParamId::kLowXover, 100.0},
+        };
+        int mism = 0;
+        for (const auto& w : want)
+            if (std::fabs(vw::plainFromNormalized(w.id, p->getParamNormalized(w.id)) -
+                          w.want) > 1e-12)
+                ++mism;
+        check(c, mism == 0,
+              "v3 restore must keep the width and default the Low End");
+        p->terminate();
+        p->release();
+    }
+
+    // (c) v2 back-compat: the v3 bytes, version patched 3 -> 2, minus the
+    //     width double. Must load; the width defaults to 1.0 (the R34 law,
+    //     re-verified through the new chain).
     const int64 v3Size = v3.getSize();
-    addValue(c, "v3_state_bytes", static_cast<double>(v3Size));
-    check(c, v3Size > 16, "v3 state suspiciously small");
     MemoryStream v2;
     {
         char* bytes = v3.getData();
         std::vector<char> cut(bytes, bytes + v3Size - 8);  // drop the width
-        // patch the version int32 (offset 4, little-endian) to 2
         cut[4] = 2; cut[5] = 0; cut[6] = 0; cut[7] = 0;
         int32 written = 0;
         check(c, v2.write(cut.data(), static_cast<int32>(cut.size()), &written) ==
@@ -1844,6 +1992,9 @@ static void caseStateV3BackCompat(CaseResult& c) {
                              p->getParamNormalized(ParamId::kStereoWidth)) -
                           1.0) < 1e-12,
               "v2 restore must default the width to 1.0 (bit-neutral)");
+        check(c, vw::plainFromNormalized(ParamId::kSubEnable,
+                                    p->getParamNormalized(ParamId::kSubEnable)) == 0.0,
+              "v2 restore must default the Low End (bit-neutral)");
         p->terminate();
         p->release();
     }
@@ -2050,7 +2201,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 3, "blob version offset self-check failed (R34 v3)");
+        check(c, ver == 4, "blob version offset self-check failed (R35 v4)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2112,12 +2263,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (3 is now the CURRENT version; 2 and 1 are the
+    // (c) wrong version (4 is now the CURRENT version; 3, 2 and 1 are the
     // supported legacy versions -- an unsupported future version must be
     // rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 4;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 5;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -2279,7 +2430,7 @@ static void caseParamDefaultsFresh(CaseResult& c) {
     // control movement of any kind.
     auto* p = new OctavoxNativeProcessor();
     check(c, p->initialize(nullptr) == kResultOk, "initialize failed");
-    check(c, p->getParameterCount() == 39, "fresh instance must expose 39 parameters");
+    check(c, p->getParameterCount() == 49, "fresh instance must expose 49 parameters");
 
     // (a) CURRENT value == declared default for all 38 (the R20-P0 fix;
     //     before it, every parameter reported normalized 0: Pitch -24.00,
@@ -2704,8 +2855,8 @@ static void caseParamDefaultsReinitCycles(CaseResult& c) {
     int paramCountIssues = 0;
     for (int cycle = 0; cycle < 6; ++cycle) {
         check(c, p->initialize(nullptr) == kResultOk, "initialize failed in cycle " + std::to_string(cycle));
-        check(c, p->getParameterCount() == 39, "parameter count wrong in cycle " + std::to_string(cycle));
-        if (p->getParameterCount() != 39) ++paramCountIssues;
+        check(c, p->getParameterCount() == 49, "parameter count wrong in cycle " + std::to_string(cycle));
+        if (p->getParameterCount() != 49) ++paramCountIssues;
 
         // after initialize: the documented DEFAULT state
         const double w = defaultsCurrentVsSpec(p);
@@ -2814,10 +2965,10 @@ static void caseIdentityR21(CaseResult& c) {
     //     and the Harmony Map semantics are stated.
     {
         int empty = 0;
-        for (uint32_t id = 0; id < 38u; ++id)
+        for (uint32_t id = 0; id < 49u; ++id)
             if (!paramHelp(id) || paramHelp(id)[0] == '\0') ++empty;
         addValue(c, "help_texts_empty", empty);
-        check(c, empty == 0, "help text must be present for all 38 ids");
+        check(c, empty == 0, "help text must be present for all 49 ids");
         check(c, std::strstr(paramHelp(ParamId::kSpread), "NOT stereo") != nullptr,
               "Harmony Map help must state it is not stereo widening");
         check(c, std::strstr(paramHelp(ParamId::kPitch), "EVERY voice") != nullptr,
@@ -2949,7 +3100,7 @@ int main(int argc, char** argv) {
                     "ID", "TITLE", "SHORT", "UNITS", "MIN", "MAX", "STEP",
                     "STEPCNT", "DEFAULT", "DEFNORM", "FLAG", "UNIT");
         std::printf("%s\n", std::string(130, '-').c_str());
-        for (uint32_t id = 0; id < 38u; ++id) {
+        for (uint32_t id = 0; id < 49u; ++id) {
             const auto& sp = paramSpec(id);
             const auto& d = sp.domain;
             const int32 stepCount = (d.stepPlain > 0.0)
@@ -2982,7 +3133,7 @@ int main(int argc, char** argv) {
         {"simultaneous_multivoice_events", caseSimultaneousEvents},
         {"bypass_wetdry_clickless_noalloc", caseBypassWetDryClickless},
         {"state_full_surface_restore", caseStateFullSurface},
-        {"state_v3_width_backcompat", caseStateV3BackCompat},
+        {"state_v4_backcompat", caseStateV4BackCompat},
         {"state_cross_rate_layout", caseStateCrossRateLayout},
         {"state_invalid_blobs", caseStateInvalidBlobs},
         {"param_defaults_fresh_instance", caseParamDefaultsFresh},

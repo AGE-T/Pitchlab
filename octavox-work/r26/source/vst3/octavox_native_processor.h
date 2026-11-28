@@ -178,6 +178,9 @@ private:
     void applyVoiceRatio(int v);
     /// Apply ONE parameter (plain value) to the surface mirror + the engine.
     void applyParamToEngine(uint32_t id, double plain);
+    /// R35: rebuild + push the Low End parameter block to the core's
+    /// chain-end stage (one call per Low End parameter change).
+    void applyLowEndToEngine();
     /// Apply the whole surface to a freshly prepared engine (canonical order
     /// -- mirrored by the wrapper test's hand-driven reference).
     void applyFullSurface();

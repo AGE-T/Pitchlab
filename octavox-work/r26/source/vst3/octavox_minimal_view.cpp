@@ -66,26 +66,42 @@ constexpr int kVoMinusX = 410, kVoPlusX = 550;      // voices stepper boxes
 constexpr int kVoBoxY = 70, kVoBoxW = 18, kVoBoxH = 14;
 constexpr int kHmX = 576;                           // harmony-map toggle box
 constexpr int kSliderH = 10;
-// Voice panel: frame(16,152,752,116); 8 columns of 85 px, 8 px gaps.
-constexpr int kVoicePanelY = 152, kVoicePanelH = 116;
+// Low End panel (R35): frame(16,152,752,96); two control rows -- C: the
+// SUB section, D: the HARMONICS section. Every panel below the global
+// panel shifted down by 104 px (the deliberate golden-frame re-pin).
+constexpr int kLePanelY = 152, kLePanelH = 96;
+constexpr int kLeRowCLabelY = 160, kLeRowCTrackY = 176, kLeRowCBoxY = 174;
+constexpr int kLeRowDLabelY = 206, kLeRowDTrackY = 222, kLeRowDBoxY = 220;
+constexpr int kLeTglX = 24;                          // section enable boxes
+constexpr int kLeLvlX = 120, kLeLvlW = 170;          // level tracks
+constexpr int kLeOctX = 320;                         // sub octaves (1|2)
+constexpr int kLeLoX = 400, kLeHiX = 470;            // range value fields
+constexpr int kLeShapeX = 320, kLeShapeW = 120;      // harmonic recipe
+constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
+constexpr int kLeXoverX = 580;                       // crossover field
+constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
+// Voice panel: frame(16,256,752,116); 8 columns of 85 px, 8 px gaps.
+constexpr int kVoicePanelY = 256, kVoicePanelH = 116;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 158;
-constexpr int kVoOffY = 176;    // transpose value field (h 13)
-constexpr int kVoGainY = 198;   // gain bar (h 10)
-constexpr int kVoDelayY = 214;  // delay value field (h 13)
-constexpr int kVoMuteY = 236;   // mute button (h 14)
+constexpr int kVoHdrY = 262;
+constexpr int kVoOffY = 280;    // transpose value field (h 13)
+constexpr int kVoGainY = 302;   // gain bar (h 10)
+constexpr int kVoDelayY = 318;  // delay value field (h 13)
+constexpr int kVoMuteY = 340;   // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,276,752,112).
-constexpr int kTelPanelY = 276, kTelPanelH = 112;
-constexpr int kTelTitleY = 282, kTelRuleY = 296;
-constexpr int kTelHzY = 306, kTelCentsY = 322, kTelConfY = 338,
-              kTelRatioY = 352;
-// Footer: rule at 396 + one faint line.
-constexpr int kFtrRuleY = 396, kFtrTextY = 402;
+// Telemetry panel: frame(16,380,752,112).
+constexpr int kTelPanelY = 380, kTelPanelH = 112;
+constexpr int kTelTitleY = 386, kTelRuleY = 400;
+constexpr int kTelHzY = 410, kTelCentsY = 426, kTelConfY = 442,
+              kTelRatioY = 456;
+// Footer: rule at 500 + one faint line.
+constexpr int kFtrRuleY = 500, kFtrTextY = 506;
 
 // Drag sensitivities (relative value fields).
 constexpr double kOffsetStPerPx = 0.02;  // 50 px = 1 semitone
 constexpr double kDelayMsPerPx = 0.4;    // 25 px = 10 ms
+constexpr double kRangeHzPerPx = 0.25;   // 4 px = 1 Hz (R35 sub range)
+constexpr double kXoverHzPerPx = 1.0;    // 5 px = 5 Hz (R35 crossover)
 
 constexpr int kDoubleClickMs = 400;
 constexpr int kDoubleClickRadius = 4;
@@ -185,6 +201,48 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
     if (contains(R{kWidthX - 4, kRowBTrackY - 4, kWidthW + 8, kSliderH + 8}, x, y))
         return set(Ctl::SliderAbs, kStereoWidth,
                    R{kWidthX, kRowBTrackY, kWidthW, kSliderH});
+
+    // Low End panel, row C (R35: the SUB section). The enable-toggle hit
+    // zones are NARROWER than the harmony map's generous 190 px (box +
+    // ON/OFF text only): the level track starts at x=120, inside the map-
+    // style zone -- the two must not overlap.
+    if (contains(R{kLeTglX - 4, kLeRowCBoxY - 6, 56, kVoBoxH + 12}, x, y))
+        return set(Ctl::Toggle, kSubEnable,
+                   R{kLeTglX, kLeRowCBoxY, kVoBoxW, kVoBoxH});
+    if (contains(R{kLeLvlX - 4, kLeRowCTrackY - 4, kLeLvlW + 8, kSliderH + 8},
+                 x, y))
+        return set(Ctl::SliderAbs, kSubLevel,
+                   R{kLeLvlX, kLeRowCTrackY, kLeLvlW, kSliderH});
+    if (contains(R{kLeOctX - 4, kLeRowCBoxY - 6, 60, kVoBoxH + 12}, x, y))
+        return set(Ctl::Toggle, kSubOctaves,
+                   R{kLeOctX, kLeRowCBoxY, kVoBoxW, kVoBoxH});
+    if (contains(R{kLeLoX - 4, kLeRowCTrackY - 4, kLeFieldW + 8, 21}, x, y))
+        return set(Ctl::ValueRel, kSubRangeLo,
+                   R{kLeLoX, kLeRowCTrackY, kLeFieldW, kLeFieldH});
+    if (contains(R{kLeHiX - 4, kLeRowCTrackY - 4, kLeFieldW + 8, 21}, x, y))
+        return set(Ctl::ValueRel, kSubRangeHi,
+                   R{kLeHiX, kLeRowCTrackY, kLeFieldW, kLeFieldH});
+
+    // Low End panel, row D (R35: the HARMONICS section).
+    if (contains(R{kLeTglX - 4, kLeRowDBoxY - 6, 56, kVoBoxH + 12}, x, y))
+        return set(Ctl::Toggle, kHarmEnable,
+                   R{kLeTglX, kLeRowDBoxY, kVoBoxW, kVoBoxH});
+    if (contains(R{kLeLvlX - 4, kLeRowDTrackY - 4, kLeLvlW + 8, kSliderH + 8},
+                 x, y))
+        return set(Ctl::SliderAbs, kHarmLevel,
+                   R{kLeLvlX, kLeRowDTrackY, kLeLvlW, kSliderH});
+    if (contains(R{kLeShapeX - 4, kLeRowDTrackY - 4, kLeShapeW + 8,
+                  kSliderH + 8},
+                 x, y))
+        return set(Ctl::SliderAbs, kHarmShape,
+                   R{kLeShapeX, kLeRowDTrackY, kLeShapeW, kSliderH});
+    if (contains(R{kLeDuckX - 4, kLeRowDTrackY - 4, kLeDuckW + 8, kSliderH + 8},
+                 x, y))
+        return set(Ctl::SliderAbs, kLowDuck,
+                   R{kLeDuckX, kLeRowDTrackY, kLeDuckW, kSliderH});
+    if (contains(R{kLeXoverX - 4, kLeRowDTrackY - 4, kLeFieldW + 8, 21}, x, y))
+        return set(Ctl::ValueRel, kLowXover,
+                   R{kLeXoverX, kLeRowDTrackY, kLeFieldW, kLeFieldH});
 
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
@@ -300,7 +358,12 @@ void MinimalUiModel::press(int x, int y) {
             break;
         }
         case Ctl::Toggle:
-            discreteEdit(param, plain_[param] > 0.5 ? 0.0 : 1.0);
+            // The bool toggles flip 0/1; the R35 Sub Octaves control is a
+            // TWO-VALUE discrete control (1 | 2) -- every click flips it.
+            if (param == kSubOctaves)
+                discreteEdit(param, plain_[param] >= 1.5 ? 1.0 : 2.0);
+            else
+                discreteEdit(param, plain_[param] > 0.5 ? 0.0 : 1.0);
             break;
         case Ctl::StepMinus:
             discreteEdit(param, plain_[param] - 1.0);
@@ -316,10 +379,14 @@ void MinimalUiModel::press(int x, int y) {
 void MinimalUiModel::dragTo(int x, int y) {
     if (!gesture_.active) return;
     if (gesture_.relative) {
-        const double sens = (gesture_.param >= kVoiceDelayBase &&
-                             ((gesture_.param - kVoiceDelayBase) % 4 == 0))
-                                ? kDelayMsPerPx
-                                : kOffsetStPerPx;
+        double sens = kOffsetStPerPx;
+        if (gesture_.param >= kVoiceDelayBase &&
+            ((gesture_.param - kVoiceDelayBase) % 4 == 0))
+            sens = kDelayMsPerPx;
+        else if (gesture_.param == kSubRangeLo || gesture_.param == kSubRangeHi)
+            sens = kRangeHzPerPx;  // R35: the sub range fields (1 Hz steps)
+        else if (gesture_.param == kLowXover)
+            sens = kXoverHzPerPx;  // R35: the crossover field (5 Hz steps)
         const double plain =
             gesture_.startPlain + static_cast<double>(gesture_.startY - y) * sens;
         applyPlain(gesture_.param, plain);
@@ -427,6 +494,75 @@ void MinimalUiModel::render(UiRenderer& r) const {
                normalizedFromPlain(kStereoWidth, plain_[kStereoWidth]), false,
                false);
 
+    // ---- low end panel (R35: the sub + bass-harmonics section) -----------
+    r.rect(16, kLePanelY, 752, kLePanelH, C::kColPanel);
+    r.frame(16, kLePanelY, 752, kLePanelH, C::kColLine);
+    r.textRight(760, kLeRowCLabelY, "LOW END", C::kColText);
+    // Row C: the SUB section.
+    const bool subOn = plain_[kSubEnable] > 0.5;
+    r.text(kLeTglX, kLeRowCLabelY, "SUB", C::kColDim);
+    r.rect(kLeTglX, kLeRowCBoxY, kVoBoxW, kVoBoxH,
+           subOn ? C::kColAccentDim : C::kColPanelHi);
+    r.frame(kLeTglX, kLeRowCBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+    r.text(kLeTglX + kVoBoxW + 8, kLeRowCBoxY + 4, subOn ? "ON" : "OFF",
+           subOn ? C::kColAccent : C::kColDim);
+    r.text(kLeLvlX, kLeRowCLabelY, "LEVEL", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%+.1fdB", plain_[kSubLevel]);
+    r.textRight(kLeLvlX + kLeLvlW, kLeRowCLabelY, buf, C::kColAccent);
+    drawSlider(r, R{kLeLvlX, kLeRowCTrackY, kLeLvlW, kSliderH},
+               normalizedFromPlain(kSubLevel, plain_[kSubLevel]), false, !subOn);
+    r.text(kLeOctX, kLeRowCLabelY, "OCTAVES", C::kColDim);
+    const bool oct2 = plain_[kSubOctaves] >= 1.5;
+    r.rect(kLeOctX, kLeRowCBoxY, kVoBoxW, kVoBoxH,
+           oct2 ? C::kColAccentDim : C::kColPanelHi);
+    r.frame(kLeOctX, kLeRowCBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+    r.text(kLeOctX + kVoBoxW + 8, kLeRowCBoxY + 4, oct2 ? "2" : "1",
+           oct2 ? C::kColAccent : C::kColDim);
+    r.text(kLeLoX, kLeRowCLabelY, "RANGE", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%d",
+                  static_cast<int>(plain_[kSubRangeLo] + 0.5));
+    r.textCenter(kLeLoX + kLeFieldW / 2, kLeRowCTrackY + 3, buf,
+                 subOn ? C::kColText : C::kColFaint);
+    r.text(kLeLoX + kLeFieldW + 3, kLeRowCTrackY + 3, "-", C::kColFaint);
+    std::snprintf(buf, sizeof(buf), "%d",
+                  static_cast<int>(plain_[kSubRangeHi] + 0.5));
+    r.textCenter(kLeHiX + kLeFieldW / 2, kLeRowCTrackY + 3, buf,
+                 subOn ? C::kColText : C::kColFaint);
+    r.text(kLeHiX + kLeFieldW + 6, kLeRowCTrackY + 3, "Hz", C::kColFaint);
+    // Row D: the HARMONICS section.
+    const bool harmOn = plain_[kHarmEnable] > 0.5;
+    r.text(kLeTglX, kLeRowDLabelY, "HARMONICS", C::kColDim);
+    r.rect(kLeTglX, kLeRowDBoxY, kVoBoxW, kVoBoxH,
+           harmOn ? C::kColAccentDim : C::kColPanelHi);
+    r.frame(kLeTglX, kLeRowDBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+    r.text(kLeTglX + kVoBoxW + 8, kLeRowDBoxY + 4, harmOn ? "ON" : "OFF",
+           harmOn ? C::kColAccent : C::kColDim);
+    r.text(kLeLvlX, kLeRowDLabelY, "LEVEL", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%+.1fdB", plain_[kHarmLevel]);
+    r.textRight(kLeLvlX + kLeLvlW, kLeRowDLabelY, buf, C::kColAccent);
+    drawSlider(r, R{kLeLvlX, kLeRowDTrackY, kLeLvlW, kSliderH},
+               normalizedFromPlain(kHarmLevel, plain_[kHarmLevel]), false,
+               !harmOn);
+    r.text(kLeShapeX, kLeRowDLabelY, "SHAPE", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%d%%",
+                  static_cast<int>(plain_[kHarmShape] * 100.0 + 0.5));
+    r.textRight(kLeShapeX + kLeShapeW, kLeRowDLabelY, buf, C::kColAccent);
+    drawSlider(r, R{kLeShapeX, kLeRowDTrackY, kLeShapeW, kSliderH},
+               normalizedFromPlain(kHarmShape, plain_[kHarmShape]), false,
+               !harmOn);
+    r.text(kLeDuckX, kLeRowDLabelY, "LOW DUCK", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%d%%",
+                  static_cast<int>(plain_[kLowDuck] * 100.0 + 0.5));
+    r.textRight(kLeDuckX + kLeDuckW, kLeRowDLabelY, buf, C::kColAccent);
+    drawSlider(r, R{kLeDuckX, kLeRowDTrackY, kLeDuckW, kSliderH},
+               normalizedFromPlain(kLowDuck, plain_[kLowDuck]), false, !harmOn);
+    r.text(kLeXoverX, kLeRowDLabelY, "XOVER", C::kColDim);
+    std::snprintf(buf, sizeof(buf), "%d",
+                  static_cast<int>(plain_[kLowXover] + 0.5));
+    r.textCenter(kLeXoverX + kLeFieldW / 2, kLeRowDTrackY + 3, buf,
+                 harmOn ? C::kColText : C::kColFaint);
+    r.text(kLeXoverX + kLeFieldW + 6, kLeRowDTrackY + 3, "Hz", C::kColFaint);
+
     // ---- voice panel -----------------------------------------------------
     r.rect(16, kVoicePanelY, 752, kVoicePanelH, C::kColPanel);
     r.frame(16, kVoicePanelY, 752, kVoicePanelH, C::kColLine);
@@ -519,7 +655,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R34 - FIXED 784x416", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R35 - FIXED 784x520", C::kColFaint);
 }
 
 //==========================================================================

@@ -137,6 +137,11 @@ add_library(octavox_core_vst3 STATIC
     # R34: the chain-end stereo width stage (MultichannelShifter owns one;
     # include/octavox/stereo_width.hpp carries the full contract).
     ../src/stereo_width.cpp
+    # R35: the chain-end low-end stage -- the pitch-tracked sub sine + the
+    # bass-harmonic bank (include/octavox/low_end.hpp carries the full
+    # contract; MultichannelShifter owns one, running BEFORE the width
+    # stage).
+    ../src/low_end.cpp
 )
 target_include_directories(octavox_core_vst3 PUBLIC ../include ../src)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86|x86)$")

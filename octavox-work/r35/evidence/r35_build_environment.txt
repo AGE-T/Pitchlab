@@ -1,0 +1,17 @@
+R35 BUILD ENVIRONMENT RECORD
+Date (UTC): 2026-11-28
+Source line: octavox-work/r26/source (the r31-telemetry-demo branch line)
+R35 delta: include/octavox/low_end.hpp + src/low_end.cpp (NEW, the LowEndStage);
+  dsp.hpp/dsp.cpp (MultichannelShifter owns the stage, setLowEnd + diagnostics,
+  the process chain engines -> lowend -> width); CMakeLists (both trees list low_end.cpp);
+  vst3: octavox_params.h/.cpp (49 params, ids 39-48, blob v4, Low End unit),
+  octavox_native_processor.h/.cpp (applyLowEndToEngine), octavox_minimal_view.h/.cpp
+  (LOW END panel rows C/D, 784x520 re-pin), octavox_ui_tests.cpp (low_end_controls +
+  the re-pinned coordinates + golden 0xea44928190814605), octavox_vst3_tests.cpp (49-param
+  counts, state_v4_backcompat), octavox_module_integration_tests.cpp (low_end_module),
+  octavox_ui_screenshot.cpp (the R35 demo preset), VST3_WRAPPER.md.
+Toolchains: g++ 14.2.0 (Debian), cmake 4.4.5 via pip (re-installed after ANOTHER
+  sandbox reset mid-round), Zig 0.13.0 (re-acquired), Xvfb :99 (restarted).
+Builds: build_r35 + build_r35_asan (core), build_r35_vst3 + build_r35_vst3_asan (Linux
+  VST3), build_win_r35 (Windows cross, Unix Makefiles, moduleinfotool host shim at
+  <build>/bin/moduleinfotool.exe, twin moduleinfo from build_r35_vst3).

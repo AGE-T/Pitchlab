@@ -467,7 +467,26 @@ static const CaseMeta kAllCases[] = {
     {"r34_width_determinism", "r34", "unit"},
     {"r34_width_rt_allocfree", "r34", "unit"},
     {"r34_silence_stability", "r34", "unit"},
-// total: 126 cases, long: 25, unit: 101
+    // R35 (16.5.0): the chain-end low-end stage -- the pitch-tracked sub
+    // sine + the bass-harmonic bank battery (the research record's §5
+    // verification plan: bit-neutral default, sub purity, the range gate,
+    // the envelope law + exact-zero-after-silence, the harmonic-only
+    // anti-IMD gate, the missing-fundamental proxy, the onset latency
+    // record, mono-center through any width, scripted determinism, RT
+    // allocation-freedom, bypass gating, the octave-switch dip).
+    {"r35_default_bitexact", "r35", "unit"},
+    {"r35_sub_purity", "r35", "unit"},
+    {"r35_sub_range_gate", "r35", "unit"},
+    {"r35_sub_envelope_follows", "r35", "unit"},
+    {"r35_harmonics_harmonic_only", "r35", "unit"},
+    {"r35_missing_fundamental", "r35", "unit"},
+    {"r35_onset_latency", "r35", "unit"},
+    {"r35_mono_center", "r35", "unit"},
+    {"r35_determinism", "r35", "unit"},
+    {"r35_rt_allocfree", "r35", "unit"},
+    {"r35_bypass_gates", "r35", "unit"},
+    {"r35_octave_switch_clickfree", "r35", "unit"},
+// total: 138 cases, long: 25, unit: 113
 };
 
 static const int kAllCaseCount =
@@ -477,7 +496,8 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "stereo",        "rates_formats",
                                   "stability",     "r13",       "r15p1",
                                   "r15acc",        "r19",       "r22",
-                                  "r24",           "r26",       "r34"};
+                                  "r24",           "r26",       "r34",
+                                  "r35"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -6291,6 +6311,657 @@ static void casesR34(std::vector<CaseResult>& R) {
 }
 
 // ---------------------------------------------------------------------------
+// R35 (16.5.0): the chain-end low-end stage -- the pitch-tracked sub sine +
+// the bass-harmonic bank (the law + contract: include/octavox/low_end.hpp;
+// the option analysis + the verification plan §5:
+// OCTAVOX_R35_SUB_BASS_RESEARCH.md).
+// ---------------------------------------------------------------------------
+static void casesR35(std::vector<CaseResult>& R) {
+    const double sr = 48000.0;
+
+    // A steady dual-mono-capable sine generator (the bass test tone).
+    auto sine = [](double f0, double amp, int n) {
+        std::vector<float> v(n);
+        double ph = 0.0;
+        const double inc = 2.0 * 3.14159265358979323846 * f0 / 48000.0;
+        for (int i = 0; i < n; ++i) {
+            v[i] = static_cast<float>(amp * std::sin(ph));
+            ph += inc;
+        }
+        return v;
+    };
+    // A fixed block-pattern runner over a MultichannelShifter.
+    auto runBlocks = [](MultichannelShifter& m, const std::vector<float>& inL,
+                        const std::vector<float>& inR, std::vector<float>& outL,
+                        std::vector<float>& outR, int block) {
+        int done = 0;
+        const int n = (int)inL.size();
+        while (done < n) {
+            const int k = std::min(block, n - done);
+            const float* in[2] = {inL.data() + done, inR.data() + done};
+            float* out[2] = {outL.data() + done, outR.data() + done};
+            m.process(in, out, 2, k);
+            done += k;
+        }
+    };
+    // Goertzel amplitude of a window at frequency f (the suite's honest
+    // single-bin probe -- no FFT dependency).
+    auto goertzel = [](const std::vector<float>& x, int from, int to, double f,
+                       double fs) {
+        const double w = 2.0 * 3.14159265358979323846 * f / fs;
+        const double coeff = 2.0 * std::cos(w);
+        double s1 = 0.0, s2 = 0.0;
+        for (int i = from; i < to; ++i) {
+            const double s0 = x[i] + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return 2.0 * std::sqrt(power > 0.0 ? power : 0.0) / (to - from);
+    };
+
+    // -- 1. r35_default_bitexact ---------------------------------------------
+    if (harnSelected("r35_default_bitexact")) {
+        // Both sections off (+ a mid-stream parameter touch with the enables
+        // still off): the stage is INERT -- the MultichannelShifter output is
+        // BIT-IDENTICAL to two hand-driven mono engines (the R34 case-1
+        // pattern; the pre-R35 matrix's standing guarantee).
+        CaseResult c{"r35_default_bitexact"};
+        Config cfg;
+        cfg.ratio = semitoneRatio(400.0);
+        cfg.voices = 4;
+        cfg.feedback = 0.2;
+        const int n = 48000;
+        const auto inL = gen::noise(90909, n, 0.4);
+        const auto inR = gen::noise(31313, n, 0.4);
+        std::vector<float> Lo(n, 0.f), Ro(n, 0.f), rLo(n, 0.f), rRo(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;  // defaults: both sections off, duck 0
+        m.setLowEnd(le);
+        {
+            int done = 0;
+            const int pat[3] = {64, 150, 512};
+            int pi = 0;
+            while (done < n) {
+                const int k = std::min(pat[pi % 3], n - done);
+                const float* in[2] = {inL.data() + done, inR.data() + done};
+                float* out[2] = {Lo.data() + done, Ro.data() + done};
+                m.process(in, out, 2, k);
+                done += k;
+                ++pi;
+                if (done == 24000) {
+                    // Mid-stream parameter churn with the ENABLES off: the
+                    // stage must stay inert (levels/ranges/octaves move, the
+                    // sections themselves never engage).
+                    LowEndParams q = le;
+                    q.subLevelDb = 9.5;
+                    q.subOctaves = 2;
+                    q.subRangeLoHz = 30.0;
+                    q.harmLevelDb = -11.0;
+                    q.harmShape = 1.0;
+                    q.lowDuck = 0.85;
+                    q.crossoverHz = 320.0;
+                    m.setLowEnd(q);
+                }
+            }
+        }
+        {
+            AlignedDelayLine eA, eB;
+            check(c, eA.prepare(cfg) && eB.prepare(cfg), "reference prepare failed");
+            int done = 0;
+            while (done < n) {
+                const int k = std::min(480, n - done);
+                eA.process(inL.data() + done, rLo.data() + done, k);
+                eB.process(inR.data() + done, rRo.data() + done, k);
+                done += k;
+            }
+        }
+        long diff = 0;
+        for (int i = 0; i < n; ++i) {
+            if (Lo[i] != rLo[i]) ++diff;
+            if (Ro[i] != rRo[i]) ++diff;
+        }
+        addValue(c, "differing_samples", (double)diff);
+        check(c, diff == 0, "default low-end stage not bit-neutral (leaked)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r35_sub_purity ----------------------------------------------------
+    if (harnSelected("r35_sub_purity")) {
+        // Steady 82.41 Hz (bass low E): the generated sub layer (the DIFF vs
+        // a defaults run) is a SINGLE line at f0/2 = 41.2 Hz -- the Goertzel
+        // amplitude at 41.2 dominates every competing probe by >= 8x (the
+        // research gate 2: no sidebands beyond the tracker's jitter).
+        CaseResult c{"r35_sub_purity"};
+        Config cfg;
+        const int n = 96000;  // 2 s; measure the last 1 s
+        const auto in = sine(82.41, 0.5, n);
+        std::vector<float> sL(n, 0.f), sR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.subOn = true;
+        m.setLowEnd(le);
+        runBlocks(m, in, in, sL, sR, 3000);
+        MultichannelShifter ref;
+        check(c, ref.prepare(cfg, 2), "reference prepare failed");
+        ref.setLowEnd(LowEndParams{});
+        runBlocks(ref, in, in, rL, rR, 3000);
+        // The generated layer (the float-rounded difference).
+        std::vector<float> layer(n, 0.f);
+        for (int i = 0; i < n; ++i) layer[i] = sL[i] - rL[i];
+        const double a41 = goertzel(layer, 48000, n, 82.41 / 2.0, sr);
+        const double probes[] = {20.0, 30.0, 36.0, 47.0, 55.0, 82.41, 90.0};
+        double worst = 0.0;
+        for (double f : probes)
+            worst = std::max(worst, goertzel(layer, 48000, n, f, sr));
+        addValue(c, "sub_line_amplitude", a41);
+        addValue(c, "worst_competing_amplitude", worst);
+        addValue(c, "dominance_ratio", worst > 0 ? a41 / worst : 999.0);
+        check(c, a41 > 0.05, "the sub layer is absent (too quiet to measure)");
+        check(c, a41 > 8.0 * worst,
+              "the sub layer is not a single line at f0/2");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r35_sub_range_gate -------------------------------------------------
+    if (harnSelected("r35_sub_range_gate")) {
+        // The range gate: with the default [20,60] Hz sub window and
+        // octaves=1, the sub generates ONLY for tracked f0 in [40,120] Hz
+        // (and the engine's own detector domain caps the low end at 60 Hz).
+        // A silence run generates nothing (no pitch).
+        CaseResult c{"r35_sub_range_gate"};
+        Config cfg;
+        const int n = 33600;  // 0.7 s; count the last 0.3 s
+        struct {
+            double f0;
+            bool gen;
+        } rows[] = {
+            {65.0, true},    {82.41, true},  {110.0, true},
+            {130.0, false},  {250.0, false}, {0.0, false},
+        };
+        int wrong = 0;
+        for (const auto& row : rows) {
+            const auto in = row.f0 > 0.0 ? sine(row.f0, 0.5, n)
+                                         : std::vector<float>(n, 0.f);
+            std::vector<float> sL(n, 0.f), sR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+            MultichannelShifter m;
+            check(c, m.prepare(cfg, 2), "prepare failed");
+            LowEndParams le;
+            le.subOn = true;
+            m.setLowEnd(le);
+            runBlocks(m, in, in, sL, sR, 3000);
+            MultichannelShifter ref;
+            check(c, ref.prepare(cfg, 2), "reference prepare failed");
+            ref.setLowEnd(LowEndParams{});
+            runBlocks(ref, in, in, rL, rR, 3000);
+            long diff = 0;
+            for (int i = n - 14400; i < n; ++i)
+                if (sL[i] != rL[i] || sR[i] != rR[i]) ++diff;
+            addValue(c, row.f0 > 0 ? "diffs_at_" + std::to_string((int)row.f0) + "hz"
+                                   : "diffs_at_silence",
+                     (double)diff);
+            const bool generating = diff > 1000;
+            if (generating != row.gen) ++wrong;
+        }
+        addValue(c, "wrong_rows", (double)wrong);
+        check(c, wrong == 0, "the sub range gate is wrong somewhere");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 4. r35_sub_envelope_follows -------------------------------------------
+    if (harnSelected("r35_sub_envelope_follows")) {
+        // Level steps: the key-band envelope attacks within ~10 tau and
+        // releases within ~4 tau of the documented one-pole constants
+        // (kAttack 5 ms / kRelease 100 ms), and after input SILENCE the
+        // stage returns to the EXACT passthrough (bit-identical to a
+        // defaults run -- the exact-zero-after-release discipline).
+        CaseResult c{"r35_sub_envelope_follows"};
+        Config cfg;
+        const int n = 48000 * 4;  // 1 s loud, 1 s quiet, 0.5 s loud, 1.5 s silence
+        std::vector<float> in(n, 0.f);
+        {
+            const auto a = sine(82.41, 0.5, 48000);
+            const auto b = sine(82.41, 0.05, 48000);
+            const auto d = sine(82.41, 0.5, 24000);
+            std::copy(a.begin(), a.end(), in.begin());
+            std::copy(b.begin(), b.end(), in.begin() + 48000);
+            std::copy(d.begin(), d.end(), in.begin() + 96000);
+        }
+        std::vector<float> sL(n, 0.f), sR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.subOn = true;
+        m.setLowEnd(le);
+        double envLoud = 0.0, envQuiet = 0.0, envAfterUp = 0.0,
+               envAfterDown = 0.0;
+        // The measurement points account for the ENGINE's intrinsic latency
+        // (2304 samples = 48 ms at 48 kHz -- the stage sits AFTER the
+        // engines, so its key band sees the program delayed) and for the
+        // rectified-sine attack running at roughly HALF the one-pole rate
+        // (the follower only attacks while |key| > env -- the sine's peaks
+        // -- and releases in between): the documented bound is "settled
+        // within ~10 effective attack taus"; the probes leave >= 2x that.
+        {
+            int done = 0;
+            while (done < n) {
+                const int k = std::min(480, n - done);
+                const float* inP[2] = {in.data() + done, in.data() + done};
+                float* outP[2] = {sL.data() + done, sR.data() + done};
+                m.process(inP, outP, 2, k);
+                done += k;
+                if (done == 43200) envLoud = m.lowEndEnvelope();
+                if (done == 91200) envQuiet = m.lowEndEnvelope();
+                // 160 ms after the up-step (112 ms at the stage = ~22 attack
+                // taus = ~11 EFFECTIVE taus).
+                if (done == 103680) envAfterUp = m.lowEndEnvelope();
+                // 800 ms after the down-step (752 ms at the stage = ~7.5
+                // release taus).
+                if (done == 86400) envAfterDown = m.lowEndEnvelope();
+            }
+        }
+        addValue(c, "env_loud_steady", envLoud);
+        addValue(c, "env_quiet_steady", envQuiet);
+        addValue(c, "env_160ms_after_upstep", envAfterUp);
+        addValue(c, "env_800ms_after_downstep", envAfterDown);
+        check(c, envLoud > 0.2 && envQuiet > 0.01 && envLoud > 4 * envQuiet,
+              "the envelope separates the loud/quiet levels");
+        // Attack: within 10% of the loud steady value 160 ms after the step
+        // up (~11 EFFECTIVE attack taus after the engine latency).
+        check(c, envAfterUp > 0.9 * envLoud && envAfterUp < 1.1 * envLoud,
+              "attack slower than the documented bound");
+        // Release: within 10% of the quiet steady value 800 ms after the
+        // step down (~7.5 release taus after the engine latency).
+        check(c, envAfterDown > 0.9 * envQuiet && envAfterDown < 1.1 * envQuiet,
+              "release slower than the documented bound");
+        // Exact zero after release: the trailing-silence output is
+        // bit-identical to a defaults run.
+        MultichannelShifter ref;
+        check(c, ref.prepare(cfg, 2), "reference prepare failed");
+        ref.setLowEnd(LowEndParams{});
+        runBlocks(ref, in, in, rL, rR, 480);
+        long diff = 0;
+        for (int i = n - 24000; i < n; ++i)  // the last 0.5 s (silence)
+            if (sL[i] != rL[i] || sR[i] != rR[i]) ++diff;
+        addValue(c, "diffs_in_trailing_silence", (double)diff);
+        check(c, diff == 0, "not exact passthrough after input silence");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 5. r35_harmonics_harmonic_only ----------------------------------------
+    if (harnSelected("r35_harmonics_harmonic_only")) {
+        // Steady 70 Hz: the generated harmonic layer (the DIFF vs a defaults
+        // run) lives at EXACTLY the integer multiples 2f..6f and nowhere
+        // else -- the anti-IMD gate (the waveshaper family's failure mode
+        // pinned as a test; research gate 5).
+        CaseResult c{"r35_harmonics_harmonic_only"};
+        Config cfg;
+        const int n = 96000;
+        const auto in = sine(70.0, 0.5, n);
+        std::vector<float> hL(n, 0.f), hR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.harmOn = true;
+        m.setLowEnd(le);
+        runBlocks(m, in, in, hL, hR, 3000);
+        MultichannelShifter ref;
+        check(c, ref.prepare(cfg, 2), "reference prepare failed");
+        ref.setLowEnd(LowEndParams{});
+        runBlocks(ref, in, in, rL, rR, 3000);
+        std::vector<float> layer(n, 0.f);
+        for (int i = 0; i < n; ++i) layer[i] = hL[i] - rL[i];
+        double minHarm = 1e9, maxOther = 0.0;
+        for (int k = 2; k <= 6; ++k) {
+            const double a = goertzel(layer, 48000, n, k * 70.0, sr);
+            addValue(c, "amp_at_harmonic_" + std::to_string(k), a);
+            minHarm = std::min(minHarm, a);
+        }
+        const double others[] = {70.0,  175.0, 245.0, 315.0,
+                                 385.0, 455.0, 84.7,  200.0};
+        for (double f : others) {
+            const double a = goertzel(layer, 48000, n, f, sr);
+            maxOther = std::max(maxOther, a);
+        }
+        addValue(c, "min_harmonic_amplitude", minHarm);
+        addValue(c, "max_nonharmonic_amplitude", maxOther);
+        check(c, minHarm > 0.01, "a harmonic line is missing");
+        check(c, maxOther < minHarm / 10.0,
+              "non-harmonic content in the generated layer (IMD)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 6. r35_missing_fundamental --------------------------------------------
+    if (harnSelected("r35_missing_fundamental")) {
+        // The psychoacoustic claim's measurable proxy (research gate 6):
+        // with the harmonics ON + duck 100%, (a) the fundamental band is
+        // strongly attenuated vs a defaults run, and (b) the output still
+        // correlates at the fundamental's period (the residue pitch: the
+        // ear's own method -- autocorrelation -- made a test).
+        CaseResult c{"r35_missing_fundamental"};
+        Config cfg;
+        const int n = 96000;
+        const auto in = sine(70.0, 0.5, n);
+        std::vector<float> dL(n, 0.f), dR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.harmOn = true;
+        le.lowDuck = 1.0;
+        m.setLowEnd(le);
+        runBlocks(m, in, in, dL, dR, 3000);
+        MultichannelShifter ref;
+        check(c, ref.prepare(cfg, 2), "reference prepare failed");
+        ref.setLowEnd(LowEndParams{});
+        runBlocks(ref, in, in, rL, rR, 3000);
+        // (a) the fundamental band: ducked vs the defaults run.
+        const double fA = goertzel(dL, 48000, n, 70.0, sr);
+        const double fB = goertzel(rL, 48000, n, 70.0, sr);
+        addValue(c, "fundamental_ducked", fA);
+        addValue(c, "fundamental_default", fB);
+        addValue(c, "fundamental_ratio", fB > 0 ? fA / fB : 999.0);
+        check(c, fA < 0.4 * fB, "the fundamental is not ducked");
+        // (b) the residue pitch: normalised autocorrelation at the period.
+        const int T = (int)(48000.0 / 70.0 + 0.5);  // 686
+        auto normAC = [&](int lag) {
+            double num = 0.0, den = 0.0;
+            for (int i = 48000; i < n; ++i) {
+                num += (double)dL[i] * dL[i - lag];
+                den += (double)dL[i] * dL[i];
+            }
+            return den > 0 ? num / den : 0.0;
+        };
+        const double acT = normAC(T);
+        const double acHalf = normAC(T / 2);
+        double acOther = 0.0;
+        const int otherLags[] = {T / 3, T / 5, (int)(T * 0.7), (int)(T * 1.3)};
+        for (int L : otherLags) acOther = std::max(acOther, normAC(L));
+        addValue(c, "autocorr_at_period", acT);
+        addValue(c, "autocorr_at_half_period", acHalf);
+        addValue(c, "autocorr_worst_other_lag", acOther);
+        check(c, acT > 0.75, "the output lost its periodicity at f0");
+        check(c, acT > acHalf + 0.15,
+              "the half-period correlates like the period (not f0)");
+        check(c, acT > acOther + 0.3, "a non-period lag correlates (not f0)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 7. r35_onset_latency ---------------------------------------------------
+    if (harnSelected("r35_onset_latency")) {
+        // The sub's onset lag vs the dry (the tracker settling + the gate
+        // attack), measured and gated against the documented bound (the
+        // research gate 7; the honest number, not hidden).
+        CaseResult c{"r35_onset_latency"};
+        Config cfg;
+        const int n = 96000;  // 0.5 s silence, then 1.5 s of 82.41 Hz
+        std::vector<float> in(n, 0.f);
+        {
+            const auto t = sine(82.41, 0.5, 72000);
+            std::copy(t.begin(), t.end(), in.begin() + 24000);
+        }
+        std::vector<float> sL(n, 0.f), sR(n, 0.f), rL(n, 0.f), rR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.subOn = true;
+        m.setLowEnd(le);
+        runBlocks(m, in, in, sL, sR, 3000);
+        MultichannelShifter ref;
+        check(c, ref.prepare(cfg, 2), "reference prepare failed");
+        ref.setLowEnd(LowEndParams{});
+        runBlocks(ref, in, in, rL, rR, 3000);
+        long firstDiff = -1;
+        for (int i = 0; i < n; ++i)
+            if (sL[i] != rL[i] || sR[i] != rR[i]) { firstDiff = i; break; }
+        const double latMs =
+            firstDiff > 0 ? (firstDiff - 24000) * 1000.0 / sr : -1.0;
+        addValue(c, "first_difference_sample", (double)firstDiff);
+        addValue(c, "onset_latency_ms", latMs);
+        check(c, firstDiff > 24000, "the sub generated during input silence");
+        check(c, latMs >= 0.0 && latMs < 250.0,
+              "the onset latency exceeds the documented 250 ms bound");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 8. r35_mono_center ------------------------------------------------------
+    if (harnSelected("r35_mono_center")) {
+        // Dual-mono in stays BITWISE dual-mono out with the sub + harmonics
+        // active, through width=1 AND width=0 (the R34 mid-path exactness
+        // argument made empirical; research gate 8).
+        CaseResult c{"r35_mono_center"};
+        Config cfg;
+        const int n = 96000;
+        const auto in = sine(82.41, 0.5, n);
+        for (int wcase = 0; wcase < 2; ++wcase) {
+            std::vector<float> oL(n, 0.f), oR(n, 0.f);
+            MultichannelShifter m;
+            check(c, m.prepare(cfg, 2), "prepare failed");
+            LowEndParams le;
+            le.subOn = true;
+            le.harmOn = true;
+            le.lowDuck = 0.5;
+            m.setLowEnd(le);
+            if (wcase == 1) m.setStereoWidth(0.0);
+            runBlocks(m, in, in, oL, oR, 3000);
+            long nonMono = 0;
+            for (int i = 48000; i < n; ++i)  // steady window
+                if (oL[i] != oR[i]) ++nonMono;
+            addValue(c, wcase == 0 ? "nonmono_w1" : "nonmono_w0",
+                     (double)nonMono);
+            check(c, nonMono == 0,
+                  wcase == 0 ? "not dual-mono at width=1" : "not dual-mono at width=0");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 9. r35_determinism ------------------------------------------------------
+    if (harnSelected("r35_determinism")) {
+        // Scripted automation (level ramps, an octave switch, duck and
+        // crossover sweeps, section toggles, width motion), run TWICE from
+        // fresh prepares: bit-identical (research gate 9; same-binary
+        // determinism -- sin/cos are the only transcendentals).
+        CaseResult c{"r35_determinism"};
+        Config cfg;
+        cfg.ratio = semitoneRatio(300.0);
+        cfg.voices = 2;
+        const int n = 144000;  // 3 s
+        const auto inL = sine(82.41, 0.5, n);
+        const auto inR = sine(98.0, 0.4, n);
+        auto script = [&](std::vector<float>& oL, std::vector<float>& oR) {
+            MultichannelShifter m;
+            check(c, m.prepare(cfg, 2), "prepare failed");
+            LowEndParams le;
+            le.subOn = true;
+            le.harmOn = true;
+            m.setLowEnd(le);
+            int done = 0, step = 0;
+            const int pat[3] = {64, 150, 512};
+            int pi = 0;
+            while (done < n) {
+                const int k = std::min(pat[pi % 3], n - done);
+                const float* in[2] = {inL.data() + done, inR.data() + done};
+                float* out[2] = {oL.data() + done, oR.data() + done};
+                m.process(in, out, 2, k);
+                done += k;
+                ++pi;
+                ++step;
+                if (step % 40 == 0) {
+                    LowEndParams q = le;
+                    q.subLevelDb = -24.0 + 36.0 * ((step / 40) % 8) / 7.0;
+                    q.harmLevelDb = -12.0 + 18.0 * ((step / 41) % 5) / 4.0;
+                    q.lowDuck = ((step / 43) % 4) / 3.0;
+                    q.crossoverHz = 60.0 + 80.0 * ((step / 47) % 3);
+                    if (step > 600) q.subOctaves = 2;
+                    if (step > 1200) q.harmShape = 0.75;
+                    m.setLowEnd(q);
+                    if (step % 160 == 0)
+                        m.setStereoWidth(1.0 - 0.5 * ((step / 160) % 2));
+                }
+            }
+        };
+        std::vector<float> aL(n, 0.f), aR(n, 0.f), bL(n, 0.f), bR(n, 0.f);
+        script(aL, aR);
+        script(bL, bR);
+        long diff = 0;
+        for (int i = 0; i < n; ++i) {
+            if (aL[i] != bL[i]) ++diff;
+            if (aR[i] != bR[i]) ++diff;
+        }
+        addValue(c, "differing_samples", (double)diff);
+        check(c, diff == 0, "scripted automation is not deterministic");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 10. r35_rt_allocfree -----------------------------------------------------
+    if (harnSelected("r35_rt_allocfree")) {
+        // Setters + process under the allocation counter: zero (the R34
+        // gate extended to the new stage; research gate 10).
+        CaseResult c{"r35_rt_allocfree"};
+        Config cfg;
+        cfg.ratio = semitoneRatio(400.0);
+        cfg.voices = 8;
+        cfg.feedback = 0.35;
+        const int n = 48000;
+        const auto inL = gen::noise(555, n, 0.5);
+        const auto inR = gen::noise(777, n, 0.5);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.subOn = true;
+        le.harmOn = true;
+        m.setLowEnd(le);
+        std::vector<float> oL(n, 0.f), oR(n, 0.f);
+        allocs::reset();
+        allocs::arm(true);
+        {
+            int done = 0;
+            int step = 0;
+            while (done < n) {
+                const int k = std::min(1500, n - done);
+                const float* in[2] = {inL.data() + done, inR.data() + done};
+                float* out[2] = {oL.data() + done, oR.data() + done};
+                m.process(in, out, 2, k);
+                done += k;
+                ++step;
+                if (step % 7 == 0) {
+                    LowEndParams q = le;
+                    q.subLevelDb = -24.0 + 3.0 * (step % 12);
+                    q.harmShape = (step % 11) / 10.0;
+                    q.lowDuck = (step % 5) / 4.0;
+                    q.crossoverHz = 60.0 + 20.0 * (step % 9);
+                    m.setLowEnd(q);
+                }
+                if (step % 23 == 0) m.setStereoWidth(0.25 + 0.5 * (step % 2));
+            }
+        }
+        allocs::arm(false);
+        const long na = allocs::count();
+        addValue(c, "allocations_during_churned_process", (double)na);
+        check(c, na == 0, "allocations during churned low-end process()");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 11. r35_bypass_gates ------------------------------------------------------
+    if (harnSelected("r35_bypass_gates")) {
+        // Bypass on: the stage is identity regardless of settings --
+        // bit-equal to a bypassed defaults run (research gate 11).
+        CaseResult c{"r35_bypass_gates"};
+        Config cfg;
+        const int n = 96000;
+        const auto inL = gen::noise(2024, n, 0.4);
+        const auto inR = gen::noise(4048, n, 0.4);
+        auto runBypassed = [&](std::vector<float>& oL, std::vector<float>& oR,
+                               const LowEndParams& le) {
+            MultichannelShifter m;
+            check(c, m.prepare(cfg, 2), "prepare failed");
+            m.setLowEnd(le);
+            m.setBypass(true);
+            runBlocks(m, inL, inR, oL, oR, 3000);
+        };
+        LowEndParams hot;
+        hot.subOn = true;
+        hot.subLevelDb = 12.0;
+        hot.subOctaves = 2;
+        hot.harmOn = true;
+        hot.harmLevelDb = 12.0;
+        hot.lowDuck = 1.0;
+        std::vector<float> aL(n, 0.f), aR(n, 0.f), bL(n, 0.f), bR(n, 0.f);
+        runBypassed(aL, aR, hot);
+        runBypassed(bL, bR, LowEndParams{});
+        long diff = 0;
+        for (int i = 0; i < n; ++i) {
+            if (aL[i] != bL[i]) ++diff;
+            if (aR[i] != bR[i]) ++diff;
+        }
+        addValue(c, "differing_samples", (double)diff);
+        check(c, diff == 0, "the low-end stage leaked through bypass");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 12. r35_octave_switch_clickfree -------------------------------------------
+    if (harnSelected("r35_octave_switch_clickfree")) {
+        // An octave switch (1 -> 2) mid-note: the sub gate closes for two
+        // ramp times and re-opens -- a smooth ~10 ms dip, NEVER a
+        // discontinuity (the max per-sample output step in the switch
+        // window stays within 2x the steady-state slope).
+        CaseResult c{"r35_octave_switch_clickfree"};
+        Config cfg;
+        const int n = 96000;
+        const auto in = sine(82.41, 0.5, n);
+        std::vector<float> oL(n, 0.f), oR(n, 0.f);
+        MultichannelShifter m;
+        check(c, m.prepare(cfg, 2), "prepare failed");
+        LowEndParams le;
+        le.subOn = true;
+        m.setLowEnd(le);
+        const int switchAt = 48000;
+        {
+            int done = 0;
+            while (done < n) {
+                const int k = std::min(3000, n - done);
+                const float* inP[2] = {in.data() + done, in.data() + done};
+                float* outP[2] = {oL.data() + done, oR.data() + done};
+                m.process(inP, outP, 2, k);
+                done += k;
+                if (done == switchAt) {
+                    LowEndParams q = le;
+                    q.subOctaves = 2;
+                    m.setLowEnd(q);
+                }
+            }
+        }
+        auto maxStep = [&](int from, int to) {
+            double mx = 0.0;
+            for (int i = from + 1; i < to; ++i)
+                mx = std::max(mx, std::fabs((double)oL[i] - oL[i - 1]));
+            return mx;
+        };
+        const double steady = maxStep(24000, switchAt - 4800);
+        const double switcho = maxStep(switchAt - 4800, switchAt + 9600);
+        addValue(c, "max_step_steady", steady);
+        addValue(c, "max_step_switch_window", switcho);
+        check(c, steady > 0.0, "degenerate signal (no slope to compare)");
+        check(c, switcho <= 2.0 * steady,
+              "the octave switch clicked (step spike)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // JSON report
 // ---------------------------------------------------------------------------
 std::string jsonEscape(const std::string& s) {
@@ -6479,6 +7150,7 @@ int main(int argc, char** argv) {
         {"r15acc", casesR15Acc},              {"r19", casesR19},
         {"r22", casesR22},                    {"r24", casesR24},
         {"r26", casesR26},                    {"r34", casesR34},
+        {"r35", casesR35},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

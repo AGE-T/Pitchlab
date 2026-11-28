@@ -1,0 +1,642 @@
+     1→// ---------------------------------------------------------------------------
+     2→// OCTAVOX native core -- VST3 wrapper: the single-component effect impl
+     3→// (R16-P4b). See octavox_native_processor.h for the design note.
+     4→// ============================================================================
+     5→#include "octavox_native_processor.h"
+     6→
+     7→#include "octavox_build_config.h"
+     8→#include "octavox_ids.h"
+     9→#include "octavox_minimal_view.h"
+    10→
+    11→#include "base/source/fstreamer.h"
+    12→#include "base/source/fobject.h"
+    13→#include "pluginterfaces/vst/ivstparameterchanges.h"
+    14→#include "pluginterfaces/vst/vsttypes.h"
+    15→#include "public.sdk/source/vst/vstbus.h"
+    16→
+    17→#include <climits>
+    18→#include <cmath>
+    19→#include <cstring>
+    20→
+    21→namespace octavox {
+    22→namespace vst3wrap {
+    23→
+    24→using Steinberg::int32;
+    25→using Steinberg::tresult;
+    26→using Steinberg::uint32;
+    27→using Steinberg::uint64;
+    28→using Steinberg::TBool;
+    29→using Steinberg::IBStream;
+    30→using namespace Steinberg::Vst;
+    31→
+    32→// Fresh UIDs minted for this wrapper (not copied from any SDK sample);
+    33→// per-variant FUIDs since R18-WDB (see octavox_build_config.h):
+    34→//   LAGRANGE6  processor {6F4E6258-9A31-42E1-8F3C-5A971D2B4E60} (lineage)
+    35→//              factory   {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44} (lineage)
+    36→//   OBSKERNEL6 processor {E3E7FA70-6A38-0D35-B05F-64B91F1E2689} (minted)
+    37→//              factory   {3D4CDBC6-ACAC-BB09-077F-D5B80BD2F550} (minted)
+    38→// (declared as constexpr TUIDs in octavox_build_config.h -- DECLARE_UID form)
+    39→
+    40→//==========================================================================
+    41→// Construction / lifecycle
+    42→//==========================================================================
+    43→
+    44→OctavoxNativeProcessor::OctavoxNativeProcessor() {
+    45→    surface_ = defaultSurface();
+    46→    cfg_ = defaultConfig();
+    47→    processSetup.sampleRate = 0;
+    48→    processSetup.maxSamplesPerBlock = 0;
+    49→}
+    50→
+    51→OctavoxNativeProcessor::~OctavoxNativeProcessor() = default;
+    52→
+    53→//==========================================================================
+    54→// R31: vendor telemetry interface + the latency-truth notification
+    55→//==========================================================================
+    56→
+    57→tresult PLUGIN_API OctavoxNativeProcessor::queryInterface(const Steinberg::TUID iid,
+    58→                                                          void** obj) {
+    59→    // The vendor telemetry IID is answered FIRST (the R29 vendor-interface
+    60→    // pattern); everything else (IComponent/IAudioProcessor/IEditController/
+    61→    // IConnectionPoint/FUnknown...) falls through to the base chain.
+    62→    QUERY_INTERFACE(iid, obj, IPitchTelemetry::iid, IPitchTelemetry)
+    63→    return SingleComponentEffect::queryInterface(iid, obj);
+    64→}
+    65→
+    66→tresult PLUGIN_API OctavoxNativeProcessor::getVoiceFrame(int32 voice, double* frame14) {
+    67→    if (!frame14 || voice < 0 || voice >= kTelemetryMaxVoices)
+    68→        return Steinberg::kResultFalse;
+    69→    for (int id = 0; id < kTelIdCount; ++id) frame14[id] = telemetry_.cell(voice, id);
+    70→    return Steinberg::kResultTrue;
+    71→}
+    72→
+    73→tresult PLUGIN_API OctavoxNativeProcessor::getCellId(int32 cell, int32* idOut) {
+    74→    if (!idOut || cell < 0 || cell >= kTelIdCount)
+    75→        return Steinberg::kResultFalse;
+    76→    // Cells 0..6 are reserved (the original's m02 handled ids 7..13; we
+    77→    // keep the numbering aligned for cross-reference readability).
+    78→    *idOut = (cell >= kTelCentsFromC4) ? cell : -1;
+    79→    return Steinberg::kResultTrue;
+    80→}
+    81→
+    82→uint64 PLUGIN_API OctavoxNativeProcessor::consumeDirtyBits() {
+    83→    return telemetry_.consumeDirtyBits();
+    84→}
+    85→
+    86→uint64 PLUGIN_API OctavoxNativeProcessor::getDirtyBits() {
+    87→    return telemetry_.dirtyBits();
+    88→}
+    89→
+    90→//==========================================================================
+    91→// R33: the minimal editor
+    92→//==========================================================================
+    93→
+    94→Steinberg::IPlugView* PLUGIN_API OctavoxNativeProcessor::createView(
+    95→    const Steinberg::FIDString name) {
+    96→    // Only the standard "Editor" view type is served (ViewType::kEditor);
+    97→    // anything else (including nullptr) gets no view, per the VST3 contract.
+    98→    if (name && std::strcmp(name, ViewType::kEditor) == 0)
+    99→        return new MinimalView(this, this);
+   100→    return nullptr;
+   101→}
+   102→
+   103→void OctavoxNativeProcessor::notifyLatencyIfChanged() {
+   104→    const uint32 lat = getLatencySamples();
+   105→    if (lat == lastLatencyReported_) return;
+   106→    lastLatencyReported_ = lat;
+   107→    // componentHandler is the host connection captured by initialize()
+   108→    // (ComponentBase keeps it); restartComponent is a main-thread call per
+   109→    // the VST3 spec -- every caller below is on the main thread.
+   110→    if (componentHandler) componentHandler->restartComponent(kLatencyChanged);
+   111→}
+   112→
+   113→tresult PLUGIN_API OctavoxNativeProcessor::initialize(Steinberg::FUnknown* context) {
+   114→    const tresult r = SingleComponentEffect::initialize(context);
+   115→    if (r != Steinberg::kResultOk) return r;
+   116→
+   117→    // R20-P0 (fresh-instance semantics on re-initialization): initialize()
+   118→    // must yield the DOCUMENTED DEFAULT state, not a carry-over of a
+   119→    // previous lifecycle. A host may legally run terminate()->initialize()
+   120→    // on the same instance (project reset / re-insert); EditController's
+   121→    // terminate() removes all parameters and SingleComponentEffect removes
+   122→    // the buses, but the engine config + the live surface SURVIVED as member
+   123→    // state -- after re-initialization the parameter objects would report
+   124→    // defaults while the engine still ran the previous surface (the same
+   125→    // class of host-display/DSP divergence R20-P0 fixes at construction).
+   126→    // Reset both to the documented defaults here; a host that wants the old
+   127→    // state back re-sends it via setState (the restore path is unaffected:
+   128→    // it always fully overwrites surface_/cfg_ from the stream).
+   129→    surface_ = defaultSurface();
+   130→    cfg_ = defaultConfig();
+   131→    processSetup.sampleRate = 0;
+   132→    processSetup.maxSamplesPerBlock = 0;
+   133→    // R31: fresh lifecycle = fresh latency bookkeeping + telemetry state.
+   134→    lastLatencyReported_ = 0;
+   135→    telemetry_.reset();
+   136→
+   137→    // Buses: symmetric main in/out, stereo by default (mono negotiated via
+   138→    // setBusArrangements).
+   139→    addAudioInput(STR16("Audio Input"), SpeakerArr::kStereo);
+   140→    addAudioOutput(STR16("Audio Output"), SpeakerArr::kStereo);
+   141→
+   142→    // Parameters + units (the host-managed container from EditControllerEx1).
+   143→    registerParameters(parameters);
+   144→    registerUnits(*this);
+   145→    return Steinberg::kResultOk;
+   146→}
+   147→
+   148→tresult PLUGIN_API OctavoxNativeProcessor::terminate() {
+   149→    engineReady_ = false;
+   150→    active_ = false;
+   151→    return SingleComponentEffect::terminate();
+   152→}
+   153→
+   154→//==========================================================================
+   155→// Bus negotiation: symmetric mono or stereo only
+   156→//==========================================================================
+   157→
+   158→tresult PLUGIN_API OctavoxNativeProcessor::setBusArrangements(SpeakerArrangement* inputs,
+   159→                                                              int32 numIns,
+   160→                                                              SpeakerArrangement* outputs,
+   161→                                                              int32 numOuts) {
+   162→    if (numIns != 1 || numOuts != 1) return Steinberg::kResultFalse;
+   163→    if (inputs == nullptr || outputs == nullptr) return Steinberg::kResultFalse;
+   164→    const int32 nIn = SpeakerArr::getChannelCount(inputs[0]);
+   165→    const int32 nOut = SpeakerArr::getChannelCount(outputs[0]);
+   166→    if (nIn != nOut) return Steinberg::kResultFalse;
+   167→    if (nIn != 1 && nIn != 2) return Steinberg::kResultFalse;
+   168→
+   169→    // Accept the arrangement and update the bus objects (the host then reads
+   170→    // the negotiated layout back via getBusArrangement). The bus lists are
+   171→    // protected members of the SingleComponentEffect base (FCast pattern as
+   172→    // in the SDK's again sample).
+   173→    if (auto* inBus = Steinberg::FCast<AudioBus>(audioInputs.at(0)))
+   174→        inBus->setArrangement(inputs[0]);
+   175→    if (auto* outBus = Steinberg::FCast<AudioBus>(audioOutputs.at(0)))
+   176→        outBus->setArrangement(outputs[0]);
+   177→    channels_ = nIn;
+   178→    if (active_) {
+   179→        // Bus change while active: re-prepare for the new channel count
+   180→        // (allocate-and-rebuild path -- off the audio thread by contract).
+   181→        cfg_.sample_rate = sampleRate();
+   182→        engineReady_ = engine_.prepare(cfg_, channels_);
+   183→        if (engineReady_) applyFullSurface();
+   184→    }
+   185→    return engineReady_ || !active_ ? Steinberg::kResultOk : Steinberg::kResultFalse;
+   186→}
+   187→
+   188→tresult PLUGIN_API OctavoxNativeProcessor::canProcessSampleSize(int32 symbolicSampleSize) {
+   189→    return symbolicSampleSize == SymbolicSampleSizes::kSample32 ? Steinberg::kResultTrue
+   190→                                                                : Steinberg::kResultFalse;
+   191→}
+   192→
+   193→//==========================================================================
+   194→// Processing setup / activation
+   195→//==========================================================================
+   196→
+   197→tresult PLUGIN_API OctavoxNativeProcessor::setupProcessing(ProcessSetup& setup) {
+   198→    if (setup.symbolicSampleSize != SymbolicSampleSizes::kSample32)
+   199→        return Steinberg::kResultFalse;
+   200→    // The core's documented sample-rate domain: (0, 1e6] Hz (the R13-b
+   201→    // detector window law's int-cast safety bound -- dsp.hpp/dsp.cpp).
+   202→    // Refuse out-of-domain setups BEFORE accepting them into processSetup
+   203→    // (a rejected setup must not poison the last accepted one).
+   204→    if (!(setup.sampleRate > 0.0) || setup.sampleRate > 1.0e6)
+   205→        return Steinberg::kResultFalse;
+   206→    processSetup = setup;
+   207→
+   208→    // Preallocate the in-place scratch for the host's maximum block size
+   209→    // (plus a safety margin; process() chunks if a host ever exceeds it --
+   210→    // no allocation in process()).
+   211→    const int32 want = setup.maxSamplesPerBlock > 0 ? setup.maxSamplesPerBlock : 1024;
+   212→    ensureScratch(static_cast<int>(want) + 64);
+   213→
+   214→    if (active_) {
+   215→        cfg_.sample_rate = static_cast<double>(setup.sampleRate);
+   216→        engineReady_ = engine_.prepare(cfg_, channels_);
+   217→        if (engineReady_) applyFullSurface();
+   218→        if (!engineReady_) return Steinberg::kResultFalse;
+   219→        // R31: a re-prepare at a new rate can change the reported latency
+   220→        // (the R30 U-2 principle: live-update the host).
+   221→        notifyLatencyIfChanged();
+   222→    }
+   223→    return Steinberg::kResultOk;
+   224→}
+   225→
+   226→tresult PLUGIN_API OctavoxNativeProcessor::setActive(TBool state) {
+   227→    if (state) {
+   228→        if (processSetup.sampleRate <= 0) return Steinberg::kResultFalse;
+   229→        cfg_.sample_rate = static_cast<double>(processSetup.sampleRate);
+   230→        // prepare() with matching buffer-determining fields reconfigures in
+   231→        // place (zero allocation -- the R13-c fast path); a changed rate /
+   232→        // channel count takes the allocate-and-rebuild path (here, not on
+   233→        // the audio thread).
+   234→        engineReady_ = engine_.prepare(cfg_, channels_);
+   235→        if (!engineReady_) return Steinberg::kResultFalse;
+   236→        applyFullSurface();
+   237→        active_ = true;
+   238→        // R31: fresh activation = fresh telemetry state, and the host is
+   239→        // told the (possibly changed) latency (the R30 U-2 principle).
+   240→        telemetry_.reset();
+   241→        notifyLatencyIfChanged();
+   242→    } else {
+   243→        active_ = false;  // suspend: engine state is kept; reset = the
+   244→                          // setActive(false)->(true) cycle (documented)
+   245→    }
+   246→    return Steinberg::kResultOk;
+   247→}
+   248→
+   249→tresult PLUGIN_API OctavoxNativeProcessor::setProcessing(TBool /*state*/) {
+   250→    // Pure suspend/resume notification: the engine state keeps advancing by
+   251→    // design (the core's state transparency contract); no action needed.
+   252→    return Steinberg::kResultOk;
+   253→}
+   254→
+   255→uint32 PLUGIN_API OctavoxNativeProcessor::getLatencySamples() {
+   256→    return engineReady_ ? static_cast<uint32>(engine_.latencySamples()) : 0u;
+   257→}
+   258→
+   259→uint32 PLUGIN_API OctavoxNativeProcessor::getTailSamples() {
+   260→    if (!engineReady_) return kNoTail;
+   261→    // Safe upper bound on the wet-path delay extent: the core's ring-range
+   262→    // law is  base + 32*(max_voices-1) + 3*grain + 8 < 2^18  samples; the
+   263→    // tail adds the intrinsic latency (the dry path is latency aligned, so
+   264→    // it ends with the wet). Deliberately conservative (a host hint, not a
+   265→    // DSP-critical value); see VST3_WRAPPER.md.
+   266→    const double extent = cfg_.base_delay + 32.0 * (cfg_.max_voices - 1) +
+   267→                          3.0 * cfg_.grain + 8.0 + engine_.latencySamples();
+   268→    return static_cast<uint32>(extent);
+   269→}
+   270→
+   271→//==========================================================================
+   272→// Parameter application (audio thread; wait-free, allocation-free)
+   273→//==========================================================================
+   274→
+   275→double OctavoxNativeProcessor::globalRatio() const {
+   276→    return std::pow(2.0, surface_.pitchSemi / 12.0);
+   277→}
+   278→
+   279→void OctavoxNativeProcessor::retargetRatios() {
+   280→    // setRatio()/setSpread() clear the per-voice overrides (core contract);
+   281→    // re-apply every non-zero offset on top of the fresh global target.
+   282→    engine_.setRatio(globalRatio());
+   283→    for (int v = 0; v < kMaxVoices; ++v) {
+   284→        if (surface_.offset[v] != 0.0)
+   285→            engine_.setVoiceRatio(v, globalRatio() * std::pow(2.0, surface_.offset[v] / 12.0));
+   286→    }
+   287→}
+   288→
+   289→void OctavoxNativeProcessor::applyVoiceRatio(int v) {
+   290→    if (surface_.offset[v] != 0.0) {
+   291→        engine_.setVoiceRatio(v, globalRatio() * std::pow(2.0, surface_.offset[v] / 12.0));
+   292→    } else {
+   293→        // Clearing one override requires the setRatio()+re-apply dance (the
+   294→        // core has no per-voice clear API).
+   295→        retargetRatios();
+   296→    }
+   297→}
+   298→
+   299→void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
+   300→    if (!std::isfinite(plain)) return;
+   301→    switch (id) {
+   302→    case ParamId::kBypass:
+   303→        surface_.bypass = plain;
+   304→        engine_.setBypass(plain >= 0.5);
+   305→        return;
+   306→    case ParamId::kPitch:
+   307→        surface_.pitchSemi = plain;
+   308→        retargetRatios();
+   309→        return;
+   310→    case ParamId::kVoices: {
+   311→        surface_.voices = plain;
+   312→        const int n = static_cast<int>(std::lround(plain));
+   313→        engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
+   314→        return;
+   315→    }
+   316→    case ParamId::kSpread:
+   317→        surface_.spread = plain;
+   318→        engine_.setSpread(plain >= 0.5);
+   319→        retargetRatios();
+   320→        return;
+   321→    case ParamId::kFeedback:
+   322→        surface_.feedback = plain;
+   323→        engine_.setFeedback(plain);
+   324→        return;
+   325→    case ParamId::kWetDry:
+   326→        surface_.wetDry = plain;
+   327→        engine_.setWetDry(plain);
+   328→        return;
+   329→    case ParamId::kStereoWidth:  // R34: the chain-end width stage
+   330→        surface_.stereoWidth = plain;
+   331→        engine_.setStereoWidth(plain);
+   332→        return;
+   333→    default: break;
+   334→    }
+   335→    const uint32_t rel = id - static_cast<uint32_t>(ParamId::kVoiceOffsetBase);
+   336→    if (id < static_cast<uint32_t>(ParamId::kVoiceOffsetBase) || rel >= 4u * kMaxVoices) return;
+   337→    const int v = static_cast<int>(rel / 4u);
+   338→    switch (rel % 4u) {
+   339→    case 0:
+   340→        surface_.offset[v] = plain;
+   341→        applyVoiceRatio(v);
+   342→        break;
+   343→    case 1:
+   344→        surface_.gain[v] = plain;
+   345→        engine_.setVoiceGain(v, plain);
+   346→        break;
+   347→    case 2:
+   348→        surface_.mute[v] = plain;
+   349→        engine_.setVoiceMute(v, plain >= 0.5);
+   350→        break;
+   351→    case 3:
+   352→        surface_.baseMs[v] = plain;
+   353→        engine_.setVoiceBaseDelay(v, msToBaseDelaySamples(plain, sampleRate(), cfg_.grain));
+   354→        break;
+   355→    default: break;
+   356→    }
+   357→}
+   358→
+   359→void OctavoxNativeProcessor::applyFullSurface() {
+   360→    // Canonical order (mirrored by the wrapper test's hand-driven
+   361→    // reference): spread -> ratio -> per-voice overrides -> gains -> mutes
+   362→    // -> delays -> voices -> feedback -> wet/dry -> bypass.
+   363→    engine_.setSpread(surface_.spread >= 0.5);
+   364→    retargetRatios();
+   365→    for (int v = 0; v < kMaxVoices; ++v)
+   366→        engine_.setVoiceGain(v, surface_.gain[v]);
+   367→    for (int v = 0; v < kMaxVoices; ++v)
+   368→        engine_.setVoiceMute(v, surface_.mute[v] >= 0.5);
+   369→    for (int v = 0; v < kMaxVoices; ++v)
+   370→        engine_.setVoiceBaseDelay(
+   371→            v, msToBaseDelaySamples(surface_.baseMs[v], sampleRate(), cfg_.grain));
+   372→    {
+   373→        const int n = static_cast<int>(std::lround(surface_.voices));
+   374→        engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
+   375→    }
+   376→    engine_.setFeedback(surface_.feedback);
+   377→    engine_.setWetDry(surface_.wetDry);
+   378→    engine_.setStereoWidth(surface_.stereoWidth);  // R34
+   379→    engine_.setBypass(surface_.bypass >= 0.5);
+   380→}
+   381→
+   382→//==========================================================================
+   383→// process(): sample-accurate segmentation + aliasing-safe chunking
+   384→//==========================================================================
+   385→
+   386→void OctavoxNativeProcessor::ensureScratch(int n) {
+   387→    if (n > scratchCap_) {
+   388→        for (int c = 0; c < 2; ++c) scratch_[c].assign(static_cast<size_t>(n), 0.0f);
+   389→        scratchCap_ = n;
+   390→    }
+   391→}
+   392→
+   393→void OctavoxNativeProcessor::processChunk(const float* const* in, float* const* out,
+   394→                                          int pos, int end) {
+   395→    const int len = end - pos;
+   396→    if (len <= 0 || channels_ <= 0) return;
+   397→    bool alias = false;
+   398→    for (int c = 0; c < channels_; ++c)
+   399→        if (in[c] == out[c]) { alias = true; break; }
+   400→    if (!alias) {
+   401→        const float* src[2] = {in[0] + pos, channels_ > 1 ? in[1] + pos : nullptr};
+   402→        float* dst[2] = {out[0] + pos, channels_ > 1 ? out[1] + pos : nullptr};
+   403→        engine_.process(src, dst, channels_, len);
+   404→    } else {
+   405→        // Copy this chunk's input into scratch first (the core requires
+   406→        // non-aliasing in/out); scratch is chunk-sized, never grown here.
+   407→        int p = pos;
+   408→        while (p < end) {
+   409→            const int seg = std::min(end - p, scratchCap_);
+   410→            for (int c = 0; c < channels_; ++c)
+   411→                std::memcpy(scratch_[c].data(), in[c] + p, sizeof(float) * seg);
+   412→            const float* src[2] = {scratch_[0].data(),
+   413→                                   channels_ > 1 ? scratch_[1].data() : nullptr};
+   414→            float* dst[2] = {out[0] + p, channels_ > 1 ? out[1] + p : nullptr};
+   415→            engine_.process(src, dst, channels_, seg);
+   416→            p += seg;
+   417→        }
+   418→    }
+   419→}
+   420→
+   421→tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
+   422→    if (!active_ || !engineReady_) {
+   423→        // Not prepared: honest zero output (never garbage), silence flags
+   424→        // cleared -- hosts only reach here in exceptional setups.
+   425→        if (data.outputs && data.numOutputs > 0 && data.outputs[0].channelBuffers32) {
+   426→            for (int32 c = 0; c < data.outputs[0].numChannels; ++c)
+   427→                std::memset(data.outputs[0].channelBuffers32[c], 0,
+   428→                            sizeof(float) * size_t(data.numSamples > 0 ? data.numSamples : 0));
+   429→            data.outputs[0].silenceFlags = 0;
+   430→        }
+   431→        return Steinberg::kResultOk;
+   432→    }
+   433→    if (data.symbolicSampleSize != SymbolicSampleSizes::kSample32)
+   434→        return Steinberg::kResultFalse;
+   435→
+   436→    const int n = data.numSamples;
+   437→    const int ch = channels_;
+   438→    const float* inArr[2] = {nullptr, nullptr};
+   439→    float* outArr[2] = {nullptr, nullptr};
+   440→    if (n > 0) {
+   441→        if (!data.inputs || data.numInputs < 1 || !data.inputs[0].channelBuffers32 ||
+   442→            !data.outputs || data.numOutputs < 1 || !data.outputs[0].channelBuffers32)
+   443→            return Steinberg::kResultFalse;
+   444→        if (data.inputs[0].numChannels < ch || data.outputs[0].numChannels < ch)
+   445→            return Steinberg::kResultFalse;
+   446→        for (int c = 0; c < ch; ++c) {
+   447→            inArr[c] = data.inputs[0].channelBuffers32[c];
+   448→            outArr[c] = data.outputs[0].channelBuffers32[c];
+   449→        }
+   450→    }
+   451→
+   452→    // ---- collect the parameter queues (host-owned, lock-free) ------------
+   453→    struct QueueCursor {
+   454→        IParamValueQueue* q;
+   455→        int32 idx;
+   456→    };
+   457→    QueueCursor curs[kMaxQueues];
+   458→    int nCurs = 0;
+   459→    IParameterChanges* changes = data.inputParameterChanges;
+   460→    if (changes) {
+   461→        const int32 qc = changes->getParameterCount();
+   462→        for (int32 i = 0; i < qc && nCurs < kMaxQueues; ++i) {
+   463→            IParamValueQueue* q = changes->getParameterData(i);
+   464→            if (q && q->getPointCount() > 0) curs[nCurs++] = {q, 0};
+   465→        }
+   466→    }
+   467→
+   468→    // applyEventsAt(o): consume+apply every point with offset <= o. Points
+   469→    // arrive sorted per queue; late/stale points are applied too (defensive,
+   470→    // value semantics identical).
+   471→    auto applyEventsAt = [&](int32 o) {
+   472→        for (int i = 0; i < nCurs; ++i) {
+   473→            IParamValueQueue* q = curs[i].q;
+   474→            const ParamID id = q->getParameterId();
+   475→            int32 off = 0;
+   476→            ParamValue val = 0;
+   477→            while (curs[i].idx < q->getPointCount()) {
+   478→                if (q->getPoint(curs[i].idx, off, val) != Steinberg::kResultTrue) break;
+   479→                if (off > o) break;
+   480→                applyParamToEngine(id, plainFromNormalized(id, val));
+   481→                ++curs[i].idx;
+   482→            }
+   483→        }
+   484→    };
+   485→    // nextBoundary(): the smallest unconsumed point offset (all <= pos were
+   486→    // consumed by applyEventsAt(pos)); INT32_MAX when none remain.
+   487→    auto nextBoundary = [&]() -> int32 {
+   488→        int32 m = INT32_MAX;
+   489→        for (int i = 0; i < nCurs; ++i) {
+   490→            IParamValueQueue* q = curs[i].q;
+   491→            if (curs[i].idx >= q->getPointCount()) continue;
+   492→            int32 off = 0;
+   493→            ParamValue val = 0;
+   494→            if (q->getPoint(curs[i].idx, off, val) == Steinberg::kResultTrue && off < m) m = off;
+   495→        }
+   496→        return m;
+   497→    };
+   498→
+   499→    // ---- segmentation loop: apply at boundaries, process in between ------
+   500→    // Invariant: applyEventsAt(pos) has consumed every point with offset <=
+   501→    // pos, so nextBoundary() always returns an offset > pos: every iteration
+   502→    // processes at least one sample (or applies the block-end events and
+   503→    // exits). Bit-exact equivalence with the core's block-boundary contract
+   504→    // is gated by the wrapper test segmentation_equivalence_BITEXACT.
+   505→    applyEventsAt(0);
+   506→    int pos = 0;
+   507→    while (pos < n) {
+   508→        const int32 b = nextBoundary();
+   509→        const int segEnd = (b == INT32_MAX || b > n) ? n : b;
+   510→        if (segEnd > pos) processChunk(inArr, outArr, pos, segEnd);
+   511→        pos = segEnd;
+   512→        if (b != INT32_MAX && b <= n) applyEventsAt(b);
+   513→    }
+   514→    // Defensive drain: a misbehaving host may deliver points with offsets
+   515→    // beyond numSamples; apply them now (they take effect for the next
+   516→    // block -- same semantics a block-boundary implementation would give).
+   517→    applyEventsAt(INT32_MAX);
+   518→
+   519→    // ---- R31: the per-voice block-rate telemetry poll (R30 F2.3-F2.6) -----
+   520→    // Once per process() call, AFTER the audio (the frame reflects the
+   521→    // engine state at the end of the block). Wait-free + allocation-free;
+   522→    // change-detect + atomic dirty-bit fanout inside.
+   523→    telemetry_.poll(engine_, static_cast<int>(std::lround(surface_.voices)));
+   524→
+   525→    // We cannot guarantee silence at the output (delay/feedback tails):
+   526→    // clear the host's silence hint honestly.
+   527→    if (data.outputs && data.numOutputs > 0) data.outputs[0].silenceFlags = 0;
+   528→    return Steinberg::kResultOk;
+   529→}
+   530→
+   531→//==========================================================================
+   532→// State (IComponent::get/setState = the authoritative full-state blob)
+   533→//==========================================================================
+   534→
+   535→tresult PLUGIN_API OctavoxNativeProcessor::getState(IBStream* state) {
+   536→    if (!state) return Steinberg::kInvalidArgument;
+   537→    StateData st;
+   538→    st.cfg = cfg_;
+   539→    st.cfg.sample_rate = sampleRate();
+   540→    st.channels = channels_;
+   541→    st.surface = surface_;
+   542→    return writeStateData(state, st) ? Steinberg::kResultOk : Steinberg::kResultFalse;
+   543→}
+   544→
+   545→tresult PLUGIN_API OctavoxNativeProcessor::setState(IBStream* state) {
+   546→    if (!state) return Steinberg::kInvalidArgument;
+   547→    StateData st;
+   548→    if (!readStateData(state, st)) return Steinberg::kResultFalse;
+   549→
+   550→    cfg_ = st.cfg;
+   551→    // R18-WDB (variant authoritativeness): the compile-time interpolation
+   552→    // selection of THIS module build is authoritative on the state-restore
+   553→    // path. A state blob saved by the OTHER variant (or by an R16-R18
+   554→    // "OctavoxNative" module) still restores every other field verbatim,
+   555→    // but the interpolation kernel stays this build's selection -- the
+   556→    // variant's DSP difference is a compile-time property, never a
+   557→    // host-visible or state-switchable parameter. The blob's own
+   558→    // interpolation field (same variant: identical value) round-trips
+   559→    // bit-unchanged.
+   560→    cfg_.interpolation = build::kDefaultInterpolation;
+   561→    // R19/R21 (detector authoritativeness): exactly the same law for the
+   562→    // detector architecture -- the module's compile-time selection (R21:
+   563→    // DECIMATED | HYBRID | FULLRATE via OCTAVOX_VST3_DETECTOR) is
+   564→    // authoritative; a v1 blob (which carries no detector field) restores
+   565→    // with the module's selection, and a v2 blob saved by a module with a
+   566→    // different detector selection still restores every other field
+   567→    // verbatim. Neither the interpolation nor the detector mode is ever
+   568→    // silently overridden by saved state.
+   569→    cfg_.detector_mode = build::kDefaultDetectorMode;
+   570→    // The engine is prepared at the HOST's current rate (a state saved at
+   571→    // another rate re-prepares here; the time-domain parameters -- grain,
+   572→    // base delay in the Config are sample-domain fields -- are restored
+   573→    // verbatim per the core's Config semantics).
+   574→    cfg_.sample_rate = sampleRate();
+   575→    surface_ = st.surface;
+   576→
+   577→    // Adapt the bus arrangement to the saved channel count (a fresh
+   578→    // instance defaults to stereo; a restored mono session must come back
+   579→    // mono, or the engine would be prepared for the wrong channel count).
+   580→    // Only while NOT active (the host pauses processing during state
+   581→    // exchange -- documented VST3 contract).
+   582→    if (!active_ && (st.channels == 1 || st.channels == 2) && st.channels != channels_) {
+   583→        const SpeakerArrangement arr =
+   584→            (st.channels == 1) ? SpeakerArr::kMono : SpeakerArr::kStereo;
+   585→        if (auto* inBus = Steinberg::FCast<AudioBus>(audioInputs.at(0)))
+   586→            inBus->setArrangement(arr);
+   587→        if (auto* outBus = Steinberg::FCast<AudioBus>(audioOutputs.at(0)))
+   588→            outBus->setArrangement(arr);
+   589→        channels_ = st.channels;
+   590→    }
+   591→
+   592→    // Sync the host-visible parameter objects (the surface is authoritative
+   593→    // now; silent updates -- no performEdit notifications during restore).
+   594→    {
+   595→        double vals[kNumParams];
+   596→        surfaceToPlainArray(surface_, vals);
+   597→        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id)
+   598→            setParamNormalized(id, normalizedFromPlain(id, vals[id]));
+   599→    }
+   600→
+   601→    if (active_) {
+   602→        engineReady_ = engine_.prepare(cfg_, channels_);
+   603→        if (engineReady_) applyFullSurface();
+   604→        // R31: an active state restore may change the sample-domain config
+   605→        // (grain/base delay) -> the reported latency may change; the host
+   606→        // is told (the R30 U-2 live-update principle).
+   607→        notifyLatencyIfChanged();
+   608→    }
+   609→    return Steinberg::kResultOk;
+   610→}
+   611→
+   612→tresult PLUGIN_API OctavoxNativeProcessor::setEditorState(IBStream* state) {
+   613→    // Alias of the component state for hosts that use the controller path
+   614→    // on a single-component effect (idempotent with setState).
+   615→    return setState(state);
+   616→}
+   617→
+   618→tresult PLUGIN_API OctavoxNativeProcessor::setComponentState(IBStream* state) {
+   619→    // R20-P0 (IEditController::setComponentState): the base implementation
+   620→    // (EditController::setComponentState, vsteditcontroller.cpp:74) returns
+   621→    // kNotImplemented. For a single-component effect the controller part is
+   622→    // the same object as the component, and the VST3 contract documents
+   623→    // setComponentState as "receive the component state" -- hosts that drive
+   624→    // the controller interface (editor sync before setEditorState, project
+   625→    // reload paths that separate the component/controller views of the same
+   626→    // object) rely on it to sync the host-visible parameter CURRENT values
+   627→    // with the restored DSP state. Aliasing to the authoritative setState
+   628→    // (the same 'OVR1' blob, the same surface_/cfg_ overwrite, the same
+   629→    // silent parameter-object sync) is the exact correct semantics; the
+   630→    // restore is idempotent, so a host calling BOTH IComponent::setState and
+   631→    // IEditController::setComponentState just restores twice with identical
+   632→    // results.
+   633→    return setState(state);
+   634→}
+   635→
+   636→tresult PLUGIN_API OctavoxNativeProcessor::getEditorState(IBStream* state) {
+   637→    return getState(state);
+   638→}
+   639→
+   640→}  // namespace vst3wrap
+   641→}  // namespace octavox
+   642→

@@ -137,9 +137,12 @@ public:
     bool gestureActive() const { return gesture_.active; }
     uint32_t gestureParam() const { return gesture_.param; }
 
-    /// The fixed view size (identical on every platform).
+    /// The fixed view size (identical on every platform). R35: the height
+    /// grew 416 -> 520 for the Low End panel (the deliberate golden-frame
+    /// re-pin of R35 -- documented like R34's; every panel below the global
+    /// panel shifted down by 104 px).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 416;
+    static constexpr int kHeight = 520;
 
 private:
     struct Rect {

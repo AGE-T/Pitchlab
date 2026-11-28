@@ -337,8 +337,13 @@ existing telemetry plumbing.
 
 ## 7. Status
 
-Part A only. The recommendation — **Option B (tracked sub sine) +
-Option E (tracked harmonic bank) in the Option-G arrangement, driven
-by the existing R31 telemetry** — awaits the user's pick (and any
-parameter-list trimming) before Part B (the implementation round)
-begins.
+Part A delivered 2026-11-28; **Part B (the implementation) DELIVERED the
+same day** — the user approved the recommendation ("az ajánlottat
+választom, mehet az implementáció és a vst build"). The stage ships as
+`include/octavox/low_end.hpp` + `src/low_end.cpp` (core 16.5.0), the 10
+appended parameters (ids 39..48, state blob v4, the "Low End" unit), the
+LOW END editor panel (784x520, the documented re-pin), and the 12-case
+`r35_*` core battery implementing this section's verification plan (all
+green; see OCTAVOX_R35_SUB_BASS.md for the measured record and the two
+implementation truths the gates forced: the phase-exact one-pole duck and
+the free-running sub phase through the octave-switch dip).

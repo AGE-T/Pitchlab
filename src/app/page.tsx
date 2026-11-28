@@ -2,7 +2,40 @@ import fs from "node:fs";
 import path from "node:path";
 import { ReportViewer } from "../components/report-viewer";
 
-// R34 (current round): THE CHAIN-END STEREO WIDTH STAGE — delivered on the
+// R35 (current round): THE LOW END STAGE — SUB + BASS HARMONICS — delivered
+// on the user's request ("A láncba kellene egy sub, és egy bass harmonikusokat
+// generáló dsp" — the LOVEND/R-Bass product class; research first (Part A),
+// then the approved implementation: "az ajánlottat választom, mehet az
+// implementáció és a vst build"). The approved decision: Option B (the
+// pitch-tracked sub sine) + Option E (the pitch-tracked harmonic bank) in the
+// Option-G arrangement, driven by the EXISTING R31 telemetry (the id-7 pitch
+// law + the id-11 periodicity, gated at 0.80 with the R23 100 ms hold — zero
+// new analysis on the golden path). The stage (include/octavox/low_end.hpp,
+// core 16.5.0) runs at the chain end BEFORE the R34 width stage (the layers
+// are mono-centered and ride the width stage's exact mid path). 10 appended
+// parameters (ids 39..48, the "Low End" unit): Sub Enable/Level/Octaves(1|2)/
+// Range-Lo/Range-Hi, Harmonics Enable/Level/Shape(1/n..equal), Low Duck,
+// Low Crossover. State blob v4 (v3/v2/v1 restore bit-neutrally). The editor
+// gained the LOW END panel (rows C/D) — the view grew 784x416 -> 784x520 (the
+// documented re-pin; the golden frame re-pinned to 0xea44928190814605).
+// BIT-NEUTRAL DEFAULT: both sections off + duck 0 = the pre-R35 output is
+// bit-identical (the four r15 reference hashes unchanged). Verification: core
+// 138/138 Release AND ASan/UBSan/LSan (126 pre-R35 + 12 new r35 gates),
+// wrapper 22/22 (49-param surface, state v4/v3/v2 back-compat), ui 12/12
+// (low_end_controls: all 10 controls), module integration 19/19 (the new
+// low_end_module case on the SHIPPED .so: the sub octave 41.5 Hz measured
+// through a real parameter queue, mono-center, bypass gate bit-exact),
+// validator 47/47, Windows cross-build machine-code record IDENTICAL to
+// R32-W/R33-W/R34-W (ymm=275 vfmadd=26 cpuid=3 xgetbv=1). TWO implementation
+// truths the gates forced (kept as documentation): the LOW DUCK must be a
+// PHASE-EXACT complementary one-pole pair (a naive 2nd-order subtraction
+// rotates the band ~64 deg at 0.7*fc and leaves the fundamental untouched —
+// measured 0.7% vs 68% reduction), and the octave switch must let the sub's
+// phase accumulator run through the gate dip (a phase re-zero at a still-open
+// gate = a one-sample click, 0.27 vs the 0.007 steady slope). Delivery:
+// PitchLab_R35_LowEnd_VST3.zip (Linux + Windows bundles + PDB + README +
+// reports + logs + the real-render screenshots).
+// R34 (previous round): THE CHAIN-END STEREO WIDTH STAGE — delivered on the
 // user's request ("a stereo kep szelessege allithato, teljesen monora
 // osszehuzhato, a hang energiaja megtartva" — research first, then
 // implement): a correlation-adaptive energy-preserving width stage at the
@@ -110,8 +143,9 @@ const R34_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R34_STEREO_WIDTH.md")
 const R34_RESEARCH =
   "/home/z/my-project/OCTAVOX_R34_STEREO_WIDTH_RESEARCH.md";
 const R34_RESEARCH_LOCAL = path.join(process.cwd(), "OCTAVOX_R34_STEREO_WIDTH_RESEARCH.md");
-// R35 Part A: the sub + bass-harmonics options research (pending round —
-// implementation awaits the user's pick).
+const R35_REPORT =
+  "/home/z/my-project/OCTAVOX_R35_SUB_BASS.md";
+const R35_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R35_SUB_BASS.md");
 const R35_RESEARCH =
   "/home/z/my-project/OCTAVOX_R35_SUB_BASS_RESEARCH.md";
 const R35_RESEARCH_LOCAL = path.join(process.cwd(), "OCTAVOX_R35_SUB_BASS_RESEARCH.md");
@@ -155,7 +189,9 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R34: the stereo-width build (the current delivery: Linux + Windows).
+// R35: the Low End build (the current delivery: Linux + Windows).
+const R35_DEMO_ZIP = "PitchLab_R35_LowEnd_VST3.zip";
+// R34: the stereo-width build (the previous delivery).
 const R34_DEMO_ZIP = "PitchLab_R34_Stereo_Width_VST3.zip";
 // R33: the minimal-editor demo (the previous delivery).
 const R33_DEMO_ZIP = "PitchLab_R33_Minimal_UI_VST3.zip";
@@ -176,9 +212,10 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r35Report = readFirstExisting([R35_REPORT, R35_REPORT_LOCAL]);
+  const r35Research = readFirstExisting([R35_RESEARCH, R35_RESEARCH_LOCAL]);
   const r34Report = readFirstExisting([R34_REPORT, R34_REPORT_LOCAL]);
   const r34Research = readFirstExisting([R34_RESEARCH, R34_RESEARCH_LOCAL]);
-  const r35Research = readFirstExisting([R35_RESEARCH, R35_RESEARCH_LOCAL]);
   const r33Report = readFirstExisting([R33_REPORT, R33_REPORT_LOCAL]);
   const r32Report = readFirstExisting([R32_REPORT, R32_REPORT_LOCAL]);
   const r31Report = readFirstExisting([R31_REPORT, R31_REPORT_LOCAL]);
@@ -198,20 +235,27 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r35Report)
+    parts.push(r35Report.trim()); // R35 first (current round) — keeps the page H1
+  if (r35Research)
+    parts.push(
+      "\n\n---\n\n" +
+        r35Research
+          .replace(/^# /m, "## ") // demote the R35 research H1
+          .trim(),
+    );
   if (r34Report)
-    parts.push(r34Report.trim()); // R34 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r34Report
+          .replace(/^# /m, "## ") // demote the R34 H1 (previous round)
+          .trim(),
+    );
   if (r34Research)
     parts.push(
       "\n\n---\n\n" +
         r34Research
           .replace(/^# /m, "## ") // demote the research record H1
-          .trim(),
-    );
-  if (r35Research)
-    parts.push(
-      "\n\n---\n\n" +
-        r35Research
-          .replace(/^# /m, "## ") // demote the R35 research H1 (pending round)
           .trim(),
     );
   if (r33Report)
@@ -298,7 +342,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

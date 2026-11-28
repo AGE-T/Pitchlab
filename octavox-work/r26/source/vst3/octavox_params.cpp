@@ -44,6 +44,14 @@ constexpr ParamDomain kDomWetDry{0.0, 1.0, 0.0};
 constexpr ParamDomain kDomGain{0.0, 2.0, 0.0};
 constexpr ParamDomain kDomMs{0.0, 200.0, 0.0};
 constexpr ParamDomain kDomWidth{0.0, 1.0, 0.0};  // R34: continuous, like Wet/Dry
+// R35: the Low End section domains.
+constexpr ParamDomain kDomDb{-24.0, 12.0, 0.5};      // section levels
+constexpr ParamDomain kDomOctaves{1.0, 2.0, 1.0};    // 1 | 2
+constexpr ParamDomain kDomRangeLo{10.0, 40.0, 1.0};  // sub gate lower (Hz)
+constexpr ParamDomain kDomRangeHi{30.0, 120.0, 1.0}; // sub gate upper (Hz)
+constexpr ParamDomain kDomShape{0.0, 1.0, 0.0};      // harmonic recipe
+constexpr ParamDomain kDomDuck{0.0, 1.0, 0.0};       // low-band crossfade
+constexpr ParamDomain kDomXover{40.0, 400.0, 5.0};   // crossover (Hz)
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -122,11 +130,24 @@ const ParamSpec kSpecs[kNumParams] = {
     {voiceDelayId(7),  "Voice 8 Base Delay",   "V8 Delay",  "ms",        kDomMs,   kDefaultBaseMs[7], kAutomate, kUnitVoiceBase + 7},
     // -- R34 (id 38): the chain-end stereo width --------------------------
     {kStereoWidth, "Stereo Width",      "Width",     "",          kDomWidth,  1.0, kAutomate, kUnitGlobal},
+    // -- R35 (ids 39..48): the Low End section (the sub + bass-harmonics
+    // stage; defaults keep BOTH sections off and the duck at 0 = the stage
+    // is BIT-NEUTRAL; see the R35 research record + low_end.hpp)
+    {kSubEnable,  "Sub Enable",    "Sub",     "",       kDomBool,    0.0, kAutomate, kUnitLowEnd},
+    {kSubLevel,   "Sub Level",     "SubLvl",   "dB",     kDomDb,      0.0, kAutomate, kUnitLowEnd},
+    {kSubOctaves, "Sub Octaves",   "SubOct",   "",       kDomOctaves, 1.0, kAutomate, kUnitLowEnd},
+    {kSubRangeLo, "Sub Range Low", "SubLo",    "Hz",     kDomRangeLo, 20.0, kAutomate, kUnitLowEnd},
+    {kSubRangeHi, "Sub Range High", "SubHi",   "Hz",     kDomRangeHi, 60.0, kAutomate, kUnitLowEnd},
+    {kHarmEnable, "Harmonics Enable", "Harm",  "",       kDomBool,    0.0, kAutomate, kUnitLowEnd},
+    {kHarmLevel,  "Harmonics Level", "HarmLvl", "dB",   kDomDb,      0.0, kAutomate, kUnitLowEnd},
+    {kHarmShape,  "Harmonic Shape", "HarmShape", "",    kDomShape,   0.0, kAutomate, kUnitLowEnd},
+    {kLowDuck,    "Low Duck",      "Duck",     "",       kDomDuck,    0.0, kAutomate, kUnitLowEnd},
+    {kLowXover,   "Low Crossover", "Xover",    "Hz",     kDomXover,   100.0, kAutomate, kUnitLowEnd},
     // clang-format on
 };
 
 static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
-                  kStereoWidth == 38,
+                  kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -215,10 +236,41 @@ const char* const kParamHelp[kNumParams] = {
     "survive a mono collapse at any finite gain). Bypass disables the stage. "
     "NOT the Harmony Map (id 3): that is the musical per-voice interval "
     "switch, this is the stereo image.",
+    // R35 (ids 39..48): the Low End section
+    "Sub section enable (R35): a pitch-tracked sub-octave sine generated "
+    "from the tracked input bass note, added mono-centered into L/R before "
+    "the width stage. Default OFF (the stage is bit-neutral).",
+    "Sub level in dB [-24,+12] relative to the key-band envelope (0 dB = the "
+    "sub tracks the program's low-band level).",
+    "Sub octave depth: 1 = one octave below the tracked f0 (f0/2), 2 = two "
+    "octaves (f0/4). Switching mid-note crossfades through a ~10 ms dip.",
+    "Sub range gate, lower bound (Hz): the sub generates only while the "
+    "generated sub frequency f0/octaves is >= this. Default 20 Hz.",
+    "Sub range gate, upper bound (Hz): the sub generates only while the "
+    "generated sub frequency is <= this. Default 60 Hz (the musical sub "
+    "band). Note: with the engine's default detector domain (f0_min 60 Hz) "
+    "the tracked input f0 window that generates at octaves=1 is [60,120] Hz "
+    "-> sub 30..60 Hz.",
+    "Harmonics section enable (R35): the missing-fundamental bass-harmonic "
+    "bank (a pitch-tracked, HARMONIC-ONLY series at the tracked f0, "
+    "high-passed above the crossover) -- the psychoacoustic bass that small "
+    "speakers can reproduce. Default OFF.",
+    "Harmonics level in dB [-24,+12] (the bank is RMS-normalised; 0 dB "
+    "rides the key-band envelope).",
+    "Harmonic recipe [0,1]: 0 = the 1/n saw-ish series, 1 = equal "
+    "brightness. Continuous in between.",
+    "Low Duck [0,1]: crossfades the TRUE low band (below the crossover) down "
+    "as the harmonic layer comes up -- the 'small speaker' mode. Rides the "
+    "harmonics gate (never thins the bass while no layer is generated). "
+    "Default 0 = additive-only.",
+    "Low End crossover (Hz [40,400]): the key/duck/harmonics band edge. "
+    "Default 100 Hz. Also the harmonics range gate (only the "
+    "below-crossover note drives the bank), mirroring the referenced "
+    "product class.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 39 parameters");
+              "help text table must cover all 49 parameters");
 
 }  // namespace
 
@@ -303,6 +355,18 @@ Surface defaultSurface() {
         s.baseMs[v] = kDefaultBaseMs[v];
     }
     s.stereoWidth = 1.0;  // R34: the bit-neutral original image
+    // R35: the Low End section defaults (both sections OFF, duck 0 = the
+    // stage is bit-neutral; see the R35 research record)
+    s.subEnable = 0.0;
+    s.subLevelDb = 0.0;
+    s.subOctaves = 1.0;
+    s.subRangeLoHz = 20.0;
+    s.subRangeHiHz = 60.0;
+    s.harmEnable = 0.0;
+    s.harmLevelDb = 0.0;
+    s.harmShape = 0.0;
+    s.lowDuck = 0.0;
+    s.lowXoverHz = 100.0;
     return s;
 }
 
@@ -332,6 +396,16 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
         out[voiceDelayId(v)] = s.baseMs[v];
     }
     out[kStereoWidth] = s.stereoWidth;
+    out[kSubEnable] = s.subEnable;
+    out[kSubLevel] = s.subLevelDb;
+    out[kSubOctaves] = s.subOctaves;
+    out[kSubRangeLo] = s.subRangeLoHz;
+    out[kSubRangeHi] = s.subRangeHiHz;
+    out[kHarmEnable] = s.harmEnable;
+    out[kHarmLevel] = s.harmLevelDb;
+    out[kHarmShape] = s.harmShape;
+    out[kLowDuck] = s.lowDuck;
+    out[kLowXover] = s.lowXoverHz;
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -350,6 +424,16 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
         s.baseMs[v] = clampPlain(voiceDelayId(v), in[voiceDelayId(v)]);
     }
     s.stereoWidth = clampPlain(kStereoWidth, in[kStereoWidth]);
+    s.subEnable = clampPlain(kSubEnable, in[kSubEnable]);
+    s.subLevelDb = clampPlain(kSubLevel, in[kSubLevel]);
+    s.subOctaves = clampPlain(kSubOctaves, in[kSubOctaves]);
+    s.subRangeLoHz = clampPlain(kSubRangeLo, in[kSubRangeLo]);
+    s.subRangeHiHz = clampPlain(kSubRangeHi, in[kSubRangeHi]);
+    s.harmEnable = clampPlain(kHarmEnable, in[kHarmEnable]);
+    s.harmLevelDb = clampPlain(kHarmLevel, in[kHarmLevel]);
+    s.harmShape = clampPlain(kHarmShape, in[kHarmShape]);
+    s.lowDuck = clampPlain(kLowDuck, in[kLowDuck]);
+    s.lowXoverHz = clampPlain(kLowXover, in[kLowXover]);
 }
 
 //--------------------------------------------------------------------------
@@ -368,7 +452,12 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // param id 38) after the per-voice block. Version 1/2 blobs remain
 // READABLE: the width takes the bit-neutral default 1.0 (a restored
 // pre-R34 session is bit-identical to a pre-R34 build).
-constexpr int32_t kStateVersion = 3;
+// R35: version 4 appends the 10 Low End plain doubles (param ids 39..48)
+// after the width. Version 1/2/3 blobs remain READABLE: the Low End slots
+// take the bit-neutral defaults (both sections OFF, duck 0 -- a restored
+// pre-R35 session is bit-identical to a pre-R35 build).
+constexpr int32_t kStateVersion = 4;
+constexpr int32_t kStateVersionLegacy3 = 3;
 constexpr int32_t kStateVersionLegacy2 = 2;
 constexpr int32_t kStateVersionLegacy1 = 1;
 
@@ -455,7 +544,7 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The 38 plain values, fixed order (slot i == parameter id i)
+    // The 49 plain values, fixed order (slot i == parameter id i)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
@@ -470,11 +559,12 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy2 &&
-         version != kStateVersionLegacy1))
+        (version != kStateVersion && version != kStateVersionLegacy3 &&
+         version != kStateVersionLegacy2 && version != kStateVersionLegacy1))
         return false;
     const bool v2 = (version >= kStateVersionLegacy2);
-    const bool v3 = (version >= kStateVersion);
+    const bool v3 = (version >= kStateVersionLegacy3);
+    const bool v4 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -510,11 +600,17 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
 
     double vals[kNumParams];
     // v1/v2 blobs carry 38 plain doubles (ids 0..37); v3 appends the R34
-    // Stereo Width (id 38). Pre-fill the whole array with the width default
-    // so a v1/v2 read leaves slot 38 at the bit-neutral 1.0.
-    for (int i = 0; i < kNumParams; ++i) vals[i] = 1.0;
-    if (!r.readDoubleArray(vals,
-                           v3 ? kNumParams : kNumParams - 1))
+    // Stereo Width (id 38); v4 appends the 10 R35 Low End doubles (ids
+    // 39..48). Pre-fill the whole array with the DEFAULT surface so a
+    // v1/v2/v3 read leaves every missing slot at its bit-neutral default
+    // (width 1.0, both Low End sections off, duck 0).
+    {
+        double defaults[kNumParams];
+        surfaceToPlainArray(defaultSurface(), defaults);
+        for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
+    }
+    const int blobCount = v4 ? kNumParams : (v3 ? 39 : 38);
+    if (!r.readDoubleArray(vals, blobCount))
         return false;
 
     if (!sanitizeConfig(c)) return false;
@@ -653,6 +749,7 @@ void registerUnits(Steinberg::Vst::EditControllerEx1& controller) {
             static_cast<Steinberg::Vst::UnitID>(parent)));
     };
     addUnit(kUnitGlobal, "Global", Steinberg::Vst::kRootUnitId);
+    addUnit(kUnitLowEnd, "Low End", Steinberg::Vst::kRootUnitId);  // R35
     for (int v = 0; v < kMaxVoices; ++v) {
         char name[32];
         std::snprintf(name, sizeof(name), "Voice %d", v + 1);

@@ -73,6 +73,17 @@ using octavox::vst3wrap::kVoices;
 using octavox::vst3wrap::kSpread;
 using octavox::vst3wrap::kFeedback;
 using octavox::vst3wrap::kWetDry;
+// R35: the Low End parameter ids (the section's UI controls).
+using octavox::vst3wrap::kSubEnable;
+using octavox::vst3wrap::kSubLevel;
+using octavox::vst3wrap::kSubOctaves;
+using octavox::vst3wrap::kSubRangeLo;
+using octavox::vst3wrap::kSubRangeHi;
+using octavox::vst3wrap::kHarmEnable;
+using octavox::vst3wrap::kHarmLevel;
+using octavox::vst3wrap::kHarmShape;
+using octavox::vst3wrap::kLowDuck;
+using octavox::vst3wrap::kLowXover;
 using octavox::vst3wrap::voiceOffsetId;
 using octavox::vst3wrap::voiceGainId;
 using octavox::vst3wrap::voiceMuteId;
@@ -367,6 +378,17 @@ static void caseHitMapCoverage(CaseResult& c) {
         {200, 123, kFeedback},    // feedback track
         {485, 123, kWetDry},      // mix track
         {651, 123, kStereoWidth}, // R34: stereo width track
+        // R35: the Low End panel (row C = SUB, row D = HARMONICS).
+        {33, 181, kSubEnable},    // sub toggle box
+        {150, 181, kSubLevel},    // sub level track
+        {329, 181, kSubOctaves},  // sub octaves toggle (1|2)
+        {410, 182, kSubRangeLo},  // range LO field
+        {490, 182, kSubRangeHi},  // range HI field
+        {33, 227, kHarmEnable},   // harmonics toggle box
+        {150, 227, kHarmLevel},   // harmonics level track
+        {350, 227, kHarmShape},   // shape track
+        {490, 227, kLowDuck},     // duck track
+        {600, 228, kLowXover},    // crossover field
     };
     for (const auto& t : pts) {
         m.press(t.x, t.y);
@@ -384,6 +406,8 @@ static void caseHitMapCoverage(CaseResult& c) {
         check(c, known, "unexpected param id " + std::to_string(e.id));
     }
     // The per-voice controls: transpose/gain/delay/mute for all 8 voices.
+    // (R35: the voice panel shifted down by 104 px with the Low End panel
+    // above it -- the deliberate re-pin.)
     MockHandler mh2;
     p->setComponentHandler(&mh2);
     MinimalUiModel m2(p, p, "V");
@@ -393,7 +417,7 @@ static void caseHitMapCoverage(CaseResult& c) {
         const int cx = 24 + v * 93;
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
                                    voiceDelayId(v), voiceMuteId(v)};
-        const int ys[] = {182, 203, 220, 243};
+        const int ys[] = {286, 307, 324, 347};
         for (int k = 0; k < 4; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
@@ -531,7 +555,7 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // V1 transpose field: drag UP by 50 px == +1.00 st (0.02/px).
     // (Consecutive gestures on the same control are spaced > 4 px apart so
     // the model's double-click detector does not fire between them.)
-    const int cx = 24 + 42, cy = 182;
+    const int cx = 24 + 42, cy = 286;
     m.press(cx, cy);
     m.dragTo(cx, cy - 50);
     m.release(cx, cy - 50);
@@ -552,9 +576,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 220);
-    m.dragTo(cx, 220 - 25);
-    m.release(cx, 220 - 25);
+    m.press(cx, 324);
+    m.dragTo(cx, 324 - 25);
+    m.release(cx, 324 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -576,8 +600,8 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 243);
-    m.release(24 + 42, 243);
+    m.press(24 + 42, 347);
+    m.release(24 + 42, 347);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
                  mh.ev[b0 + 2].kind == 2,
@@ -639,10 +663,10 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m6(p, p, "V");
     m6.tick();
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
-    m6.press(24 + 42, 243);
-    m6.release(24 + 42, 243);
-    m6.press(24 + 42, 243);
-    m6.release(24 + 42, 243);
+    m6.press(24 + 42, 347);
+    m6.release(24 + 42, 347);
+    m6.press(24 + 42, 347);
+    m6.release(24 + 42, 347);
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
           "rapid mute pair flips twice, back to 1 (no reset stick)");
 
@@ -691,12 +715,128 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 220);
-    m.release(cx5, 220);
-    m.press(cx5, 220);
-    m.release(cx5, 220);
+    m.press(cx5, 324);
+    m.release(cx5, 324);
+    m.press(cx5, 324);
+    m.release(cx5, 324);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
+}
+
+static void caseLowEndControls(CaseResult& c) {
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);  // born-1 ownership
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    MinimalUiModel m(p, p, "V");
+    m.tick();
+
+    // The section toggles: bool flips, one protocol triple each.
+    const size_t b0 = mh.ev.size();
+    m.press(33, 181);  // SUB enable box (row C)
+    m.release(33, 181);
+    check(c, m.cachedPlain(kSubEnable) == 1.0, "sub toggle flips ON");
+    check(c, mh.ev.size() - b0 == 3, "sub toggle = one begin/perform/end");
+    m.press(33, 227);  // HARMONICS enable box (row D)
+    m.release(33, 227);
+    check(c, m.cachedPlain(kHarmEnable) == 1.0, "harm toggle flips ON");
+
+    // The Sub Octaves control is a TWO-VALUE discrete control (1 | 2):
+    // every click flips it; a rapid same-spot pair flips TWICE (the R34.1
+    // law extended to the two-value case -- never a default reset).
+    MinimalUiModel m2(p, p, "V");
+    m2.tick();
+    check(c, m2.cachedPlain(kSubOctaves) == 1.0, "octaves default 1");
+    m2.press(329, 181);
+    m2.release(329, 181);
+    check(c, m2.cachedPlain(kSubOctaves) == 2.0, "octaves click -> 2");
+    m2.press(329, 181);
+    m2.release(329, 181);
+    m2.press(329, 181);
+    m2.release(329, 181);
+    check(c, m2.cachedPlain(kSubOctaves) == 2.0,
+          "rapid octaves pair flips twice (no default reset)");
+
+    // The sub level slider: absolute drag, the same track law as pitch
+    // (the geometry-mapped value; the level domain [-24,+12] is not
+    // symmetric, so 75% of the track is +3.0 dB, not +6). Double-click =
+    // the default 0 dB.
+    {
+        const int lx = 120, lw = 170, ly = 181;
+        MockHandler mhL;
+        p->setComponentHandler(&mhL);
+        MinimalUiModel ml(p, p, "V");
+        ml.tick();
+        const int x1 = lx + (lw * 3) / 4;
+        ml.press(lx + lw / 4, ly);
+        ml.dragTo(x1, ly);
+        ml.release(x1, ly);
+        const double expect = plainFromNormalized(
+            kSubLevel, static_cast<double>(x1 - lx) / (lw - 1));
+        check(c, std::fabs(expect - 3.0) < 0.05,
+              "75% of the level track ~= +3.0 dB (geometry)");
+        check(c, std::fabs(ml.cachedPlain(kSubLevel) - expect) < 1e-9,
+              "sub level drag == the track-mapped plain value");
+        ml.press(lx + lw / 2, ly);
+        ml.release(lx + lw / 2, ly);
+        ml.press(lx + lw / 2 + 1, ly);
+        ml.release(lx + lw / 2 + 1, ly);
+        check(c, ml.cachedPlain(kSubLevel) == 0.0,
+              "level double-click resets to the default 0 dB");
+        p->setComponentHandler(nullptr);
+    }
+
+    // The range fields: relative drags, 4 px = 1 Hz, up = increase; the
+    // clamps hold; double-click = the documented default.
+    {
+        MockHandler mhR;
+        p->setComponentHandler(&mhR);
+        MinimalUiModel mr(p, p, "V");
+        mr.tick();
+        mr.press(410, 182);
+        mr.dragTo(410, 182 - 40);
+        mr.release(410, 182 - 40);
+        check(c, mr.cachedPlain(kSubRangeLo) == 30.0,
+              "40px up = LO 20 -> 30 Hz");
+        // (>=5 px from the previous press so the double-click detector
+        // stays quiet -- the clamp gesture must be a real drag.)
+        mr.press(416, 182);
+        mr.dragTo(416, 182 + 5000);
+        mr.release(416, 182 + 5000);
+        check(c, mr.cachedPlain(kSubRangeLo) == 10.0, "LO clamps at 10 Hz");
+        mr.press(422, 182);  // 6 px from the clamp press: no stray dbl
+        mr.release(422, 182);
+        mr.press(422, 182);  // same spot, rapid: the double-click
+        mr.release(422, 182);
+        check(c, mr.cachedPlain(kSubRangeLo) == 20.0,
+              "LO double-click resets to 20 Hz");
+        mr.press(490, 182);
+        mr.dragTo(490, 182 - 20);
+        mr.release(490, 182 - 20);
+        check(c, mr.cachedPlain(kSubRangeHi) == 65.0,
+              "20px up = HI 60 -> 65 Hz");
+        mr.press(600, 228);
+        mr.dragTo(600, 228 - 25);
+        mr.release(600, 228 - 25);
+        check(c, mr.cachedPlain(kLowXover) == 125.0,
+              "25px up = XOVER 100 -> 125 Hz");
+        p->setComponentHandler(nullptr);
+    }
+
+    // Shape + duck sliders: absolute [0,1] tracks.
+    {
+        MockHandler mhS;
+        p->setComponentHandler(&mhS);
+        MinimalUiModel ms(p, p, "V");
+        ms.tick();
+        ms.press(320 + 120 / 2, 227);
+        ms.release(320 + 120 / 2, 227);
+        const double sh = ms.cachedPlain(kHarmShape);
+        check(c, sh > 0.49 && sh < 0.52, "shape centre press ~= 0.5");
+        ms.press(460 + 100 - 1, 227);
+        ms.release(460 + 100 - 1, 227);
+        check(c, ms.cachedPlain(kLowDuck) == 1.0, "duck right end = 100%");
+        p->setComponentHandler(nullptr);
+    }
 }
 
 static void caseTelemetryDisplayValues(CaseResult& c) {
@@ -764,7 +904,12 @@ static void caseGoldenRender(CaseResult& c) {
     // joined the global panel's row B (x 576..726), the row-B identity
     // line moved to the footer ("R34 - FIXED 784x416") -- the frame hash
     // changed consciously from the R33 pin 0x0f80c7f43a8358ad.
-    const uint64_t kGolden = 0x929df78511dc9220ULL;
+    // R35 re-pin (DELIBERATE layout change, documented): the LOW END panel
+    // (16,152,752,96; rows C/D) joined between the global and voice panels,
+    // the view grew 416 -> 520, the voice/telemetry panels shifted +104 px,
+    // the footer identity line reads "R35 - FIXED 784x520" -- the frame
+    // hash changed consciously from the R34 pin 0x929df78511dc9220.
+    const uint64_t kGolden = 0xea44928190814605ULL;
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -832,7 +977,7 @@ static void caseViewLifecycle(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize");
     check(c, vr.right - vr.left == MinimalUiModel::kWidth &&
                  vr.bottom - vr.top == MinimalUiModel::kHeight,
-          "size 784x416");
+          "size 784x520 (the R35 re-pin)");
     // attached without a frame / with a bogus type must fail cleanly.
     check(c, view->attached((void*)0x1234, "Bogus") == kResultFalse,
           "bogus platform type refused");
@@ -1012,6 +1157,7 @@ int main() {
         {"value_relative_drag", caseValueRelativeDrag},
         {"toggle_and_stepper", caseToggleAndStepper},
         {"double_click_default", caseDoubleClickDefault},
+        {"low_end_controls", caseLowEndControls},
         {"telemetry_display_values", caseTelemetryDisplayValues},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},

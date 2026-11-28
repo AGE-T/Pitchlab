@@ -2134,6 +2134,7 @@ const VoiceStats& AlignedDelayLine::voiceStats(int v) const {
 struct MultichannelShifter::MImpl {
     std::vector<AlignedDelayLine*> engines;
     StereoWidthStage width;  ///< R34: the chain-end width stage (L/R = ch 0/1)
+    LowEndStage lowend;     ///< R35: the chain-end sub + harmonics stage
     Config cfg{};
     int channels = 0;
 };
@@ -2163,6 +2164,7 @@ bool MultichannelShifter::prepare(const Config& cfg, int channels) {
         }
         mimpl_->cfg = cfg;
         mimpl_->width.prepare(cfg.sample_rate);  // R34 (state reset, like the engines)
+        mimpl_->lowend.prepare(cfg.sample_rate); // R35 (same law)
         return true;
     }
     if (mimpl_) {
@@ -2186,6 +2188,7 @@ bool MultichannelShifter::prepare(const Config& cfg, int channels) {
             mimpl_->engines.push_back(e);
         }
         mimpl_->width.prepare(cfg.sample_rate);  // R34
+        mimpl_->lowend.prepare(cfg.sample_rate); // R35
     } catch (...) {
         if (mimpl_) {
             for (auto* e : mimpl_->engines) delete e;
@@ -2200,7 +2203,8 @@ bool MultichannelShifter::prepare(const Config& cfg, int channels) {
 void MultichannelShifter::reset() {
     if (!mimpl_) return;
     for (auto* e : mimpl_->engines) e->reset();
-    mimpl_->width.reset();  // R34 (targets persist, like the engine params)
+    mimpl_->width.reset();   // R34 (targets persist, like the engine params)
+    mimpl_->lowend.reset();  // R35 (same law)
 }
 
 void MultichannelShifter::setRatio(double r) {
@@ -2244,7 +2248,8 @@ void MultichannelShifter::setWetDry(double wet) {
 void MultichannelShifter::setBypass(bool on) {
     if (!mimpl_) return;
     for (auto* e : mimpl_->engines) e->setBypass(on);
-    mimpl_->width.setBypass(on);  // R34: bypass gates the width stage OFF
+    mimpl_->width.setBypass(on);   // R34: bypass gates the width stage OFF
+    mimpl_->lowend.setBypass(on);  // R35: bypass gates the low-end stage OFF
 }
 
 // R34: the chain-end stereo width stage (see stereo_width.hpp for the
@@ -2254,12 +2259,39 @@ void MultichannelShifter::setStereoWidth(double w) {
     mimpl_->width.setWidth(w);
 }
 
+// R35: the chain-end low-end stage (see low_end.hpp for the full
+// sub + bass-harmonics contract).
+void MultichannelShifter::setLowEnd(const LowEndParams& p) {
+    if (!mimpl_) return;
+    mimpl_->lowend.setParams(p);
+}
+
 double MultichannelShifter::stereoWidthGain() const {
     return mimpl_ ? mimpl_->width.gain() : 1.0;
 }
 
 double MultichannelShifter::stereoWidthCorrelation() const {
     return mimpl_ ? mimpl_->width.correlation() : 0.0;
+}
+
+// R35 diagnostics (tests/reports only).
+double MultichannelShifter::lowEndSubGate() const {
+    return mimpl_ ? mimpl_->lowend.subGate() : 0.0;
+}
+double MultichannelShifter::lowEndHarmGate() const {
+    return mimpl_ ? mimpl_->lowend.harmGate() : 0.0;
+}
+double MultichannelShifter::lowEndSubHz() const {
+    return mimpl_ ? mimpl_->lowend.subHz() : 0.0;
+}
+double MultichannelShifter::lowEndHarmHz() const {
+    return mimpl_ ? mimpl_->lowend.harmHz() : 0.0;
+}
+double MultichannelShifter::lowEndEnvelope() const {
+    return mimpl_ ? mimpl_->lowend.envelope() : 0.0;
+}
+double MultichannelShifter::lowEndDuckEffective() const {
+    return mimpl_ ? mimpl_->lowend.duckEffective() : 0.0;
 }
 
 bool MultichannelShifter::ready() const { return mimpl_ != nullptr; }
@@ -2271,9 +2303,31 @@ int MultichannelShifter::latencySamples() const {
 void MultichannelShifter::process(const float* const* in, float* const* out,
                                   int channels, int n) {
     if (!mimpl_ || channels != mimpl_->channels) return;
+    // R35: feed the low-end stage's tracker source at the BLOCK START --
+    // the values the reference engine's observers published at the END of
+    // the previous block (pure feed-forward; zero new analysis on the
+    // golden path; the stage is inert at the defaults so this is a pure
+    // state write into the stage, never an engine touch). The PITCH law is
+    // the R31 telemetry's id-7 law (the validated tracked value when the
+    // engine's tracking gate is on and locked, else the raw detector
+    // estimate); the CONFIDENCE is the periodicity score (the id-11
+    // ingredient).
+    if (!mimpl_->engines.empty()) {
+        const double tracked = mimpl_->engines[0]->trackedHz();
+        const double f0 = tracked > 0.0 ? tracked
+                                        : mimpl_->engines[0]->lastEstimateHz();
+        const double conf =
+            1.0 - mimpl_->engines[0]->lastEstimateCmndfMin();
+        mimpl_->lowend.setPitchSource(f0, conf);
+    }
     for (int c = 0; c < channels; ++c) {
         mimpl_->engines[c]->process(in[c], out[c], n);
     }
+    // R35: the low-end stage BEFORE the R34 width stage (the generated
+    // layers are mono-centered and ride the width stage's exact mid path;
+    // see low_end.hpp). No-op at the defaults (bit-neutral; the stage
+    // checks its own inertness + channel count).
+    mimpl_->lowend.process(out, channels, n);
     // R34: the width stage AT THE CHAIN END -- after every channel engine,
     // before the buffers return to the host. No-op at the default width
     // (bit-neutral; the stage checks its own inertness + channel count).
@@ -2352,6 +2406,6 @@ double AlignedDelayLine::trackedHz() const {
     return impl_ ? impl_->control.diagnostics().tracked_hz : 0.0;
 }
 
-const char* versionString() { return "octavox-native 16.4.0"; }
+const char* versionString() { return "octavox-native 16.5.0"; }
 
 }  // namespace octavox
