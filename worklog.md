@@ -1365,3 +1365,35 @@ harmonic bank, in the Option-G arrangement).
   are known-achievable; the ziglang.org 0.13.0 tarball URL answers 200.
 - First run monitored via the API; failures would be fixed and re-run
   until green (the standing verification standard).
+
+### CI first-run verification (run 46194969903, 2026-11-28T22:06Z) — GREEN on the first attempt, verified via the API + artifact download
+
+- **Timings** (ubuntu-24.04, the free 4-core runners): linux-vst3
+  1m24s · linux-core 3m28s · windows-vst3 2m49s (total 4m20s wall, the
+  windows job waiting on the linux twin). All three jobs + the run:
+  `success`.
+- **The full matrix, from the logs**: core 138/138 Release AND 138/138
+  ASan/UBSan (the four r15 reference hashes REPRODUCED on the runner's
+  Ubuntu g++-14 14.2 — the compiler-sensitivity concern resolved) ·
+  wrapper 22/22 · module integration 19/19 (on the shipped CI bundle) ·
+  UI 12/12 under Xvfb (incl. the x11_pixel_identity attach) · validator
+  47/47 twice (the automatic module post-build pass + the manual re-run).
+- **Machine-code records**: Linux .so ymm=230 vfmadd=11 cpuid=13 xgetbv=1
+  X11=1 (the same counts as the local R35 twin; size 520120 vs 503536 —
+  different distro libstdc++/link layout, structure identical) · Windows
+  PE32+ DLL x86-64 ymm=275 vfmadd=26 cpuid=3 xgetbv=1, GetPluginFactory
+  exported, the same 12 system-DLL imports, moduleinfo twin
+  byte-identical.
+- **The strongest result — the artifacts, downloaded and compared**: the
+  CI Windows module's **.text section (529,190 bytes) is BYTE-IDENTICAL
+  to the delivered R35 binary** (.rdata and .data also; the only 442
+  differing bytes sit in the .buildid/.debug_* metadata — the embedded
+  build path). Same Zig 0.13.0 + same pinned SDK + same sources → the
+  same machine code, independently reproduced on a different machine.
+  The CI editor screenshots are **byte-identical to the delivered
+  r35_editor_default/demo.png** (md5 7b9f868c… / c23ef137… — the
+  deterministic renderer reproduces the exact frames).
+- Artifacts: `pitchlab-linux-vst3` (the Linux bundle + the evidence set +
+  the two screenshots + SHA256SUMS, 239 KB) and `pitchlab-windows-x64-vst3`
+  (the PE32+ bundle + PDB + the verification record + SHA256SUMS,
+  1.78 MB), downloadable from the run's page in the Actions tab.
