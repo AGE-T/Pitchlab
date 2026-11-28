@@ -1311,8 +1311,14 @@ harmonic bank, in the Option-G arrangement).
   section (meta + hero + the R35 card + the R35 screenshots; layout.tsx
   title/description) · browser-verified (desktop 1280 + mobile 390, the
   zip download byte-identical, images 200, console clean, lint clean).
-- **PUSH PENDING:** the sandbox reset again deleted the GitHub token +
-  credentials + the remote URL. The R35 commit (source + docs + web +
-  worklog) is prepared locally on the r31-telemetry-demo line; awaiting
-  the token re-upload to push (the standing push-first procedure). Main
-  remains untouched.
+- **PUSH COMPLETED** as b5b0673 (r31-telemetry-demo: 73feaff..b5b0673; 48
+  files, 26A + 22M, zero deletions — the same selective-file-list method
+  as R34.1; .env preserved, the vst3sdk gitlink cc2adc90 unchanged, the
+  stray src/app/report-viewer.tsx duplicate + the r32/r33 staging
+  package_README leftovers deliberately excluded, same as the R34
+  precedent). Pushed in the reconnected session after the user
+  re-uploaded the token (the standing push-first procedure). Verified
+  via the GitHub API: branch tip b5b0673, the delivery files
+  byte-size-identical (zip 2035358, delivery record 8389, low_end.cpp
+  15572, core-suite log 60421), remote main 42757e7 untouched (user:
+  stay on this branch, main untouched).
