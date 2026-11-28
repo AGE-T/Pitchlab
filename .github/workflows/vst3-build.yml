@@ -1,0 +1,414 @@
+# ============================================================================
+# PitchLab VST3 CI -- the reproducible plugin build on GitHub Actions
+# ============================================================================
+# Mirrors the verified local procedure of the r31-telemetry-demo line
+# (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
+#  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
+#
+#   linux-core    the DSP core suite, 138 cases, Release AND ASan/UBSan
+#                 (octavox-work/r26/source; no SDK, no X11 needed)
+#   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
+#                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
+#                 component SHAs, fetch-verified) -> build (the SDK
+#                 validator runs automatically in the module post-build)
+#                 -> wrapper 22 + module-integration 19 + UI 12 tests
+#                 (real X11 under Xvfb) -> validator 47 -> machine-code
+#                 record -> editor screenshots -> artifact
+#   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
+#                 (octavox-work/r24/win-zig, the R24-W/R32-W recorded
+#                 method): moduleinfotool host shim + the Linux twin's
+#                 moduleinfo.json -> genuine PE32+ bundle -> the
+#                 machine-code verification gates -> artifact
+#
+# Toolchain notes: g++-14 (the verified environment's compiler; the four
+# r15 reference-hash gates inside the core suite are compiler-sensitive),
+# the runner image's cmake, Zig 0.13.0 from ziglang.org. The VST3 SDK is
+# NOT redistributed with this repository: it is fetched at the pinned,
+# verified revisions by get_vst3_sdk.sh on every run (the Steinberg dual
+# license forbids redistribution).
+#
+# Web-only pushes (src/, public/, docs, screenshots) do not trigger the
+# build; the workflow can always be run manually via workflow_dispatch.
+# ============================================================================
+
+name: PitchLab VST3 CI
+
+on:
+  push:
+    branches: [r31-telemetry-demo]
+    paths-ignore:
+      - 'src/**'
+      - 'public/**'
+      - 'db/**'
+      - 'prisma/**'
+      - 'mini-services/**'
+      - 'examples/**'
+      - 'upload/**'
+      - 'tool-results/**'
+      - '.zscripts/**'
+      - '*.md'
+      - '*.png'
+      - 'package.json'
+      - 'bun.lock'
+      - 'components.json'
+      - 'next.config.ts'
+      - 'eslint.config.mjs'
+      - 'postcss.config.mjs'
+      - 'Caddyfile'
+      - '.env*'
+  workflow_dispatch:
+
+concurrency:
+  group: vst3-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SRC: octavox-work/r26/source
+  WINZIG: octavox-work/r24/win-zig
+  INTERP: LAGRANGE6
+  DETECTOR: DECIMATED
+  BUNDLE: PitchLab_Lagrange6_Balanced
+
+jobs:
+  # --------------------------------------------------------------------------
+  # The DSP core: 138-case suite, Release + ASan/UBSan legs
+  # --------------------------------------------------------------------------
+  linux-core:
+    name: Linux DSP core - 138-case suite (Release + ASan/UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (the r31-telemetry-demo line)
+        uses: actions/checkout@v4
+
+      - name: Install toolchain (g++-14, the verified environment's compiler)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-14
+
+      - name: Core suite (Release — 138 cases incl. the four r15 reference hashes)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence_ci
+          cmake -S "$SRC" -B build_core -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build_core -j"$(nproc)"
+          ./build_core/octavox_tests --json evidence_ci/core_release.json 2>&1 \
+            | tee evidence_ci/core_release_stdout.txt
+          grep -q "passed, 0 failed" evidence_ci/core_release_stdout.txt
+
+      - name: Core suite (ASan + UBSan — the same 138 cases)
+        run: |
+          set -euo pipefail
+          cmake -S "$SRC" -B build_core_asan -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-14 \
+            -DENABLE_SANITIZERS=ON
+          cmake --build build_core_asan -j"$(nproc)"
+          ./build_core_asan/octavox_tests --json evidence_ci/core_asan.json 2>&1 \
+            | tee evidence_ci/core_asan_stdout.txt
+          grep -q "passed, 0 failed" evidence_ci/core_asan_stdout.txt
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## Linux DSP core"
+            echo
+            echo "| leg | result |"
+            echo "|---|---|"
+            echo "| Release | $(grep -o '[0-9]* passed, [0-9]* failed, [0-9]* total' evidence_ci/core_release_stdout.txt 2>/dev/null | head -1) |"
+            echo "| ASan/UBSan | $(grep -o '[0-9]* passed, [0-9]* failed, [0-9]* total' evidence_ci/core_asan_stdout.txt 2>/dev/null | head -1) |"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload evidence (always, for diagnosis)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-suite-logs
+          path: evidence_ci/
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
+  # The Linux VST3 bundle: build + the full verification battery
+  # --------------------------------------------------------------------------
+  linux-vst3:
+    name: Linux VST3 bundle - build + 22/19/12/47 verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain (g++-14, X11 dev, Xvfb, zip)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-14 libx11-dev xvfb zip
+
+      - name: Start Xvfb :99 (the editor's real-X11 attach + pixel-identity tests)
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 2
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - name: Acquire the pinned VST3 SDK (v3.7.12_build_20, SHA-verified)
+        run: |
+          set -euo pipefail
+          rm -rf octavox-work/vst3sdk
+          "$SRC/tools/get_vst3_sdk.sh"
+
+      - name: Build the Linux bundle (the SDK validator runs automatically)
+        run: |
+          set -euo pipefail
+          cmake -S "$SRC/vst3" -B "$SRC/vst3/build_ci" -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF
+          cmake --build "$SRC/vst3/build_ci" -j"$(nproc)"
+
+      - name: Locate the build outputs
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$(find "$SRC/vst3/build_ci" -type d -name "$BUNDLE.vst3" | head -1)"
+          BIN_DIR="$(dirname "$(find "$SRC/vst3/build_ci" -type f -name octavox_vst3_wrapper_tests | head -1)")"
+          test -n "$BUNDLE_DIR" && test -d "$BUNDLE_DIR"
+          test -n "$BIN_DIR" && test -d "$BIN_DIR"
+          echo "BUNDLE_DIR=$BUNDLE_DIR" >> "$GITHUB_ENV"
+          echo "BIN_DIR=$BIN_DIR" >> "$GITHUB_ENV"
+
+      - name: Wrapper tests (the 22-case in-process suite)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence_ci
+          "$BIN_DIR/octavox_vst3_wrapper_tests" 2>&1 | tee evidence_ci/wrapper_tests.txt
+          grep -q "passed, 0 failed" evidence_ci/wrapper_tests.txt
+
+      - name: Module integration tests (the 19-case suite on the shipped bundle)
+        run: |
+          set -euo pipefail
+          "$BIN_DIR/octavox_module_integration_tests" \
+            --json evidence_ci/module_integration.json 2>&1 \
+            | tee evidence_ci/module_integration_stdout.txt
+          grep -q "passed, 0 failed" evidence_ci/module_integration_stdout.txt
+
+      - name: UI tests (the 12-case suite, real X11 under Xvfb)
+        run: |
+          set -euo pipefail
+          "$BIN_DIR/octavox_ui_tests" 2>&1 | tee evidence_ci/ui_tests.txt
+          grep -q "passed, 0 failed" evidence_ci/ui_tests.txt
+
+      - name: SDK validator (the 47-test conformance run, re-run manually)
+        run: |
+          set -euo pipefail
+          "$BIN_DIR/validator" "$BUNDLE_DIR" 2>&1 | tee evidence_ci/validator.txt
+          grep -q "tests passed, 0 tests failed" evidence_ci/validator.txt
+
+      - name: Editor screenshots (the real renderer, offscreen)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence_ci/screenshots
+          "$BIN_DIR/octavox_ui_screenshot" evidence_ci/screenshots/ci_editor_default.png default
+          "$BIN_DIR/octavox_ui_screenshot" evidence_ci/screenshots/ci_editor_demo.png demo
+
+      - name: Linux module machine-code record + structural gates
+        run: |
+          set -euo pipefail
+          SO="$(find "$BUNDLE_DIR" -type f -name '*.so' | head -1)"
+          test -n "$SO"
+          YMM="$(objdump -d "$SO" | grep -c ymm || true)"
+          VFMADD="$(objdump -d "$SO" | grep -c vfmadd || true)"
+          CPUID="$(objdump -d "$SO" | grep -c cpuid || true)"
+          XGETBV="$(objdump -d "$SO" | grep -c xgetbv || true)"
+          X11REFS="$(objdump -T "$SO" | grep -c XOpenDisplay || true)"
+          {
+            echo "LINUX MODULE ($BUNDLE.vst3):"
+            echo "  ymm uses    : $YMM"
+            echo "  vfmadd uses : $VFMADD"
+            echo "  cpuid uses  : $CPUID"
+            echo "  xgetbv uses : $XGETBV"
+            echo "  X11 refs    : $X11REFS"
+            echo "  size        : $(stat -c%s "$SO")"
+          } | tee evidence_ci/linux_machinecode.txt
+          # Structural gates: the R24 SIMD capability layer must be present.
+          [ "$CPUID" -ge 1 ]
+          [ "$XGETBV" -ge 1 ]
+          [ "$YMM" -ge 1 ]
+
+      - name: Assemble the artifact
+        run: |
+          set -euo pipefail
+          mkdir -p ci_out/evidence
+          cp -a "$BUNDLE_DIR" ci_out/
+          cp -a evidence_ci/. ci_out/evidence/
+          (cd ci_out && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          {
+            echo "### Linux VST3 bundle"
+            echo
+            echo '```'
+            (cd ci_out && grep '\.so$\|moduleinfo' SHA256SUMS || true)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the Linux VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitchlab-linux-vst3
+          path: ci_out/
+          if-no-files-found: error
+
+      - name: Upload evidence (always, for diagnosis)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-vst3-logs
+          path: evidence_ci/
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
+  # The Windows x64 cross-build (Zig 0.13.0, the recorded R24-W method)
+  # --------------------------------------------------------------------------
+  windows-vst3:
+    name: Windows x64 VST3 (Zig 0.13.0 cross-build, machine-code verified)
+    needs: linux-vst3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zip
+
+      - name: Download the Linux twin (the moduleinfo source)
+        uses: actions/download-artifact@v4
+        with:
+          name: pitchlab-linux-vst3
+          path: linux_twin
+
+      - name: Install Zig 0.13.0 (the recorded cross toolchain)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/toolchains"
+          curl -sSfL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
+            -o /tmp/zig.tar.xz
+          tar -xJf /tmp/zig.tar.xz -C "$HOME/toolchains"
+          "$HOME/toolchains/zig-linux-x86_64-0.13.0/zig" version
+
+      - name: Acquire the pinned VST3 SDK (v3.7.12_build_20, SHA-verified)
+        run: |
+          set -euo pipefail
+          rm -rf octavox-work/vst3sdk
+          "$SRC/tools/get_vst3_sdk.sh"
+
+      - name: Configure the Windows cross-build
+        run: |
+          set -euo pipefail
+          cmake -S "$SRC/vst3" -B "$SRC/vst3/build_win_ci" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOCTAVOX_VST3_INTERPOLATION="$INTERP" \
+            -DOCTAVOX_VST3_DETECTOR="$DETECTOR" \
+            -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/$WINZIG/zig-win-toolchain.cmake" \
+            -DVST3_SDK_ROOT="$GITHUB_WORKSPACE/octavox-work/vst3sdk"
+
+      - name: Build moduleinfotool + plant the host shim
+        run: |
+          set -euo pipefail
+          cmake --build "$SRC/vst3/build_win_ci" --target moduleinfotool
+          MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' -path '*/bin/*' | head -1)"
+          if [ -z "$MITOOL" ]; then
+            MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' | head -1)"
+          fi
+          test -n "$MITOOL"
+          cp "$WINZIG/moduleinfotool-host.sh" "$MITOOL"
+          chmod +x "$MITOOL"
+          echo "moduleinfotool host shim planted at: $MITOOL"
+
+      - name: Cross-build the Windows bundle
+        run: |
+          set -euo pipefail
+          TWIN="$(find linux_twin -type f -name moduleinfo.json | head -1)"
+          test -n "$TWIN"
+          export OCTAVOX_TWIN_MODULEINFO="$GITHUB_WORKSPACE/$TWIN"
+          export PATH="$GITHUB_WORKSPACE/$WINZIG/host-shims:$PATH"
+          cmake --build "$SRC/vst3/build_win_ci" -j"$(nproc)"
+
+      - name: Machine-code verification (the R3x-W record method)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence_ci
+          WINBIN="$(find "$SRC/vst3/build_win_ci" -type f -name '*.vst3' -path '*x86_64-win*' | head -1)"
+          test -n "$WINBIN"
+          TWIN="$(find linux_twin -type f -name moduleinfo.json | head -1)"
+          YMM="$(objdump -d "$WINBIN" | grep -c ymm || true)"
+          VFMADD="$(objdump -d "$WINBIN" | grep -c vfmadd || true)"
+          CPUID="$(objdump -d "$WINBIN" | grep -c cpuid || true)"
+          XGETBV="$(objdump -d "$WINBIN" | grep -c xgetbv || true)"
+          {
+            echo "WINDOWS MODULE ($BUNDLE.vst3):"
+            echo "  format      : $(file -b "$WINBIN")"
+            echo "  ymm uses    : $YMM"
+            echo "  vfmadd uses : $VFMADD"
+            echo "  cpuid uses  : $CPUID"
+            echo "  xgetbv uses : $XGETBV"
+            echo "  size        : $(stat -c%s "$WINBIN")"
+            echo ""
+            echo "DLL IMPORTS:"
+            objdump -p "$WINBIN" | grep "DLL Name:" | sed 's/\s*DLL Name: /  /'
+          } | tee evidence_ci/windows_machinecode.txt
+          # --- structural gates (all must hold) ---
+          file "$WINBIN" | grep -q "PE32+"
+          file "$WINBIN" | grep -q "DLL"
+          file "$WINBIN" | grep -q "x86-64"
+          [ "$CPUID" -ge 1 ]    # the R24 capability layer
+          [ "$XGETBV" -ge 1 ]   # the OS YMM-state probe
+          [ "$YMM" -ge 1 ]      # the AVX2 kernels compiled in
+          [ "$VFMADD" -ge 1 ]   # the FMA unit compiled in
+          objdump -p "$WINBIN" | grep -q GetPluginFactory
+          # import allow-list: Windows system DLLs only, zero X11
+          BAD_IMPORTS="$(objdump -p "$WINBIN" | grep "DLL Name:" | sed 's/.*DLL Name: //' \
+            | grep -Ev '^(GDI32|KERNEL32|USER32|ole32)\.dll$|^api-ms-win-crt-[-a-z0-9]+\.dll$' || true)"
+          if [ -n "$BAD_IMPORTS" ]; then
+            echo "UNEXPECTED DLL IMPORTS: $BAD_IMPORTS" >&2
+            exit 1
+          fi
+          # the moduleinfo twin must be byte-identical to the Linux build's
+          RESOURCES_MI="$(dirname "$(dirname "$WINBIN")")/Resources/moduleinfo.json"
+          cmp "$TWIN" "$RESOURCES_MI"
+          echo "moduleinfo twin check: byte-identical OK"
+
+      - name: Assemble the artifact
+        run: |
+          set -euo pipefail
+          WINBIN="$(find "$SRC/vst3/build_win_ci" -type f -name '*.vst3' -path '*x86_64-win*' | head -1)"
+          WIN_BUNDLE="$(dirname "$(dirname "$(dirname "$WINBIN")")")"
+          test -d "$WIN_BUNDLE/Contents/x86_64-win"
+          mkdir -p ci_out/evidence
+          cp -a "$WIN_BUNDLE" ci_out/
+          cp -a evidence_ci/. ci_out/evidence/
+          (cd ci_out && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          {
+            echo "### Windows x64 VST3 bundle (Zig 0.13.0 cross-build)"
+            echo
+            echo '```'
+            (cd ci_out && grep 'x86_64-win.*\.vst3$\|moduleinfo' SHA256SUMS || true)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the Windows VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitchlab-windows-x64-vst3
+          path: ci_out/
+          if-no-files-found: error
+
+      - name: Upload evidence (always, for diagnosis)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-vst3-logs
+          path: evidence_ci/
+          if-no-files-found: warn

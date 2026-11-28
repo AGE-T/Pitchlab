@@ -1322,3 +1322,46 @@ harmonic bank, in the Option-G arrangement).
   byte-size-identical (zip 2035358, delivery record 8389, low_end.cpp
   15572, core-suite log 60421), remote main 42757e7 untouched (user:
   stay on this branch, main untouched).
+
+## CI WORKFLOW (2026-11-28) — THE GITHUB ACTIONS VST3 BUILD (user: "setupold fel a workflow-t ott tudd vst buildelni")
+
+- **`.github/workflows/vst3-build.yml`** (push to the branch + manual
+  workflow_dispatch; web-only paths ignored: src/, public/, docs,
+  screenshots, tool-results). Three jobs mirroring the verified local
+  chain exactly — no new build logic was invented, every step is the
+  recorded procedure:
+  - **linux-core**: the DSP core suite, 138 cases, Release AND ASan/UBSan
+    legs (g++-14 — the verified environment's compiler; the four r15
+    reference-hash gates are compiler-sensitive), no SDK needed.
+  - **linux-vst3**: the pinned SDK acquisition via the repo's own
+    `tools/get_vst3_sdk.sh` (v3.7.12_build_20 + the four component SHAs,
+    fetch-verified on every run — the SDK is never redistributed) → the
+    bundle build (the SDK validator runs automatically in the module
+    post-build) → wrapper 22 + module-integration 19 (on the shipped
+    bundle) + UI 12 (real X11 under Xvfb :99) → the manual validator
+    re-run 47 → the machine-code record (ymm/vfmadd/cpuid/xgetbv +
+    structural gates) → the offscreen editor screenshots → the artifact
+    `pitchlab-linux-vst3` (bundle + evidence + SHA256SUMS).
+  - **windows-vst3** (needs linux-vst3): Zig 0.13.0 from ziglang.org (the
+    recorded cross toolchain; the wrappers resolve it from
+    $HOME/toolchains, same as locally) + the `r24/win-zig` toolchain file
+    → moduleinfotool host shim planted at the built .exe path (the Linux
+    twin's moduleinfo.json downloaded from the linux-vst3 artifact,
+    OCTAVOX_TWIN_MODULEINFO) → the PE32+ bundle → the machine-code
+    verification gates (PE32+ DLL x86-64, cpuid/xgetbv/ymm/vfmadd present,
+    GetPluginFactory exported, the Windows system-DLL import allow-list,
+    zero X11, moduleinfo twin byte-identical) → the artifact
+    `pitchlab-windows-x64-vst3`.
+- **Submodule truth for CI**: the repo has NO .gitmodules — the
+  `octavox-work/vst3sdk` gitlink (cc2adc9) resolves through the
+  pin-verifying script instead (the local tree is a depth-1 clone of the
+  official steinbergmedia/vst3sdk at exactly that public SHA; the only
+  local deltas are file-mode noise + a stray public_sdk/ case-mangled
+  duplicate — verified irrelevant: the build consumes the tracked
+  public.sdk). The script's 5 depth-1 SHA-fetches are CI-friendly.
+- **Sandbox pre-verification done before the push**: objdump on the
+  shipped zig-built PE reproduces the record exactly (ymm=275, the 12
+  system-DLL imports, GetPluginFactory export present) — so the CI gates
+  are known-achievable; the ziglang.org 0.13.0 tarball URL answers 200.
+- First run monitored via the API; failures would be fixed and re-run
+  until green (the standing verification standard).
