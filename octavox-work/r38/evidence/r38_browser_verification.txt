@@ -1,0 +1,25 @@
+R38 BROWSER VERIFICATION (agent-browser, headless Chromium, 2026-11-29T18:37:12Z)
+
+1. PAGE LOAD: GET / -> 200, title 'PitchLab Research — Round 38: Real-Material
+   Harmonics Fix + the Solo Law'. No page errors.
+2. ROUND SURFACE: the header reads 'Octavox Research — 38. kör', the badge
+   'ROUND 38 · KÉSZ', the meta table's Kör row carries the R38 summary; the
+   first delivery card is the R38 zip (265367 bytes, SHA-256
+   e9eb2f100442aaf8759b8ba5972cd7187121f2e00b623b11c307e9b00046d69e).
+3. THE AUDITION GOLDEN PATH: playback started (Lejátszás -> Leállítás,
+   the record button enabled ONLY while playing). LIVE TELEMETRY with the
+   stabilizer working: detektált f0 73.5 Hz (the RAW estimate) vs
+   stabilizált f0 73.7 Hz (the stabilizer's consumed pitch -- the new R38
+   row), konfidencia 1.00/0.80, SUB frekvencia 36.9 Hz, HARM kapu 100%,
+   kulcs-burkoló 0.282, kimeneti csúcs -5.3 dBFS.
+4. SOLO MODES: all five modes exercised while playing -- Teljes lánc ->
+   Csak harmonikusok (selected; SUB kapu 0% = the sub correctly soloed
+   OUT, HARM kapu 100% = the harmonics live) -> Rétegek -> Csak SUB ->
+   Teljes lánc. The new 'Rétegek' mode present and selectable.
+5. RESPONSIVE: 390x844 viewport -- scrollWidth 390 (NO horizontal
+   overflow); the sticky footer intact; screenshots saved
+   (browser_desktop.png, browser_mobile.png).
+6. ERRORS: zero page errors; ONE console message -- the KNOWN pre-existing
+   React dev-mode 'unique key' warning on the full ~16-document
+   concatenation (documented in the R37 round; the individual documents
+   verify clean in isolation).

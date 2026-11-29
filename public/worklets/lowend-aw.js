@@ -1,6 +1,6 @@
 // ============================================================================
 // LOW-END AUDITION WORKLET -- the browser-native mirror of the FIXED
-// PitchLab LowEndStage (octavox-native 16.5.1, the R36 audit round).
+// PitchLab LowEndStage (octavox-native 16.6.0, the R38 real-material round).
 // ============================================================================
 // This is an AUDITION tool: it mirrors the laws of
 // octavox-work/r26/source/src/low_end.cpp 1:1 so what you hear is an honest
@@ -18,15 +18,26 @@
 //     the 30 ms key-silence hold,
 //   * ALL FIVE R36 audit fixes: the FORWARD-rotation Goertzel re-seed, the
 //     re-seed deferral until the gates settle, the raw-mid Goertzel
-//     history, the 25 ms block-rate pitch smoothing with the re-lock snap,
-//     and the flywheel (the oscillators never stall -- the gate owns the
-//     amplitude, never the phase advance).
+//     history, the re-lock snap semantics, and the flywheel (the
+//     oscillators never stall -- the gate owns the amplitude, never the
+//     phase advance),
+//   * THE R38 REAL-MATERIAL ROUND (the "strange mid-range noise" fix):
+//     the PITCH STABILIZER (a rolling median ring over the raw estimates
+//     + the robust median re-lock seed + a deadband with an in-band creep
+//     + a log-domain slew + the target-stability freeze + the beyond-band
+//     jump confirm-then-snap -- a flickering estimate stream can never
+//     drag the generator to in-between pitches), the LAYER AM SMOOTHER
+//     (the generated layers ride a 15 ms one-pole copy of the key
+//     envelope -- the AM cross-talk at the missing fundamental drops
+//     below -50 dB), and the SOLO LAW (a soloed-out layer's gate closes;
+//     the dry fades to exactly zero with the 5 ms gate-slew law).
 //
 // Modes (the "listen as a standalone effect" request):
-//   'full'  the chain: ducked dry + sub + harmonics
-//   'sub'   ONLY the sub layer (a standalone sub-octave effect)
-//   'harm'  ONLY the harmonics layer (a standalone psychoacoustic-bass effect)
-//   'dry'   the untouched input (the A/B bypass reference)
+//   'full'   the chain: ducked dry + sub + harmonics
+//   'sub'    ONLY the sub layer (a standalone sub-octave effect)
+//   'harm'   ONLY the harmonics layer (a standalone psychoacoustic-bass effect)
+//   'layers' BOTH generated layers, the dry muted (the plugin's solo mode 3)
+//   'dry'    the untouched input (the A/B bypass reference)
 //
 // The internal source (osc) generates sine/triangle/saw/square at a chosen
 // pitch with an optional bass-line pattern; the file source processes any
@@ -45,8 +56,18 @@ const kEnvFloor = 1.0e-7;       // key-silence floor
 const kEnvHoldSec = 0.030;      // key silence that closes the gates
 const kMaxHarmonic = 6;         // n = 2..6
 const kKeyHistory = 4096;       // the Goertzel ring
-const kSmoothSec = 0.025;       // R36: block-rate pitch smoothing tau
 const kButterQ = 0.7071067811865476;
+
+// R38: the pitch stabilizer (low_end.hpp, the R38 constants)
+const kMedN = 7;                // the rolling median ring (blocks)
+const kOctBandRatio = 1.3;      // the same-note band (a major third)
+const kOctConfirmSec = 0.030;   // the beyond-band jump persistence
+const kOctTolCents = 60.0;      // the jump-candidate consistency
+const kDeadbandCents = 20.0;    // no slew inside the deadband
+const kCreepCentsPerSec = 60.0; // the in-deadband convergence creep
+const kTargetJumpCents = 40.0;  // the target-stability freeze
+const kSlewCentsPerSec = 2500.0;// the same-note log-domain slew cap
+const kAMSec = 0.015;           // R38: the layer AM smoother tau
 
 // the detector domain (the engine's Config defaults): [60, 1200] Hz
 const kF0Min = 60.0;
@@ -60,6 +81,9 @@ const kPatternFadeSec = 0.008;
 
 function dbToLin(db) {
   return Math.pow(10.0, db / 20.0);
+}
+function cents(a, b) {
+  return 1200.0 * Math.log2(a / b);
 }
 
 // RBJ Butterworth biquad (transposed direct form II), coefficients on the
@@ -106,7 +130,7 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
       subRangeLoHz: 20, subRangeHiHz: 60,
       harmOn: true, harmLevelDb: 0, harmShape: 0,
       lowDuck: 0.35, crossoverHz: 100,
-      mode: 'full',                       // 'full' | 'sub' | 'harm' | 'dry'
+      mode: 'full',                       // 'full'|'sub'|'harm'|'layers'|'dry'
       src: 'osc',                         // 'osc' | 'file'
       srcWave: 'saw',                     // sine | triangle | saw | square
       srcFreq: 82.41, srcPattern: true, srcLevel: 0.5,
@@ -122,18 +146,27 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     this.relEma = 1 / (kReleaseSec * fs);
     if (this.attEma > 1) this.attEma = 1;
     if (this.relEma > 1) this.relEma = 1;
+    this.amEma = 1 / (kAMSec * fs);        // R38: the layer AM smoother
+    if (this.amEma > 1) this.amEma = 1;
     this.rampStep = 1 / (kRampSec * fs);
     this.rampSamples = Math.max(1, Math.round(kRampSec * fs));
     this.invRate = 1 / fs;
 
     // -- per-sample stage state (mirrors the class fields) -----------------
     this.env = 0;
-    this.silenceSecs = 1;         // cold: already silent
+    this.envAM = 0;                       // R38: the layers' AM-smoothed env
+    this.silenceSecs = 1;                 // cold: already silent
     this.subGate = 0; this.harmGate = 0;
+    this.dryGain = 1;                     // R38: the solo dry gain (slewed)
     this.subPhase = 0; this.theta = 0;
     this.duckEff = 0; this.subDip = 0;
     this.subHzDiag = 0; this.harmHzDiag = 0;
-    this.smoothHz = 0;            // R36 fix 4
+    this.consumedHzDiag = 0;              // R38: the stabilizer's consumed f0
+    this.smoothHz = 0;                    // R38: the stabilizer's consumed f0
+    // R38: the pitch stabilizer state
+    this.medRing = new Float64Array(kMedN);
+    this.medCount = 0; this.medPos = 0;
+    this.octCand = 0; this.octAccum = 0; this.prevTarget = 0;
     this.subStepHold = 0; this.harmStepHold = 0;  // R36 fix 5
     this.sourceHz = 0; this.sourceConf = 0;
     this.confHold = 0; this.wasTrack = false; this.reseedPending = false;
@@ -206,6 +239,18 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     this.duckAlpha = a;
   }
 
+  // -- R38: the median of the rolling estimate ring (0 = empty) ------------
+  medianOfRing() {
+    const n = this.medCount;
+    if (n <= 0) return 0;
+    const s = [];
+    for (let i = 0; i < n; i++) s.push(this.medRing[i]);
+    s.sort((a, b) => a - b);
+    // EVEN counts take the LOWER median (never the average: an average
+    // across distinct candidates seeds an in-between pitch).
+    return s[(n - 1) >> 1];
+  }
+
   // -- the detector: CMNDF over the decimated ring, absolute minimum ------
   runDetector() {
     const fsA = this.fsA;
@@ -216,7 +261,6 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     const end = this.detPos;            // newest sample index (exclusive)
     let bestTau = 0, bestCm = 1;
     let running = 0;
-    const scanned = tauMax - tauMin + 1;
     for (let tau = tauMin; tau <= tauMax; tau++) {
       let s = 0;
       for (let i = 0; i < W; i++) {
@@ -330,14 +374,73 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     }
     const track = this.sourceHz > 0 && this.confHold > 0 &&
                   this.silenceSecs < kEnvHoldSec;
-    // R36 fix 4: block-rate smoothing with the re-lock snap
+
+    // ---- R38: THE PITCH STABILIZER (mirrors low_end.cpp 1:1) -------------
+    // (1) a key-band silence empties the ring; the ring rolls through
+    //     confidence dips (every nonzero estimate enters);
+    // (2) the robust re-lock seed: the ring's MEDIAN, never the single
+    //     fresh estimate;
+    // (3) deadband + in-band creep + log-domain slew toward the median
+    //     target, with the target-stability freeze;
+    // (4) a beyond-band jump must persist, then snaps.
+    if (this.silenceSecs >= kEnvHoldSec) {   // (1) the note ended
+      this.medCount = 0;
+      this.medPos = 0;
+    }
+    if (this.sourceHz > 0) {                 // (1) the ring rolls
+      this.medRing[this.medPos] = this.sourceHz;
+      this.medPos = this.medPos + 1 === kMedN ? 0 : this.medPos + 1;
+      if (this.medCount < kMedN) this.medCount++;
+    }
     if (track) {
       if (!this.wasTrack) {
-        this.smoothHz = this.sourceHz;          // snap (fresh note)
-      } else {
-        let a = n * this.invRate / kSmoothSec;
-        if (a > 1) a = 1;
-        this.smoothHz += a * (this.sourceHz - this.smoothHz);
+        // (2) the robust re-lock seed
+        const seed = this.medianOfRing();
+        this.smoothHz = seed > 0 ? seed : this.sourceHz;
+        this.octCand = 0;
+        this.octAccum = 0;
+        this.prevTarget = this.smoothHz;
+      }
+      // (3)+(4) the tracking law toward the median target
+      let target = this.sourceHz;
+      if (this.medCount >= 3) target = this.medianOfRing();
+      const targetJumped =
+          this.prevTarget > 0 && target > 0 &&
+          Math.abs(cents(target, this.prevTarget)) > kTargetJumpCents;
+      this.prevTarget = target;
+      const blockSecs = n * this.invRate;
+      if (this.smoothHz > 0 && target > 0) {
+        const ratio = target / this.smoothHz;
+        const sameNote = ratio >= 1 / kOctBandRatio && ratio <= kOctBandRatio;
+        if (sameNote) {
+          this.octCand = 0;
+          this.octAccum = 0;
+          const err = cents(target, this.smoothHz);
+          if (!targetJumped) {
+            if (Math.abs(err) > kDeadbandCents) {
+              let step = kSlewCentsPerSec * blockSecs;
+              if (step > Math.abs(err)) step = Math.abs(err);
+              this.smoothHz *= Math.pow(2, Math.sign(err) * step / 1200);
+            } else if (Math.abs(err) > 0.5) {
+              // the creep: converge the static error
+              let step = kCreepCentsPerSec * blockSecs;
+              if (step > Math.abs(err)) step = Math.abs(err);
+              this.smoothHz *= Math.pow(2, Math.sign(err) * step / 1200);
+            }
+          }
+        } else {
+          // the beyond-band jump: hold until it persists, then snap
+          let consistent = false;
+          if (this.octCand > 0)
+            consistent = Math.abs(cents(target, this.octCand)) <= kOctTolCents;
+          if (!consistent) {
+            this.octCand = target;
+            this.octAccum = blockSecs;
+          } else {
+            this.octAccum += blockSecs;
+          }
+          if (this.octAccum >= kOctConfirmSec) this.smoothHz = target;
+        }
       }
     }
     if (track && !this.wasTrack) this.reseedPending = true;
@@ -349,8 +452,6 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     const subOpen = p.subOn && track && subRange && this.subDip === 0;
     const harmRange = track && f0 > 0 && f0 <= p.crossoverHz;
     const harmOpen = p.harmOn && harmRange;
-    this.subHzDiag = subOpen ? subF : 0;
-    this.harmHzDiag = harmOpen ? f0 : 0;
 
     const subStep = subF > 0 ? TWO_PI * subF / fs : 0;
     const harmStep = track && f0 > 0 ? TWO_PI * f0 / fs : 0;
@@ -371,9 +472,13 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     const subRun = p.subOn;
     const harmRun = p.harmOn;
     const duckTarget = p.lowDuck;
-    const subTarget = subOpen ? 1 : 0;
-    const harmTarget = harmOpen ? 1 : 0;
-    const mode = p.mode;
+
+    // R38: THE SOLO LAW (mirrors the core's soloMode 0..3)
+    const solo = p.mode === 'sub' ? 1 : p.mode === 'harm' ? 2
+               : p.mode === 'layers' ? 3 : 0;
+    const dryTarget = solo >= 1 ? 0 : 1;
+    const subTarget = (subOpen && solo !== 2) ? 1 : 0;
+    const harmTarget = (harmOpen && solo !== 1) ? 1 : 0;
 
     for (let i = 0; i < n; i++) {
       // ---- input ---------------------------------------------------------
@@ -416,10 +521,11 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
         this.subPhase = 0;
       }
 
-      // ---- the key-envelope follower --------------------------------------
+      // ---- the key-envelope follower + R38: the layer AM smoother --------
       const a = Math.abs(key);
       if (a > this.env) this.env += this.attEma * (a - this.env);
       else this.env += this.relEma * (a - this.env);
+      this.envAM += this.amEma * (this.env - this.envAM);
       if (this.env < kEnvFloor) {
         this.silenceSecs += this.invRate;
         if (this.silenceSecs > 1) this.silenceSecs = 1;
@@ -427,20 +533,30 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
         this.silenceSecs = 0;
       }
 
-      // ---- gate slews ------------------------------------------------------
-      if (this.subGate < subTarget) this.subGate = Math.min(subTarget, this.subGate + this.rampStep);
-      else if (this.subGate > subTarget) this.subGate = Math.max(subTarget, this.subGate - this.rampStep);
-      if (this.harmGate < harmTarget) this.harmGate = Math.min(harmTarget, this.harmGate + this.rampStep);
-      else if (this.harmGate > harmTarget) this.harmGate = Math.max(harmTarget, this.harmGate - this.rampStep);
+      // ---- gate slews + the R38 solo dry fade -----------------------------
+      if (this.subGate < subTarget)
+        this.subGate = Math.min(subTarget, this.subGate + this.rampStep);
+      else if (this.subGate > subTarget)
+        this.subGate = Math.max(subTarget, this.subGate - this.rampStep);
+      if (this.harmGate < harmTarget)
+        this.harmGate = Math.min(harmTarget, this.harmGate + this.rampStep);
+      else if (this.harmGate > harmTarget)
+        this.harmGate = Math.max(harmTarget, this.harmGate - this.rampStep);
+      if (this.dryGain < dryTarget)
+        this.dryGain = Math.min(dryTarget, this.dryGain + this.rampStep);
+      else if (this.dryGain > dryTarget)
+        this.dryGain = Math.max(dryTarget, this.dryGain - this.rampStep);
       if (this.subDip > 0) this.subDip--;
 
-      // ---- the generated layers (mono-centered; R36 fix 5: flywheel) ------
+      // ---- the generated layers (mono-centered; R36 fix 5: flywheel;
+      //      R38: the layers ride the AM-smoothed envelope) ----------------
       let addSub = 0, addHarm = 0;
       if (subRun && subStepRun > 0) {
         this.subPhase += subStepRun;
         if (this.subPhase >= TWO_PI) this.subPhase -= TWO_PI;
         if (this.subGate > 0)
-          addSub = this.subGain * this.env * this.subGate * Math.sin(this.subPhase);
+          addSub = this.subGain * this.envAM * this.subGate *
+                   Math.sin(this.subPhase);
       }
       if (harmRun && harmStepRun > 0) {
         this.theta += harmStepRun;
@@ -451,13 +567,15 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
             bank += this.harmN[k] * Math.sin(k * this.theta);
         }
         bank = this.harmHP.tick(bank);
-        addHarm = this.harmGain * this.env * this.harmGate * bank;
+        addHarm = this.harmGain * this.envAM * this.harmGate * bank;
       }
 
-      // ---- the low duck (phase-exact complementary one-pole pair) ---------
+      // ---- the low duck (phase-exact complementary one-pole pair; rides
+      //      the harm gate exactly like the core -- the dry it touches is
+      //      muted by the solo dry gain right after) ------------------------
       this.duckEff = duckTarget * this.harmGate;
       let dry0 = x0, dry1 = x1;
-      if (harmRun && mode === 'full') {
+      if (harmRun) {
         let la = this.duckState[0][0];
         let lb = this.duckState[0][1];
         la += this.duckAlpha * (x0 - la);
@@ -474,13 +592,14 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
         this.duckState[1][0] = ra; this.duckState[1][1] = rb;
       }
 
-      // ---- the mode matrix -------------------------------------------------
+      // ---- the mode matrix (R38: the solo law + the dry bypass) ----------
       let yL, yR;
-      switch (mode) {
-        case 'sub': yL = addSub; yR = addSub; break;   // standalone SUB effect
-        case 'harm': yL = addHarm; yR = addHarm; break; // standalone harmonics
-        case 'dry': yL = x0; yR = x1; break;           // the bypass reference
-        default: yL = dry0 + addSub + addHarm; yR = dry1 + addSub + addHarm; break;
+      if (p.mode === 'dry') {            // the untouched A/B reference
+        yL = x0; yR = x1;
+      } else {
+        // the core's law: eff = dry * dryGain; out = eff + layers
+        yL = dry0 * this.dryGain + addSub + addHarm;
+        yR = dry1 * this.dryGain + addSub + addHarm;
       }
       yL = this.softClip(yL);
       yR = this.softClip(yR);
@@ -492,6 +611,9 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
     }
 
     // ---- telemetry (~every 32 ms) ------------------------------------------
+    this.subHzDiag = subOpen ? subF : 0;
+    this.harmHzDiag = harmOpen ? f0 : 0;
+    this.consumedHzDiag = track ? this.smoothHz : 0;
     if (++this.telemBlocks >= 12) {
       this.telemBlocks = 0;
       this.port.postMessage({
@@ -503,6 +625,7 @@ class LowEndAuditionProcessor extends AudioWorkletProcessor {
         subGate: this.subGate,
         harmGate: this.harmGate,
         env: this.env,
+        consumedHz: this.consumedHzDiag,
         peak: this.peak,
         clips: this.clips,
         sr: this.fs,

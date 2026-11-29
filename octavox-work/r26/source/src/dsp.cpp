@@ -2406,6 +2406,6 @@ double AlignedDelayLine::trackedHz() const {
     return impl_ ? impl_->control.diagnostics().tracked_hz : 0.0;
 }
 
-const char* versionString() { return "octavox-native 16.5.2"; }
+const char* versionString() { return "octavox-native 16.6.0"; }
 
 }  // namespace octavox

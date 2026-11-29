@@ -1,0 +1,7 @@
+LINUX MODULE (R38, 16.6.0):
+  ymm uses    : 230
+  vfmadd uses : 11
+  cpuid uses  : 13
+  xgetbv uses : 1
+  X11 refs    : 1 (NEEDED libX11.so.6)
+  size        : 507632

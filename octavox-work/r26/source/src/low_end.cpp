@@ -1,11 +1,13 @@
 // ---------------------------------------------------------------------------
-// OCTAVOX native DSP core -- R35 low-end stage implementation (16.5.1)
+// OCTAVOX native DSP core -- R35 low-end stage implementation (16.6.0)
 // ============================================================================
 // PROVENANCE: our own design (see include/octavox/low_end.hpp for the full
 // contract + OCTAVOX_R35_SUB_BASS_RESEARCH.md for the decision record).
 // R36 AUDIT ROUND: four fixes, each derived + measured in
 // OCTAVOX_R36_AUDIT.md and pinned by an r36_* regression gate (the header
-// note summarises them).
+// note summarises them). R38 REAL-MATERIAL ROUND: the pitch stabilizer
+// (supersedes the R36 fix-4 EMA), the layer AM smoother and the solo law
+// (see the header note + OCTAVOX_R38_REAL_MATERIAL.md).
 // ---------------------------------------------------------------------------
 
 #include "octavox/low_end.hpp"
@@ -89,6 +91,11 @@ void LowEndStage::prepare(double sampleRate) {
     rampStep_ = 1.0 / (kRampSeconds * rate_);
     rampSamples_ = static_cast<int>(kRampSeconds * rate_ + 0.5);
     if (rampSamples_ < 1) rampSamples_ = 1;
+    // R38: the layer AM smoother's one-pole gain (Euler law; the same
+    // form as the envelope's attack/release gains).
+    amEma_ = 1.0 / (kAMSeconds * rate_);
+    if (amEma_ > 1.0) amEma_ = 1.0;
+    if (amEma_ <= 0.0) amEma_ = 1.0;
     // R37: the headroom-safety constants (control path; exp is fine here --
     // the same law as duckAlpha_). The per-sample path stays pure
     // arithmetic + comparisons.
@@ -121,6 +128,14 @@ void LowEndStage::reset() {
     subHz_ = 0.0;
     harmHz_ = 0.0;
     smoothHz_ = 0.0;
+    medCount_ = 0;          // R38: fresh median window (the ring contents
+    medPos_ = 0;            // are dead once the count is zero)
+    octCandHz_ = 0.0;
+    octAccumSec_ = 0.0;
+    prevTargetHz_ = 0.0;
+    envAM_ = 0.0;
+    dryGain_ = 1.0;         // R38: the solo fade re-ramps from cold (the
+                            // 5 ms slew law -- click-free by construction)
     subStepHold_ = 0.0;
     harmStepHold_ = 0.0;
     needDef_ = 0.0;
@@ -160,6 +175,9 @@ void LowEndStage::setParams(const LowEndParams& p) {
     q.harmShape = clampFinite(p.harmShape, 0.0, 1.0, 0.0);
     q.lowDuck = clampFinite(p.lowDuck, 0.0, 1.0, 0.0);
     q.crossoverHz = clampFinite(p.crossoverHz, 10.0, 1000.0, 100.0);
+    q.soloMode = (p.soloMode >= 1 && p.soloMode <= 3) ? p.soloMode : 0;
+    // R38: a SOLO CHANGE rides the same slews as every other transition
+    // (the dry gain's 5 ms linear ramp below) -- nothing to schedule here.
 
     // An octave switch (1 <-> 2) mid-generation: close the sub gate for
     // two ramp times and re-open it -- a ~10 ms level dip hides the
@@ -256,6 +274,27 @@ double LowEndStage::keyPhaseEstimate(double f0) const {
     return std::atan2(re, im);
 }
 
+double LowEndStage::medianOfRing() const {
+    if (medCount_ <= 0) return 0.0;
+    double s[kMedN];
+    for (int i = 0; i < medCount_; ++i) s[i] = medRing_[i];
+    for (int i = 1; i < medCount_; ++i) {  // insertion sort (n <= 7)
+        const double v = s[i];
+        int j = i - 1;
+        while (j >= 0 && s[j] > v) {
+            s[j + 1] = s[j];
+            --j;
+        }
+        s[j + 1] = v;
+    }
+    // EVEN counts take the LOWER median -- NEVER the average of the two
+    // middle entries: averaging across distinct candidates (e.g. a 60/90
+    // flip with two entries) seeds the generator on an IN-BETWEEN pitch
+    // that was never an estimate (the probe caught a 74.8 Hz park on an
+    // alternating 60/90 source).
+    return s[(medCount_ - 1) / 2];
+}
+
 //==========================================================================
 // process()
 //==========================================================================
@@ -281,21 +320,127 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
     }
     const bool track = sourceHz_ > 0.0 && confHoldSecs_ > 0.0 &&
                        silenceSecs_ < kEnvHoldSeconds;
-    // R36 AUDIT FIX 4: the consumed f0 is the block-rate one-pole of the
-    // raw id-7 estimate (Euler law, kSmoothSeconds), SNAPPED on the re-lock
-    // edge -- a fresh note starts at its own pitch (no cross-note glide),
-    // and the sustained tone is steadied against detector jitter (the
-    // audit measured a 35-cent peak-to-peak sub warble under a +-2.5 Hz
-    // random-walk source with the raw passthrough).
+    // R38 AUDIT FIX 6 (THE MID-RANGE NOISE) -- the pitch stabilizer,
+    // superseding the R36 fix-4 linear EMA. The probe (cli/
+    // r38_flicker_probe.cpp) measured the raw id-7 stream on real-material
+    // class signals flickering between candidates block-to-block (a
+    // 55+82 Hz bass fifth: p5/p50/p95 = 66/76/139 Hz; the mix: 60..219 Hz)
+    // and BOTH the linear EMA (in-between pitches + FM smear) and the
+    // single-sample re-lock snap (a jump to whichever candidate happened
+    // to be current at each confidence-dip re-lock) CONSUMED the flicker
+    // -- the layer was only 41-49 % tonal with the strongest line
+    // wandering up to 54 Hz = the reported "strange mid-range noise".
+    // The law:
+    //   (1) a ROLLING median ring: every nonzero estimate enters (through
+    //       confidence dips too -- the stream never stops); a key-band
+    //       silence longer than the env hold EMPTIES it (the note ended);
+    //   (2) the ROBUST RE-LOCK SEED: a re-lock adopts the ring's MEDIAN,
+    //       not the single fresh estimate -- a real note change fills the
+    //       ring with the new pitch during the dip (exact adoption, the
+    //       r36 snap law preserved: its 82.41 -> 98 Hz dip renders the
+    //       ring all-98s), while a flicker dip's octave-flip minority
+    //       cannot drag the seed;
+    //   (3) the consumed f0 follows the median target with a
+    //       kDeadbandCents deadband (no movement at all inside it -- kills
+    //       the residual micro-FM warble) and a kSlewCentsPerSec
+    //       LOG-domain slew (cents, never linear Hz: linear averaging
+    //       across octave flips creates pitches that were never played);
+    //   (4) a beyond-band jump (kOctBandRatio, an octave flip or larger)
+    //       is HELD until it persists kOctConfirmSeconds (an alternating
+    //       flip NEVER confirms); a confirmed jump is ADOPTED IMMEDIATELY
+    //       (the confirm-snap: the oscillator phase stays continuous --
+    //       only its rate steps, exactly like the re-lock snap law; no
+    //       glide through pitches that were never estimates).
+    // A re-lock after key silence starts from the ring's fresh content
+    // (a fresh note starts at its own pitch); the r36_pitch_smoothing
+    // gate bounds are preserved.
+    if (silenceSecs_ >= kEnvHoldSeconds) {  // (1) the note ended
+        medCount_ = 0;
+        medPos_ = 0;
+    }
+    if (sourceHz_ > 0.0) {  // (1) the ring rolls through dips
+        medRing_[medPos_] = sourceHz_;
+        medPos_ = (medPos_ + 1 == kMedN) ? 0 : medPos_ + 1;
+        if (medCount_ < kMedN) ++medCount_;
+    }
     if (track) {
         if (!wasTrack_) {
-            smoothHz_ = sourceHz_;  // snap (fresh note = fresh pitch)
-        } else if (kSmoothSeconds > 0.0) {
-            double a = static_cast<double>(n) * invRate_ / kSmoothSeconds;
-            if (a > 1.0) a = 1.0;
-            smoothHz_ += a * (sourceHz_ - smoothHz_);
-        } else {
-            smoothHz_ = sourceHz_;
+            // (2) the robust re-lock seed
+            const double seed = medianOfRing();
+            smoothHz_ = (seed > 0.0) ? seed : sourceHz_;
+            octCandHz_ = 0.0;
+            octAccumSec_ = 0.0;
+            prevTargetHz_ = smoothHz_;
+        }
+        // (3)+(4) the tracking law toward the median target
+        double target = sourceHz_;
+        if (medCount_ >= 3) target = medianOfRing();
+        // the target-stability freeze: a target that JUMPED since the
+        // last block (an in-band alternator -- e.g. a 66/76 flicker that
+        // never leaves the same-note band) must not drag the pitch toward
+        // the zigzag's midpoint: freeze the same-note movement for this
+        // block. A real glide's target moves smoothly (<< 40 cents per
+        // block at any musical rate); an alternator jumps every block and
+        // therefore never moves the generator at all.
+        const bool targetJumped =
+            (prevTargetHz_ > 0.0 && target > 0.0 &&
+             std::fabs(1200.0 * std::log2(target / prevTargetHz_)) >
+                 kTargetJumpCents);
+        prevTargetHz_ = target;
+        const double blockSecs = static_cast<double>(n) * invRate_;
+        if (smoothHz_ > 0.0 && target > 0.0) {
+            const double ratio = target / smoothHz_;
+            const bool sameNote =
+                (ratio >= 1.0 / kOctBandRatio && ratio <= kOctBandRatio);
+            if (sameNote) {
+                octCandHz_ = 0.0;
+                octAccumSec_ = 0.0;
+                // deadband + log-domain slew + the in-band creep (all
+                // frozen for a block whose target jumped)
+                const double centsErr =
+                    1200.0 * std::log2(target / smoothHz_);
+                if (!targetJumped) {
+                if (std::fabs(centsErr) > kDeadbandCents) {
+                    double step = kSlewCentsPerSec * blockSecs;
+                    if (step > std::fabs(centsErr))
+                        step = std::fabs(centsErr);
+                    smoothHz_ *=
+                        std::pow(2.0, std::copysign(step, centsErr) / 1200.0);
+                } else if (std::fabs(centsErr) > 0.5) {
+                    // the creep: converge the static error (a frozen
+                    // off-pitch park inside the deadband would beat
+                    // against the real bass -- the probe caught a 19.5
+                    // cent park on a steady 82.41 Hz tone)
+                    double step = kCreepCentsPerSec * blockSecs;
+                    if (step > std::fabs(centsErr))
+                        step = std::fabs(centsErr);
+                    smoothHz_ *=
+                        std::pow(2.0, std::copysign(step, centsErr) / 1200.0);
+                }
+                }
+            } else {
+                // the beyond-band jump: hold until it persists
+                bool consistent = false;
+                if (octCandHz_ > 0.0) {
+                    const double dc =
+                        1200.0 * std::log2(target / octCandHz_);
+                    consistent = std::fabs(dc) <= kOctTolCents;
+                }
+                if (!consistent) {
+                    octCandHz_ = target;
+                    octAccumSec_ = blockSecs;
+                } else {
+                    octAccumSec_ += blockSecs;
+                }
+                if (octAccumSec_ >= kOctConfirmSeconds) {
+                    // a confirmed persistent jump: ADOPT IMMEDIATELY (the
+                    // confirm-snap -- the phase accumulator is untouched,
+                    // only its rate steps; a glide would pass through
+                    // in-between pitches that were never estimates)
+                    smoothHz_ = target;
+                }
+                // else: HOLD -- the flicker is rejected entirely
+            }
         }
     }
     if (track && !wasTrack_) reseedPending_ = true;
@@ -351,8 +496,16 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
     }
 
     const int nch = (channels >= 2 && ch[1] != nullptr) ? 2 : 1;
-    const double subTarget = subOpen ? 1.0 : 0.0;
-    const double harmTarget = harmOpen ? 1.0 : 0.0;
+    // R38 FIX 8 (THE SOLO LAW): a soloed-out layer's gate targets closed;
+    // in any solo mode the dry fades to EXACTLY zero with the same 5 ms
+    // linear gate-slew law (click-free; once settled the dry contributes
+    // exactly 0 -- the multiply by 0.0 is sample-exact). Solo does NOT
+    // enable a disabled section (the inert early-return above stands).
+    const double dryTarget = (params_.soloMode >= 1) ? 0.0 : 1.0;
+    const double subTarget =
+        (subOpen && params_.soloMode != 2) ? 1.0 : 0.0;
+    const double harmTarget =
+        (harmOpen && params_.soloMode != 1) ? 1.0 : 0.0;
 
     for (int i = 0; i < n; ++i) {
         const double x0 = ch[0][i];
@@ -386,6 +539,14 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         const double a = std::fabs(key);
         if (a > env_) env_ += attEma_ * (a - env_);
         else env_ += relEma_ * (a - env_);
+        // R38 FIX 7 (THE LAYER AM SMOOTHER): the generated layers ride an
+        // ADDITIONAL one-pole-smoothed copy of the key envelope
+        // (kAMSeconds tau). The raw envelope's 5 ms attack leaves AM
+        // ripple at 2*f0 on the layers (the R36 F6 observation; the probe
+        // measured -39 dB of AM cross-talk at the missing fundamental);
+        // the smoother takes it below -60 dB. The RAW envelope keeps the
+        // silence gate + envelope() (the R35 gates are untouched).
+        envAM_ += amEma_ * (env_ - envAM_);
         if (env_ < kEnvFloor) {
             silenceSecs_ += invRate_;
             if (silenceSecs_ > 1.0) silenceSecs_ = 1.0;  // bounded
@@ -393,7 +554,8 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
             silenceSecs_ = 0.0;
         }
 
-        // Gate slews (linear, click-free; the core's transition law).
+        // Gate slews (linear, click-free; the core's transition law) + the
+        // R38 solo dry fade (the same 5 ms linear law).
         if (subGate_ < subTarget)
             subGate_ = std::min(subTarget, subGate_ + rampStep_);
         else if (subGate_ > subTarget)
@@ -402,6 +564,10 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
             harmGate_ = std::min(harmTarget, harmGate_ + rampStep_);
         else if (harmGate_ > harmTarget)
             harmGate_ = std::max(harmTarget, harmGate_ - rampStep_);
+        if (dryGain_ < dryTarget)
+            dryGain_ = std::min(dryTarget, dryGain_ + rampStep_);
+        else if (dryGain_ > dryTarget)
+            dryGain_ = std::max(dryTarget, dryGain_ - rampStep_);
         if (subDip_ > 0) --subDip_;
 
         // ---- generated layers (mono-centered: identical into L and R) ----
@@ -411,7 +577,7 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
             subPhase_ += subStepRun;
             if (subPhase_ >= kTwoPi) subPhase_ -= kTwoPi;
             if (subGate_ > 0.0)
-                add += subGain_ * env_ * subGate_ * std::sin(subPhase_);
+                add += subGain_ * envAM_ * subGate_ * std::sin(subPhase_);
         }
 
         if (harmRun && harmStepRun > 0.0) {
@@ -423,7 +589,7 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
                     bank += harmN_[k] * std::sin(k * theta_);
             }
             bank = harmHP_.tick(bank);  // state decays naturally when gated
-            add += harmGain_ * env_ * harmGate_ * bank;
+            add += harmGain_ * envAM_ * harmGate_ * bank;
         }
 
         // ---- low duck (per channel, PRE-addition, rides the harm gate) ----
@@ -471,11 +637,15 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         // At safety_ == 1.0 with a clip-free sum the multiply is SKIPPED
         // entirely -- the render is bit-identical to 16.5.1 (pinned by
         // r37_safety_transparent + the cross-version probe). The DRY path
-        // is NEVER touched; only `add` is scaled.
+        // is NEVER touched; only `add` is scaled. R38: "dry" here is the
+        // SOLO-EFFECTIVE dry (dryGain_ applied -- a 1.0 gain = bit-exact
+        // dry), so a soloed render earns the full ceiling.
+        const double eff0 = dry0 * dryGain_;
+        const double eff1 = dry1 * dryGain_;
         {
             const double dm = (nch > 1)
-                ? std::max(std::fabs(dry0), std::fabs(dry1))
-                : std::fabs(dry0);
+                ? std::max(std::fabs(eff0), std::fabs(eff1))
+                : std::fabs(eff0);
             const double am = std::fabs(add);
             // (1) the instantaneous unity-need.
             double needInst = 1.0;
@@ -504,8 +674,8 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
             if (s < 1.0) add *= s;
         }
 
-        ch[0][i] = static_cast<float>(dry0 + add);
-        if (nch > 1) ch[1][i] = static_cast<float>(dry1 + add);
+        ch[0][i] = static_cast<float>(eff0 + add);
+        if (nch > 1) ch[1][i] = static_cast<float>(eff1 + add);
     }
 }
 

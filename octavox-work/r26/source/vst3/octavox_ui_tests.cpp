@@ -9,7 +9,7 @@
 //      renderer has no OS/font dependency; the pinned constant comes from
 //      this codebase's own deterministic output).
 //
-//   B. MODEL LOGIC (platform-free): hit-map coverage (all 39 parameters
+//   B. MODEL LOGIC (platform-free): hit-map coverage (all 50 parameters
 //      reachable from the layout), the mouse gesture state machine, the
 //      beginEdit/performEdit/endEdit protocol through a MOCK host handler,
 //      exact quantized value mapping (the wrapper's own conversion
@@ -84,6 +84,7 @@ using octavox::vst3wrap::kHarmLevel;
 using octavox::vst3wrap::kHarmShape;
 using octavox::vst3wrap::kLowDuck;
 using octavox::vst3wrap::kLowXover;
+using octavox::vst3wrap::kLowSolo;
 using octavox::vst3wrap::voiceOffsetId;
 using octavox::vst3wrap::voiceGainId;
 using octavox::vst3wrap::voiceMuteId;
@@ -389,6 +390,7 @@ static void caseHitMapCoverage(CaseResult& c) {
         {350, 227, kHarmShape},   // shape track
         {490, 227, kLowDuck},     // duck track
         {600, 228, kLowXover},    // crossover field
+        {660, 227, kLowSolo},     // R38: the solo cycler
     };
     for (const auto& t : pts) {
         m.press(t.x, t.y);
@@ -1007,7 +1009,12 @@ static void caseGoldenRender(CaseResult& c) {
     // the frame hash changed consciously from the R35/R36 pin
     // 0xea44928190814605. No geometry moved (the row fits the panel's
     // existing 96 px height; every other pixel row is unchanged).
-    const uint64_t kGolden = 0x4898ce21e7af3b01ULL;
+    // R38 re-pin (DELIBERATE layout change, documented): row D gained the
+    // SOLO cycler (x=652: the "SOLO" label + a 4-state box OFF/SUB/HARM/
+    // BOTH -- the audition feature; the xover field's right side had the
+    // space) -- the frame hash changed consciously from the R37 pin
+    // 0x4898ce21e7af3b01.
+    const uint64_t kGolden = 0x6ea5817f05d2f2a9ULL;
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

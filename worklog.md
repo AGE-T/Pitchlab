@@ -1501,3 +1501,65 @@ both VST3 bundles + PDB, README, the R37 report, the full verification logs, the
 cross-version probe source + output, the browser verification record + screenshots,
 the editor screenshots) + the .sha256 sidecar
 (6f5cc2c72631542f7244535bffc4a4121b587238325ec3bcda4b76cfbb65827a).
+
+## Round 38 — REAL-MATERIAL HARMONICS FIX + THE SOLO LAW (16.6.0)
+
+**The user report:** „harmonics generátor furcsa középtartományos zajt generál. Solozni nem
+tudom a sub és harmonics részt, nem tudom ezeket külön meghallgatni."
+
+**The symptom, made measurable.** The R36 audit was validated on synthetic probes; the R38
+instrument (cli/r38_flicker_probe.cpp, target octavox_r38_probe) measures the REAL
+engine-detector stream (LEG 1: capture the id-7/id-11 sequence on three real-material-class
+signals; LEG 2: replay it into the stage and measure the layer with the COMB metric — the
+fraction of the layer's power captured by the best 5-line harmonic comb; LEG 3-5: controlled
+replicas + the AM leakage). The captured reality: on a 55+82.41 Hz bass fifth the raw estimate
+flickers p5/p50/p95 = 66/76/139 Hz with conf crossing 0.80 on 35% of blocks (the mix: 60..219
+Hz, 4.5%); the 16.5.1 consumption law turned this into the reported noise TWO ways — the
+linear EMA averaged the flicker into in-between pitches + FM smear (the layer only 0.730/0.586
+comb-coherent on S2/S3, the comb f0 wandering 11.12 Hz on S3), and every confidence-dip
+re-lock SNAPPED to whichever candidate was current.
+
+**The fix set (all in the LowEndStage, core 16.6.0):** (6) THE PITCH STABILIZER — a rolling
+7-slot median ring over the raw estimates (fed through dips; emptied by key silence), the
+robust MEDIAN re-lock seed (never a single sample; even counts take the LOWER median — never
+an average), a 20-cent deadband with a 60 cents/s creep (converges static error; the probe
+caught a 19.5-cent deadband park pre-creep), a 2500 cents/s LOG-domain slew, a
+target-stability freeze (a jumped target never moves the generator — the in-band alternator
+is rejected), and a beyond-band jump confirm-then-SNAP (30 ms persistence; the phase stays
+continuous). Measured AFTER: S2 comb 1.053 / std 0.28 Hz; S3 comb 0.962 / std 1.26 Hz; the
+alternating 60/90 flip holds 60.0 EXACTLY (was: parked at the in-between 75 Hz); the
+adversarial random flicker comb 1.040 / std 0.32 Hz. (7) THE LAYER AM SMOOTHER — the layers
+ride a 15 ms one-pole copy of the key envelope (the AM cross-talk at the missing fundamental
+-40.9 -> -51.8 dB; the raw envelope keeps the silence gate + the R35 gates). (8) THE SOLO LAW
+— LowEndParams::soloMode 0..3: a soloed-out layer's gate closes, the dry fades to EXACTLY
+zero with the 5 ms gate-slew law, the R37 safety sees the solo-effective dry (a soloed render
+earns the full ceiling); solo never enables a disabled section; default 0 = bit-neutral.
+
+**Host surface:** parameter id 49 „Low End Solo" (0..3, stepCount 3; state blob v5 — v1-v4
+sessions stay loadable, the solo defaults to 0; the specs/help/domains/surface/state chain
+extended, ids 0..49 contiguous). The editor's Low End panel row D gained the SOLO cycler
+(OFF/SUB/HARM/BOTH) — the golden frame re-pinned 0x4898ce21e7af3b01 -> 0x6ea5817f05d2f2a9
+(the deliberate layout change). The web audition worklet (the 1:1 law mirror) gained the
+„Rétegek" (layers) mode + the stabilizált-f0 telemetry row.
+
+**The gates (suite 143 -> 147):** r38_pitch_stabilizer (the flip parks at an ACTUAL estimate,
+worst 0 cents; the octave move adopted in 300 ms — exactly 140.0; steady convergence 82.400 =
+2-cent law; the adversarial re-lock stream never PARKS in-between — >20 stable windows,
+worst 115 cents vs the 16.5.1 EMA's ~93 Hz uniform-average park = 520+ cents from every
+candidate), r38_harm_flicker_cleanliness (THE noise gate: the real detector stream on S2/S3,
+comb >= 0.90 + stable comb f0), r38_layer_am_smooth (0.4-cent convergence + AM leak <= -45 dB,
+measured -54.0), r38_solo_laws (the dry EXACTLY 0, the dry fundamental <= -40 dB below the
+layer line, the comparative click-free switch law vs the no-switch reference, unity restore,
+determinism, inert-with-sections-off).
+
+**The full matrix on 16.6.0 (all green; octavox-work/r38/evidence/):** core **147/147 Release
+AND 147/147 ASan/UBSan** — every pre-R38 pinned number UNCHANGED (the four r15 hashes, all
+r35/r36/r37 gates). Wrapper **22/22** (param 49 + the state v5/v4/v3/v2 chain); module
+integration **19/19**; UI **13/13** under Xvfb; validator **47/47**. Linux .so record
+ymm=230 vfmadd=11 cpuid=13 xgetbv=1 X11=1 (identical counts to the R35/R36/R37 twins). The
+Windows PE twin could NOT be rebuilt (the Zig toolchain is absent in this environment) — the
+package ships the Linux bundle, the Windows rebuild deferred, documented honestly.
+
+**Delivery:** public/PitchLab_R38_RealMaterial_VST3.zip (265 367 bytes; 19 files: the Linux
+.vst3 bundle, README, the R38 report, the full verification logs, the flicker probe's
+before/after outputs + source, the editor screenshots) + the .sha256 sidecar.

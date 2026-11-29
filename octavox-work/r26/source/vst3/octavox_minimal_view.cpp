@@ -79,6 +79,7 @@ constexpr int kLeLoX = 400, kLeHiX = 470;            // range value fields
 constexpr int kLeShapeX = 320, kLeShapeW = 120;      // harmonic recipe
 constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
 constexpr int kLeXoverX = 580;                       // crossover field
+constexpr int kLeSoloX = 652;                        // R38: solo cycler
 constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
 // Voice panel: frame(16,256,752,116); 8 columns of 85 px, 8 px gaps.
 constexpr int kVoicePanelY = 256, kVoicePanelH = 116;
@@ -243,6 +244,11 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
     if (contains(R{kLeXoverX - 4, kLeRowDTrackY - 4, kLeFieldW + 8, 21}, x, y))
         return set(Ctl::ValueRel, kLowXover,
                    R{kLeXoverX, kLeRowDTrackY, kLeFieldW, kLeFieldH});
+    // R38: the solo cycler (OFF -> SUB -> HARM -> BOTH -> OFF). A wider
+    // hit zone than the box alone (box + the state text).
+    if (contains(R{kLeSoloX - 4, kLeRowDBoxY - 6, 100, kVoBoxH + 12}, x, y))
+        return set(Ctl::Toggle, kLowSolo,
+                   R{kLeSoloX, kLeRowDBoxY, kVoBoxW, kVoBoxH});
 
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
@@ -359,9 +365,14 @@ void MinimalUiModel::press(int x, int y) {
         }
         case Ctl::Toggle:
             // The bool toggles flip 0/1; the R35 Sub Octaves control is a
-            // TWO-VALUE discrete control (1 | 2) -- every click flips it.
+            // TWO-VALUE discrete control (1 | 2) -- every click flips it;
+            // the R38 Low End Solo cycles its four states.
             if (param == kSubOctaves)
                 discreteEdit(param, plain_[param] >= 1.5 ? 1.0 : 2.0);
+            else if (param == kLowSolo)
+                discreteEdit(param, plain_[param] >= 2.5
+                                       ? 0.0
+                                       : plain_[param] + 1.0);
             else
                 discreteEdit(param, plain_[param] > 0.5 ? 0.0 : 1.0);
             break;
@@ -562,6 +573,18 @@ void MinimalUiModel::render(UiRenderer& r) const {
     r.textCenter(kLeXoverX + kLeFieldW / 2, kLeRowDTrackY + 3, buf,
                  harmOn ? C::kColText : C::kColFaint);
     r.text(kLeXoverX + kLeFieldW + 6, kLeRowDTrackY + 3, "Hz", C::kColFaint);
+    // R38: the solo cycler (OFF -> SUB -> HARM -> BOTH). Highlighted when
+    // active; the box mirrors the octaves toggle's geometry.
+    r.text(kLeSoloX, kLeRowDLabelY, "SOLO", C::kColDim);
+    {
+        const int solo = static_cast<int>(plain_[kLowSolo] + 0.5) & 3;
+        static const char* kSoloNames[4] = {"OFF", "SUB", "HARM", "BOTH"};
+        r.rect(kLeSoloX, kLeRowDBoxY, kVoBoxW, kVoBoxH,
+               solo > 0 ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kLeSoloX, kLeRowDBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kLeSoloX + kVoBoxW + 6, kLeRowDBoxY + 4, kSoloNames[solo],
+               solo > 0 ? C::kColAccent : C::kColDim);
+    }
     // Row E (R37, the audit's F7a): the STATUS row -- the range-window
     // indicator, computed view-side from the reference voice's live
     // telemetry (id 7 carries the SAME engine-level f0 the stage consumes

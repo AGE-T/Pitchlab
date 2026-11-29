@@ -1,0 +1,26 @@
+OCTAVOX R38 flicker probe (engine 48 kHz, block 64, detector defaults: Decimated / f0_min 60)
+  seq[S1: 45 Hz saw (sub-floor)]: blocks=2250 nonzero=90.0% conf>=0.80=0.2% p5/p50/p95 = 60.2 / 60.2 / 149.0 Hz  maxJump=-5182 cents  bestStableRun=13 blocks
+  layer: rms=0.0000  combFraction(median)=0.000  combF0Std=0.00 Hz  consumedStd=0.00 Hz  consumedRange=[60.2, 60.2] Hz
+M S1: 45 Hz saw (sub-floor) rms=0.000000 comb=0.0000 combstd=0.00 consumedstd=0.00
+
+  seq[S2: 55+82.41 Hz (bass fifth)]: blocks=2250 nonzero=100.0% conf>=0.80=35.3% p5/p50/p95 = 66.3 / 76.2 / 138.8 Hz  maxJump=-5146 cents  bestStableRun=7 blocks
+  layer: rms=0.1970  combFraction(median)=1.057  combF0Std=0.28 Hz  consumedStd=0.29 Hz  consumedRange=[69.2, 70.7] Hz
+M S2: 55+82.41 Hz (bass fifth) rms=0.197032 comb=1.0567 combstd=0.28 consumedstd=0.29
+
+  seq[S3: 45 Hz saw + kick + noise]: blocks=2250 nonzero=94.8% conf>=0.80=4.5% p5/p50/p95 = 60.2 / 60.2 / 219.0 Hz  maxJump=-5182 cents  bestStableRun=13 blocks
+  layer: rms=0.1226  combFraction(median)=0.962  combF0Std=1.26 Hz  consumedStd=1.22 Hz  consumedRange=[60.2, 67.4] Hz
+M S3: 45 Hz saw + kick + noise rms=0.122600 comb=0.9620 combstd=1.26 consumedstd=1.22
+
+LEG3 alternating jump (60/90 every block, conf 0.95):
+  layer: rms=0.1843  combFraction(median)=0.998  combF0Std=0.00 Hz  consumedStd=0.00 Hz  consumedRange=[60.0, 60.0] Hz
+M LEG3_flip rms=0.184271 comb=0.9979 combstd=0.00 consumedstd=0.00
+
+LEG5 adversarial random flicker (66/76/138, dips):
+  layer: rms=0.1825  combFraction(median)=1.040  combF0Std=0.32 Hz  consumedStd=0.33 Hz
+M LEG5_advflick rms=0.182480 comb=1.0401 combstd=0.32 consumedstd=0.33
+
+  seq[AM: steady 82.41 Hz sine]: blocks=2250 nonzero=100.0% conf>=0.80=99.4% p5/p50/p95 = 82.4 / 82.4 / 82.4 Hz  maxJump=-5175 cents  bestStableRun=2235 blocks
+  consumed(median)=82.389 Hz (input 82.41; 0.4 cents flat)
+  layer AM leakage A(f0)/A(2f0): -51.8 dB (the missing-fundamental band carries AM cross-talk)
+M LEG4_am leak_db=-51.769 consumed=82.389
+  diag consumed range after 1 s: [82.389, 82.389] Hz

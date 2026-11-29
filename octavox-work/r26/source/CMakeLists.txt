@@ -369,3 +369,15 @@ target_compile_definitions(octavox_r24w_cpuid_check PRIVATE
 if(NOT MSVC)
     target_compile_options(octavox_r24w_cpuid_check PRIVATE -Wall -Wextra)
 endif()
+
+# ---------------------------------------------------------------------------
+# R38: the harmonics-layer real-material flicker probe (the audit's
+# measuring instrument; see cli/r38_flicker_probe.cpp).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r38_probe
+    cli/r38_flicker_probe.cpp
+)
+target_link_libraries(octavox_r38_probe PRIVATE octavox_dsp)
+if(NOT MSVC)
+    target_compile_options(octavox_r38_probe PRIVATE -Wall -Wextra)
+endif()

@@ -330,8 +330,8 @@ void caseComponentInit(CaseResult& c) {
     check(c, inBuses == 1 && outBuses == 1,
           "expected symmetric single Main audio buses");
     // the parameter surface is published at initialization (host contract)
-    check(c, g_edit->getParameterCount() == 49,
-          "getParameterCount() != 49 on the loaded instance after initialize");
+    check(c, g_edit->getParameterCount() == 50,
+          "getParameterCount() != 50 on the loaded instance after initialize");
     addValue(c, "parameter_count", (double)g_edit->getParameterCount());
     c.pass = c.note.empty();
 }

@@ -1,3 +1,42 @@
+// R38 (current round): REAL-MATERIAL HARMONICS FIX + THE SOLO LAW —
+// delivered on the user's report ("harmonics generátor furcsa
+// középtartományos zajt generál. Solozni nem tudom a sub és harmonics
+// részt, nem tudom ezeket külön meghallgatni."). The R36 audit was
+// validated on synthetic probes; the R38 instrument
+// (cli/r38_flicker_probe.cpp) measured the REAL engine-detector stream on
+// real-material-class signals and reproduced the symptom end to end: on
+// polyphonic/mixed material the raw estimate flickers between candidates
+// block-to-block (a 55+82.41 Hz bass fifth: p5/p50/p95 = 66/76/139 Hz; a
+// mix: 60..219 Hz) with the confidence crossing the 0.80 gate constantly
+// — and the 16.5.1 consumption law turned it into the reported
+// "strange mid-range noise" two ways: the linear EMA averaged the flicker
+// into in-between pitches + FM smear (the layer only 58.6-73.0 %
+// harmonic-comb coherent, the comb f0 wandering up to 11.1 Hz) and every
+// confidence-dip re-lock snapped the generator to whichever candidate
+// happened to be current. THE FIX (16.6.0, all in the stage): the PITCH
+// STABILIZER (a rolling 7-slot median ring over the raw estimates + the
+// robust median re-lock seed + a 20-cent deadband with a 60 cents/s creep
+// + a 2500 cents/s LOG-domain slew + a target-stability freeze + a
+// beyond-band jump confirm-then-snap — a flickering stream can never drag
+// the generator to in-between pitches; measured: S3 comb 0.586 -> 0.962,
+// comb f0 std 11.12 -> 1.26 Hz; the alternating 60/90 flip parks at the
+// in-between 75 Hz -> holds 60.0 EXACTLY), the LAYER AM SMOOTHER (the
+// layers ride a 15 ms one-pole copy of the key envelope; the AM
+// cross-talk at the missing fundamental -40.9 -> -51.8 dB), and the SOLO
+// LAW (Low End Solo 0=off/1=sub/2=harm/3=layers: the dry fades to EXACTLY
+// zero with the 5 ms gate-slew; parameter id 49, state blob v5, v1-v4
+// sessions stay loadable; the editor's Low End panel gained the SOLO
+// cycler — golden re-pin 0x4898ce21e7af3b01 -> 0x6ea5817f05d2f2a9; the
+// web audition gained the "Rétegek" mode + the stabilizált-f0 telemetry).
+// Suite 143 -> 147 (four r38 gates), every pre-R38 number UNCHANGED.
+// Matrix: core 147/147 Release AND ASan/UBSan, wrapper 22/22, module
+// 19/19, ui 13/13 under Xvfb, validator 47/47, Linux .so record identical
+// to the R35-R37 twins (ymm=230 vfmadd=11 cpuid=13 xgetbv=1 X11=1).
+// Delivery: PitchLab_R38_RealMaterial_VST3.zip (the Linux bundle + README
+// + the report + logs + the probe + screenshots; the Windows PE twin
+// deferred — the Zig toolchain is absent in this environment, documented
+// honestly in the report).
+
 import fs from "node:fs";
 import path from "node:path";
 import { ReportViewer } from "../components/report-viewer";
@@ -214,6 +253,9 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R38_REPORT =
+  "/home/z/my-project/OCTAVOX_R38_REAL_MATERIAL.md";
+const R38_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R38_REAL_MATERIAL.md");
 const R37_REPORT =
   "/home/z/my-project/OCTAVOX_R37_HEADROOM_SAFETY.md";
 const R37_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R37_HEADROOM_SAFETY.md");
@@ -272,7 +314,10 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R37: the hardening round build (the current delivery: Linux + Windows).
+// R38: the real-material round build (the current delivery: Linux; the
+// Windows twin deferred — no Zig toolchain in this environment).
+const R38_DEMO_ZIP = "PitchLab_R38_RealMaterial_VST3.zip";
+// R37: the hardening round build (the previous delivery: Linux + Windows).
 const R37_DEMO_ZIP = "PitchLab_R37_Headroom_VST3.zip";
 // R36: the audit round build (the previous delivery).
 const R36_DEMO_ZIP = "PitchLab_R36_Audit_VST3.zip";
@@ -299,6 +344,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r38Report = readFirstExisting([R38_REPORT, R38_REPORT_LOCAL]);
   const r37Report = readFirstExisting([R37_REPORT, R37_REPORT_LOCAL]);
   const r36Audit = readFirstExisting([R36_AUDIT, R36_AUDIT_LOCAL]);
   const r35Report = readFirstExisting([R35_REPORT, R35_REPORT_LOCAL]);
@@ -324,8 +370,15 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r38Report)
+    parts.push(r38Report.trim()); // R38 first (current round) — keeps the page H1
   if (r37Report)
-    parts.push(r37Report.trim()); // R37 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r37Report
+          .replace(/^# /m, "## ") // demote the R37 H1 (one page, one H1)
+          .trim(),
+    );
   if (r36Audit)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -445,7 +498,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

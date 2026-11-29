@@ -60,8 +60,9 @@ namespace vst3wrap {
 /// The core's default max_voices (Config::max_voices == 8).
 constexpr int kMaxVoices = 8;
 /// Total exposed parameters: 6 global + 4 per voice * 8 voices + 1 (R34)
-/// + 10 (R35: the Low End section -- sub + harmonics + duck + crossover).
-constexpr int kNumParams = 49;
+/// + 10 (R35: the Low End section -- sub + harmonics + duck + crossover)
+/// + 1 (R38: the Low End solo/audition mode).
+constexpr int kNumParams = 50;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
 /// per parameter id (49 here), so 64 can never bind (documented).
 constexpr int kMaxQueues = 64;
@@ -108,7 +109,18 @@ enum ParamId : uint32_t {
     kHarmLevel = 45,   ///< dB [-24,+12], RMS-normalised bank (default 0)
     kHarmShape = 46,   ///< [0,1]: 0 = 1/n saw-ish, 1 = equal (default 0)
     kLowDuck = 47,     ///< [0,1]: true-low-band crossfade-down (default 0)
-    kLowXover = 48     ///< Hz [40,400]: the section crossover (default 100)
+    kLowXover = 48,    ///< Hz [40,400]: the section crossover (default 100)
+
+    /// R38: the Low End SOLO / audition mode, integer 0..3 (stepCount 3):
+    /// 0 = the normal mix (bit-neutral default), 1 = ONLY the sub layer,
+    /// 2 = ONLY the harmonics layer, 3 = BOTH generated layers (the dry
+    /// muted). The dry fades with the stage's 5 ms gate-slew law; a
+    /// soloed-out layer's gate targets closed. Solo does NOT enable a
+    /// disabled section -- it makes the mix hear ONLY what is enabled
+    /// (the "listen to the generators as standalone effects" request).
+    /// APPENDED after every pre-R38 id (0..48 unchanged: DAW automation
+    /// compatibility).
+    kLowSolo = 49
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
@@ -194,6 +206,10 @@ struct Surface {
     double harmShape;          ///< [0,1]
     double lowDuck;            ///< [0,1]
     double lowXoverHz;         ///< [40,400] Hz
+
+    // R38 (param id 49) -- the Low End solo/audition mode (default 0 =
+    // the normal bit-neutral mix)
+    double lowSolo;            ///< 0..3 (off / sub / harm / layers)
 };
 
 /// The default surface: every value is the core's own default (see header
@@ -223,11 +239,11 @@ struct StateData {
     Config cfg;      ///< full engine config (cfg.sample_rate = the rate the
                      ///< engine is to be prepared at)
     int32_t channels;///< informational: bus channel count at save time
-    Surface surface; ///< the 49 plain values
+    Surface surface; ///< the 50 plain values
 };
 
-/// Write magic + version + Config(21 fields) + channels + 49 plain doubles
-/// (v4; see the version history at the layout constants).
+/// Write magic + version + Config(21 fields) + channels + 50 plain doubles
+/// (v5; see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 
@@ -279,7 +295,7 @@ struct ParamSpec {
     Steinberg::Vst::UnitID unitId;
 };
 
-/// The 49 parameter specifications, indexed by parameter id (0..48).
+/// The 50 parameter specifications, indexed by parameter id (0..49).
 const ParamSpec& paramSpec(uint32_t id);
 
 /// R21-P0: static per-parameter help text (one ASCII line per id; explains
@@ -288,7 +304,7 @@ const ParamSpec& paramSpec(uint32_t id);
 /// documentation and future GUI tooltip layers. Never null.
 const char* paramHelp(uint32_t id);
 
-/// Register the 39 parameter objects on a parameter container (call from
+/// Register the parameter objects on a parameter container (call from
 /// the processor's initialize(), which has access to the protected member).
 void registerParameters(Steinberg::Vst::ParameterContainer& parameters);
 

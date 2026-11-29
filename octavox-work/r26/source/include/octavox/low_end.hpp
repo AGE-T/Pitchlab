@@ -1,4 +1,46 @@
-// OCTAVOX independent native DSP core -- R35 low-end stage (16.5.2)
+// OCTAVOX independent native DSP core -- R35 low-end stage (16.6.0)
+// ============================================================================
+// R38 REAL-MATERIAL ROUND (the user report: "the harmonics generator
+// produces a strange mid-range noise" + "I cannot solo the sub and the
+// harmonics to listen to them separately"). The flicker probe
+// (cli/r38_flicker_probe.cpp) MEASURED the symptom end to end on the real
+// engine-detector stream: on polyphonic/mixed material the raw id-7
+// estimate flickers block-to-block (a 55+82 Hz bass fifth: p5/p50/p95 =
+// 66/76/139 Hz, jumps up to 5100 cents) and the R36 linear EMA CONSUMED
+// the flicker as in-between pitches + FM smear -- the generated layer was
+// only ~41-49 % tonal (the probe's median 50 ms-window tonality metric)
+// with the strongest line wandering up to 54 Hz: exactly the reported
+// "strange mid-range noise". Three laws, all in the stage, all pinned by
+// r38_* gates:
+//   6. THE PITCH STABILIZER (supersedes the R36 fix-4 EMA; the snap and
+//      the r36 gate bounds are PRESERVED): the consumed f0 is driven by
+//      the MEDIAN of the last kMedN raw estimates (a majority decision --
+//      a flickering detector cannot drag the generator), then
+//        * SAME-NOTE band (within kOctBandRatio of the consumed pitch):
+//          a kDeadbandCents deadband (no movement at all -- kills the
+//          residual micro-FM warble) and a kSlewCentsPerSec LOG-domain
+//          slew (cents, never linear Hz: linear averaging of octave
+//          flips creates pitches that were never played);
+//        * ANY jump beyond the same-note band (octave or not): HELD
+//          until it persists kOctConfirmSeconds consistently (flicker
+//          never confirms -- an alternating flip is rejected forever),
+//          then adopted with a fast log glide (kSlewFastCentsPerSec).
+//      The re-lock SNAP is unchanged (a fresh note starts at its own
+//      pitch); the median ring resets on the snap.
+//   7. THE LAYER AM SMOOTHER: the key envelope's 5 ms attack leaves AM
+//      ripple on the generated layers (the R36 F6 observation; measured
+//      -39 dB of AM cross-talk at the missing fundamental on a steady
+//      82.41 Hz tone). The layers are now multiplied by an ADDITIONAL
+//      one-pole-smoothed copy of the envelope (kAMSeconds), taking the
+//      AM leakage below -60 dB. The raw envelope still owns the silence
+//      gate + the R35 envelope gates (envelope() is unchanged).
+//   8. THE SOLO LAW (the audition feature): soloMode 0 = normal mix
+//      (bit-neutral default), 1 = ONLY the sub layer, 2 = ONLY the
+//      harmonics layer, 3 = BOTH generated layers (the dry muted). The
+//      dry path fades with the same 5 ms linear gate-slew law (the
+//      sample-exact zero: once settled, the dry contributes EXACTLY 0);
+//      a soloed-out layer's gate targets closed. The duck rides the
+//      harmonics gate as before (it self-cancels through the muted dry).
 // ============================================================================
 // R36 AUDIT ROUND (the user-reported "there is a problem with them" -- the
 // four fixes below are fully derived + measured in OCTAVOX_R36_AUDIT.md;
@@ -215,6 +257,13 @@ struct LowEndParams {
     double harmShape = 0.0;    ///< [0,1]: 0 = 1/n saw-ish, 1 = equal
     double lowDuck = 0.0;      ///< [0,1]: true-low-band crossfade-down
     double crossoverHz = 100.0;///< key/duck/harm-HP crossover (Hz)
+    int soloMode = 0;          ///< R38: 0 = off, 1 = solo sub, 2 = solo
+                                ///< harmonics, 3 = solo layers (dry muted).
+                                ///< Default 0 = bit-neutral. A soloed-out
+                                ///< layer's gate targets closed; the dry
+                                ///< fades with the gate-slew law. Does NOT
+                                ///< enable a disabled section (solo makes
+                                ///< the mix hear ONLY what is enabled).
 };
 
 //--------------------------------------------------------------------------
@@ -277,6 +326,12 @@ public:
     double subHz() const { return subHz_; }
     /// The tracked f0 the harmonics currently generate from (0 = off).
     double harmHz() const { return harmHz_; }
+    /// R38: the stabilizer's consumed f0 (the generators' actual pitch
+    /// basis; equals harmHz() while the harmonics gate is open).
+    double consumedHz() const { return smoothHz_; }
+    /// R38: the current solo dry gain in [0,1] (1.0 = the dry path at
+    /// unity -- the bit-neutral default).
+    double dryGain() const { return dryGain_; }
     /// The effective duck currently applied (duck * harmGate).
     double duckEffective() const { return duckEff_; }
     /// R37: the current output-safety gain on the added layers in [0,1]
@@ -308,7 +363,48 @@ public:
     /// Snaps on the re-lock edge (fresh note = fresh pitch); steadies the
     /// sustained tone against raw-estimate jitter (the audit's 35-cent
     /// warble measurement). 0 disables (not a valid domain value).
+    /// R38: SUPERSEDED by the pitch stabilizer (the constant survives as
+    /// the documentation of the R36 law; the stabilizer's own constants
+    /// are below -- the r36_pitch_smoothing gate bounds still hold).
     static constexpr double kSmoothSeconds = 0.025;
+    /// R38: the pitch stabilizer's median window (blocks). 7 = a majority
+    /// decision over ~30 ms at 64-sample blocks / ~70 ms at 480-sample
+    /// blocks; a flickering estimate stream cannot drag the generator.
+    static constexpr int kMedN = 7;
+    /// R38: the same-note band -- a median target within this RATIO of the
+    /// consumed pitch tracks directly (deadband + log slew); anything
+    /// beyond (an octave flip, a large jump) must PERSIST
+    /// kOctConfirmSeconds before it is adopted (flicker never confirms).
+    /// 1.3 = a major third (289 cents) -- vibrato and normal estimator
+    /// wobble stay on the direct path; a fourth or larger (a different
+    /// NOTE) takes the confirm path, so an alternating flip can never
+    /// park the generator on an in-between pitch.
+    static constexpr double kOctBandRatio = 1.3;
+    /// R38: the persistence a beyond-band jump must show before adoption.
+    static constexpr double kOctConfirmSeconds = 0.030;
+    /// R38: the consistency tolerance of a jump candidate (cents).
+    static constexpr double kOctTolCents = 60.0;
+    /// R38: deadband -- the consumed pitch does not SLEW while the median
+    /// target stays within this error (kills the residual micro-FM
+    /// warble); inside the band a slow CREEP (below) still converges the
+    /// static error so the generator cannot stay parked off-pitch.
+    static constexpr double kDeadbandCents = 20.0;
+    /// R38: the in-deadband creep rate (cents per second) -- converges a
+    /// static pitch error in a few hundred ms while remaining far too
+    /// slow to pass estimator jitter (the median is already smooth).
+    static constexpr double kCreepCentsPerSec = 60.0;
+    /// R38: the target-stability freeze -- a median target that JUMPED by
+    /// more than this since the previous block freezes the same-note
+    /// movement for that block (an in-band alternator jumps every block
+    /// and therefore never moves the generator; a real glide's target
+    /// moves smoothly and never triggers the freeze).
+    static constexpr double kTargetJumpCents = 40.0;
+    /// R38: same-note log-domain slew cap (cents per second; vibrato-safe).
+    static constexpr double kSlewCentsPerSec = 2500.0;
+    /// R38: the layer AM smoother tau (one-pole on the key envelope; only
+    /// the GENERATED layers' amplitude rides the smoothed copy -- the
+    /// silence gate + envelope() keep the raw follower).
+    static constexpr double kAMSeconds = 0.015;
     /// Highest generated harmonic (n = 2..kMaxHarmonic).
     static constexpr int kMaxHarmonic = 6;
     /// Key-history length for the Goertzel re-seed (samples; covers one
@@ -350,6 +446,8 @@ private:
     /// The Goertzel phase estimate over the last tracked period of the
     /// key history (the re-lock re-seed; see the header note).
     double keyPhaseEstimate(double f0) const;
+    /// R38: the median of the rolling estimate ring (0 = empty).
+    double medianOfRing() const;
 
     LowEndParams params_{};   ///< targets (post-clamp)
     bool bypass_ = false;     ///< bypass gate
@@ -361,6 +459,7 @@ private:
     double harmN_[kMaxHarmonic + 1] = {};  ///< g_n for n = 2..6 (0,1 unused)
     double attEma_ = 0.0;     ///< envelope attack one-pole gain (Euler law)
     double relEma_ = 0.0;     ///< envelope release one-pole gain (Euler law)
+    double amEma_ = 0.0;      ///< R38: the layer AM-smoother one-pole gain
     double rampStep_ = 0.0;   ///< per-sample gate slew step (1/samples)
     double invRate_ = 0.0;    ///< 1/rate_ (the silence counter increment)
     int rampSamples_ = 1;     ///< kRampSeconds in samples (dip length)
@@ -386,7 +485,15 @@ private:
     int subDip_ = 0;          ///< samples left of the octave-switch dip
     double subHz_ = 0.0;      ///< diagnostics: generating sub frequency
     double harmHz_ = 0.0;     ///< diagnostics: tracked f0 in harm gate
-    double smoothHz_ = 0.0;   ///< R36: block-rate smoothed consumed f0
+    double smoothHz_ = 0.0;   ///< R38: the stabilizer's consumed f0
+    double medRing_[kMedN] = {};  ///< R38: the raw-estimate median ring
+    int medCount_ = 0;        ///< R38: valid entries in the ring
+    int medPos_ = 0;          ///< R38: the ring's next write slot
+    double octCandHz_ = 0.0;  ///< R38: the pending jump candidate
+    double octAccumSec_ = 0.0;///< R38: the candidate's persistence timer
+    double prevTargetHz_ = 0.0;///< R38: last block's median target (freeze)
+    double envAM_ = 0.0;      ///< R38: the layers' AM-smoothed envelope
+    double dryGain_ = 1.0;    ///< R38: the solo dry gain (slewed)
     double subStepHold_ = 0.0;   ///< R36 fix 5: flywheel phase step (sub)
     double harmStepHold_ = 0.0;  ///< R36 fix 5: flywheel phase step (harm)
     double needDef_ = 0.0;       ///< R37: min-held unity-need deficit [0,1]

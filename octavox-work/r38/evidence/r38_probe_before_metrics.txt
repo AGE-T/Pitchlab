@@ -1,0 +1,6 @@
+M S1: 45 Hz saw (sub-floor) rms=0.000000 comb=0.0000 combstd=0.00 consumedstd=0.00
+M S2: 55+82.41 Hz (bass fifth) rms=0.282189 comb=0.7296 combstd=1.40 consumedstd=0.00
+M S3: 45 Hz saw + kick + noise rms=0.124385 comb=0.5863 combstd=11.12 consumedstd=0.00
+M LEG3_flip rms=0.278756 comb=1.0550 combstd=0.00 consumedstd=0.00
+M LEG5_advflick rms=0.271754 comb=0.8453 combstd=3.76 consumedstd=0.00
+M LEG4_am leak_db=-40.873 consumed=82.410

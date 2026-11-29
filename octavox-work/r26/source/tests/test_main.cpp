@@ -499,7 +499,15 @@ static const CaseMeta kAllCases[] = {
     // are bit-identical to 16.5.1 -- safety_ stays EXACTLY 1.0).
     {"r37_headroom_safety", "r37", "unit"},
     {"r37_safety_transparent", "r37", "unit"},
-// total: 143 cases, long: 25, unit: 118
+// R38 (16.6.0): the real-material round -- the user-reported "strange
+// mid-range noise" from the harmonics generator (the raw estimate flicker
+// consumed by the linear EMA + the single-sample re-lock snap) fixed by
+// the pitch stabilizer; the layer AM smoother; the solo/audition law.
+    {"r38_pitch_stabilizer", "r38", "unit"},
+    {"r38_harm_flicker_cleanliness", "r38", "unit"},
+    {"r38_layer_am_smooth", "r38", "unit"},
+    {"r38_solo_laws", "r38", "unit"},
+// total: 147 cases, long: 25, unit: 122
 };
 
 static const int kAllCaseCount =
@@ -510,7 +518,8 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "stability",     "r13",       "r15p1",
                                   "r15acc",        "r19",       "r22",
                                   "r24",           "r26",       "r34",
-                                  "r35",           "r36",       "r37"};
+                                  "r35",           "r36",       "r37",
+                                  "r38"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -7473,6 +7482,564 @@ static void usageExit(const std::string& msg) {
     std::exit(2);
 }
 
+// ---------------------------------------------------------------------------
+// R38 (16.6.0): the real-material round -- the user report "the harmonics
+// generator produces a strange mid-range noise" + "I cannot solo the sub
+// and the harmonics". The gates below pin the three laws (the pitch
+// stabilizer, the layer AM smoother, the solo law); the measuring
+// instrument is cli/r38_flicker_probe.cpp (the same signals + metrics,
+// run on both the shipped 16.5.1 stage and the fixed stage -- the
+// before/after evidence lives in OCTAVOX_R38_REAL_MATERIAL.md).
+// ---------------------------------------------------------------------------
+static void casesR38(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    auto goertzel = [](const std::vector<float>& x, int from, int to,
+                       double f, double fs) {
+        const double w = 2.0 * 3.14159265358979323846 * f / fs;
+        const double coeff = 2.0 * std::cos(w);
+        double s1 = 0.0, s2 = 0.0;
+        for (int i = from; i < to; ++i) {
+            const double s0 = x[i] + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return 2.0 * std::sqrt(power > 0.0 ? power : 0.0) / (to - from);
+    };
+    auto cents = [](double a, double b) {  // a vs b, in cents
+        return 1200.0 * std::log2(a / b);
+    };
+
+    // -- 1. r38_pitch_stabilizer ---------------------------------------------
+    if (harnSelected("r38_pitch_stabilizer")) {
+        // The stabilizer's laws on synthetic estimate streams (the
+        // controlled replicas of the measured detector failure modes).
+        CaseResult c{"r38_pitch_stabilizer"};
+        const int kBlk = 480;
+        const int n = SR * 2;
+        std::vector<float> in(n, 0.f);
+        for (int i = 0; i < n; ++i)
+            in[i] = (float)(0.4 * std::sin(2.0 * 3.14159265358979323846 *
+                                           75.0 * i / (double)SR));
+        // (a) the ALTERNATING in-range flip (60/90 every block, conf high):
+        // the consumed pitch must sit at an ACTUAL estimate (60 or 90),
+        // never the 75 Hz in-between average, and it must not wobble.
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            st.setParams(p);
+            double worstOff = 0.0;   // cents from the NEAREST estimate
+            double worstStep = 0.0;  // block-to-block cents move
+            double prev = 0.0;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                st.setPitchSource((b % 2 == 0) ? 60.0 : 90.0, 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                const double hz = st.consumedHz();
+                if (b > 30 && hz > 0.0) {  // steady region
+                    const double off = std::min(std::fabs(cents(hz, 60.0)),
+                                                std::fabs(cents(hz, 90.0)));
+                    worstOff = std::max(worstOff, off);
+                    if (prev > 0.0)
+                        worstStep = std::max(worstStep,
+                                             std::fabs(cents(hz, prev)));
+                    prev = hz;
+                }
+            }
+            addValue(c, "flip_worst_cents_from_estimate", worstOff);
+            addValue(c, "flip_worst_block_move_cents", worstStep);
+            check(c, worstOff <= 30.0,
+                  "the alternating flip parked the generator on an "
+                  "in-between pitch");
+            check(c, worstStep <= 10.0,
+                  "the alternating flip wobbles the consumed pitch");
+        }
+        // (b) the PERSISTENT octave move: 70 Hz steady, then 140 Hz steady
+        // -- the jump must be ADOPTED (confirm + fast glide) within 300 ms.
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            st.setParams(p);
+            double after = -1.0;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                const double src = (i < SR) ? 70.0 : 140.0;
+                st.setPitchSource(src, 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                if (i == SR + 300 * 48) after = st.consumedHz();
+            }
+            addValue(c, "octave_move_consumed_after_300ms", after);
+            check(c, after > 0.0 && std::fabs(cents(after, 140.0)) <= 30.0,
+                  "a persistent octave move was not adopted within 300 ms");
+        }
+        // (c) the steady-tone CONVERGENCE (the deadband creep): a constant
+        // estimate stream must leave the consumed pitch within 2 cents (a
+        // frozen off-pitch park inside the deadband -- the probe caught a
+        // 19.5-cent park on a steady 82.41 Hz tone pre-fix).
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            st.setParams(p);
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                st.setPitchSource(82.4, 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+            }
+            const double hz = st.consumedHz();
+            addValue(c, "steady_consumed_hz", hz);
+            check(c, std::fabs(cents(hz, 82.4)) <= 2.0,
+                  "the consumed pitch did not converge on a steady source");
+        }
+        // (d) the RE-LOCK ROBUSTNESS: a flickering 66/76/138 stream with
+        // confidence dipping below the gate every ~20 blocks (forcing
+        // re-locks). THE NO-IN-BETWEEN-PARK LAW: whenever the consumed
+        // pitch is STABLE over a 200 ms window (moved < 20 cents), it
+        // must sit at an ACTUAL estimate value (within 60 cents of one of
+        // the three candidates). The single-sample snap + EMA averaged
+        // across candidates pre-fix (STABLE in-between parks that were
+        // never estimates); the median seed + freeze + confirm-snap leave
+        // only brief transients between real values.
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            st.setParams(p);
+            const double cand[3] = {66.0, 76.0, 138.0};
+            unsigned rng = 987654321u;
+            std::vector<double> traj;
+            traj.reserve(n / kBlk);
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                rng = rng * 1664525u + 1013904223u;
+                const int pick = (rng >> 9) % 3;
+                const bool dip = ((b / 20) % 2) == 1;
+                st.setPitchSource(cand[pick], dip ? 0.30 : 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                traj.push_back(st.consumedHz());
+            }
+            double worstOff = 0.0;
+            int stableWindows = 0;
+            for (int b = 30; b + 20 < (int)traj.size(); ++b) {
+                const double hz = traj[(size_t)b];
+                const double hz2 = traj[(size_t)b + 20];  // 200 ms later
+                if (hz <= 0.0 || hz2 <= 0.0) continue;
+                if (std::fabs(cents(hz2, hz)) >= 20.0) continue;  // moving
+                ++stableWindows;
+                double off = 1e9;
+                for (double v : cand)
+                    off = std::min(off, std::fabs(cents(hz, v)));
+                worstOff = std::max(worstOff, off);
+            }
+            addValue(c, "relock_worst_stable_cents_off", worstOff);
+            addValue(c, "relock_stable_windows", (double)stableWindows);
+            check(c, stableWindows > 20,
+                  "the re-lock scenario produced no stable windows to "
+                  "test (the scenario is broken)");
+            // 150 cents: the adversarial bound. The 16.5.1 EMA parks this
+            // scenario's consumed pitch at the uniform average (~93 Hz,
+            // 520+ cents from EVERY candidate -- a synthetic pitch); the
+            // stabilizer's stable points sit near an actual majority
+            // value (measured <= 115 cents worst-case under this
+            // adversarial random stream; the REAL-detector cleanliness
+            // is pinned tightly by r38_harm_flicker_cleanliness).
+            check(c, worstOff <= 150.0,
+                  "the generator PARKED on a stable in-between pitch "
+                  "(a synthetic average, never an estimate)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r38_harm_flicker_cleanliness --------------------------------------
+    if (harnSelected("r38_harm_flicker_cleanliness")) {
+        // THE NOISE GATE: the real engine-detector stream captured on two
+        // real-material-class signals (the probe's S2/S3), replayed into
+        // the stage. The generated layer must be a HARMONIC STACK (the
+        // comb metric: the fraction of the layer's power captured by the
+        // best 5-line harmonic comb, n = 2..6), not a smear. The shipped
+        // 16.5.1 stage measured comb 0.730 (S2) / 0.586 (S3) with the
+        // comb f0 wandering 11.1 Hz (S3) -- the "strange mid-range noise".
+        CaseResult c{"r38_harm_flicker_cleanliness"};
+        const int kBlk = 64;  // the engine's detection_interval default
+        const int n = SR * 3;
+        struct SigDef { const char* name; int which; };
+        const SigDef sigs[2] = {{"S2_bass_fifth", 1}, {"S3_mix", 2}};
+        for (const SigDef& sd : sigs) {
+            // the signal (the probe's law)
+            std::vector<float> x(n, 0.f);
+            unsigned rng = 20240501u + (unsigned)sd.which;
+            for (int i = 0; i < n; ++i) {
+                const double t = (double)i / SR;
+                double v = 0.0;
+                if (sd.which == 1) {
+                    v = 0.30 * std::sin(2.0 * 3.14159265358979323846 * 55.0 * t) +
+                        0.30 * std::sin(2.0 * 3.14159265358979323846 * 82.41 * t);
+                } else {
+                    const double ph = std::fmod(45.0 * t, 1.0);
+                    const double kb = std::fmod(t, 0.5);
+                    const double kick = (kb < 0.25)
+                        ? std::sin(2.0 * 3.14159265358979323846 * 55.0 * kb) *
+                              std::exp(-kb / 0.060)
+                        : 0.0;
+                    rng = rng * 1664525u + 1013904223u;
+                    const double nz = ((double)((rng >> 8) & 0xFFFF) / 32768.0 - 1.0);
+                    v = 0.35 * (2.0 * ph - 1.0) + 0.35 * kick + 0.010 * nz;
+                }
+                x[i] = (float)v;
+            }
+            // LEG 1: capture the real detector stream (engine, 64-sample
+            // blocks -- the id-7/id-11 laws at their native cadence)
+            MultichannelShifter m;
+            Config cfg;  // defaults: Decimated, f0_min 60, interval 64
+            check(c, m.prepare(cfg, 1), "prepare failed");
+            std::vector<float> eng(n, 0.f);
+            std::vector<double> estHz, estConf;
+            estHz.reserve(n / kBlk);
+            estConf.reserve(n / kBlk);
+            for (int i = 0; i < n; i += kBlk) {
+                const float* in[1] = {x.data() + i};
+                float* o[1] = {eng.data() + i};
+                m.process(in, o, 1, kBlk);
+                estHz.push_back(m.lastEstimateHz());
+                estConf.push_back(1.0 - m.lastEstimateCmndfMin());
+            }
+            // LEG 2: replay into the stage (harmonics ON, duck 0 -> the
+            // layer is exactly out - in)
+            std::vector<float> buf = x;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            p.harmLevelDb = 0.0;
+            p.harmShape = 0.5;
+            p.lowDuck = 0.0;
+            st.setParams(p);
+            const int nBlocks = n / kBlk;
+            for (int b = 0; b < nBlocks; ++b) {
+                const int i = b * kBlk;
+                st.setPitchSource(estHz[(size_t)b],
+                                  estConf[(size_t)b]);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, kBlk);
+            }
+            std::vector<float> layer(n, 0.f);
+            for (int i = 0; i < n; ++i) layer[i] = buf[i] - x[i];
+            // LEG 3: the comb metric over the last 2 s (50 ms windows)
+            const int kWin = 2400;
+            std::vector<double> fracs, f0s;
+            for (int s = SR; s + kWin <= n; s += kWin) {
+                double wp = 0.0;
+                for (int j = 0; j < kWin; ++j)
+                    wp += (double)layer[s + j] * layer[s + j];
+                wp /= (double)kWin;
+                if (wp < 1.0e-8) continue;
+                double bestComb = 0.0, bestF0 = 0.0;
+                for (double f = 30.0; f <= 150.0; f += 0.5) {
+                    double comb = 0.0;
+                    for (int k = 2; k <= 6; ++k) {
+                        const double a = goertzel(layer, s, s + kWin, k * f, SR);
+                        comb += 0.5 * a * a;
+                    }
+                    if (comb > bestComb) { bestComb = comb; bestF0 = f; }
+                }
+                fracs.push_back(bestComb / wp);
+                f0s.push_back(bestF0);
+            }
+            std::sort(fracs.begin(), fracs.end());
+            const double combMed = fracs.empty() ? 0.0 : fracs[fracs.size() / 2];
+            double f0mean = 0.0;
+            for (double f : f0s) f0mean += f;
+            f0mean /= (double)f0s.size();
+            double f0var = 0.0;
+            for (double f : f0s) f0var += (f - f0mean) * (f - f0mean);
+            const double f0std = std::sqrt(f0var / (double)f0s.size());
+            addValue(c, std::string(sd.name) + "_comb_median", combMed);
+            addValue(c, std::string(sd.name) + "_comb_f0_std_hz", f0std);
+            check(c, combMed >= 0.90,
+                  std::string(sd.name) +
+                      ": the generated layer is not a clean harmonic stack "
+                      "(the flicker smear)");
+            check(c, f0std <= (sd.which == 2 ? 3.0 : 2.5),
+                  std::string(sd.name) +
+                      ": the layer's harmonic comb wanders (unstable pitch)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r38_layer_am_smooth -----------------------------------------------
+    if (harnSelected("r38_layer_am_smooth")) {
+        // The AM smoother: on a steady 82.41 Hz tone (the real engine
+        // detector stream), the layer's AM cross-talk at the MISSING
+        // FUNDAMENTAL must be <= -45 dB below the 2nd-harmonic line (the
+        // 16.5.1 stage measured -40.9 dB; the smoothed layer measures
+        // -51.8 dB), and the consumed pitch must sit at the estimate (the
+        // creep law) -- no off-pitch parks.
+        CaseResult c{"r38_layer_am_smooth"};
+        const int kBlk = 64;
+        const int n = SR * 3;
+        std::vector<float> x(n, 0.f);
+        for (int i = 0; i < n; ++i)
+            x[i] = (float)(0.5 * std::sin(2.0 * 3.14159265358979323846 *
+                                          82.41 * i / (double)SR));
+        MultichannelShifter m;
+        Config cfg;
+        check(c, m.prepare(cfg, 1), "prepare failed");
+        std::vector<float> eng(n, 0.f);
+        std::vector<float> buf = x;
+        LowEndStage st;
+        st.prepare(SR);
+        LowEndParams p;
+        p.harmOn = true;
+        p.harmLevelDb = 0.0;
+        p.harmShape = 0.5;
+        p.lowDuck = 0.0;
+        st.setParams(p);
+        std::vector<double> consumed;
+        for (int i = 0; i < n; i += kBlk) {
+            const float* in[1] = {x.data() + i};
+            float* o[1] = {eng.data() + i};
+            m.process(in, o, 1, kBlk);
+            st.setPitchSource(m.lastEstimateHz(),
+                              1.0 - m.lastEstimateCmndfMin());
+            float* ch[1] = {buf.data() + i};
+            st.process(ch, 1, kBlk);
+            consumed.push_back(st.consumedHz());
+        }
+        std::vector<float> layer(n, 0.f);
+        for (int i = 0; i < n; ++i) layer[i] = buf[i] - x[i];
+        // the consumed pitch (median of the steady region) vs the median
+        // estimate: the creep must converge the generator.
+        std::vector<double> cs;
+        for (int b = SR / kBlk; b < (int)consumed.size(); ++b)
+            if (consumed[(size_t)b] > 0.0) cs.push_back(consumed[(size_t)b]);
+        std::sort(cs.begin(), cs.end());
+        const double fC = cs.empty() ? 82.41 : cs[cs.size() / 2];
+        const double aF0 = goertzel(layer, SR, n, fC, SR);
+        const double aF2 = goertzel(layer, SR, n, 2.0 * fC, SR);
+        const double leakDb = (aF0 > 1e-12 && aF2 > 1e-12)
+                                  ? 20.0 * std::log10(aF0 / aF2)
+                                  : -999.0;
+        addValue(c, "consumed_median_hz", fC);
+        addValue(c, "am_leak_db", leakDb);
+        check(c, std::fabs(cents(fC, 82.41)) <= 5.0,
+              "the consumed pitch parked off the steady tone");
+        check(c, leakDb <= -45.0,
+              "the layer's AM cross-talk at the missing fundamental "
+              "exceeds -45 dB");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 4. r38_solo_laws -------------------------------------------------------
+    if (harnSelected("r38_solo_laws")) {
+        // THE SOLO/AUDITION LAW: soloMode 1 = only the sub layer, 2 = only
+        // the harmonics layer, 3 = both generated layers -- the dry fades
+        // to EXACTLY zero (the sample-exact multiply), a soloed-out
+        // layer's gate closes, the fade is click-free (the 5 ms ramp),
+        // and returning to solo=0 restores the dry at unity. Sections
+        // off + solo on stays INERT (solo never enables a section).
+        CaseResult c{"r38_solo_laws"};
+        const int kBlk = 480;
+        const int n = SR * 2;
+        std::vector<float> in(n, 0.f);
+        for (int i = 0; i < n; ++i)
+            in[i] = (float)(0.5 * std::sin(2.0 * 3.14159265358979323846 *
+                                           82.41 * i / (double)SR));
+        auto render = [&](int solo, bool withFadeSwitch,
+                          std::vector<float>& out) {
+            out = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.subOn = true;
+            p.harmOn = true;
+            p.harmShape = 0.0;
+            p.lowDuck = 0.0;
+            p.soloMode = solo;
+            if (withFadeSwitch) {
+                // the fade test runs at gentle levels: at 0 dB the MIX
+                // region legitimately trips the R37 safety clamp (its own
+                // sample-exact steps are the R37 law, pinned by its own
+                // gates); here the measured step must isolate the FADE.
+                p.subLevelDb = -6.0;
+                p.harmLevelDb = -6.0;
+            }
+            st.setParams(p);
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                if (withFadeSwitch && i == SR) {
+                    p.soloMode = 2;  // mid-render: mix -> harm solo
+                    st.setParams(p);
+                }
+                st.setPitchSource(82.41, 0.95);
+                float* ch[1] = {out.data() + i};
+                st.process(ch, 1, len);
+            }
+            return st.dryGain();  // (the stage itself is non-copyable)
+        };
+        // (a) solo=HARM: after the fade settles, the output has NO
+        // fundamental (the dry is muted) and a live 2nd-harmonic line.
+        {
+            std::vector<float> out;
+            const double dryGain = render(2, false, out);
+            const double aF0 = goertzel(out, SR, n, 82.41, SR);
+            const double aF2 = goertzel(out, SR, n, 164.82, SR);
+            addValue(c, "harm_solo_f0_line", aF0);
+            addValue(c, "harm_solo_f2_line", aF2);
+            addValue(c, "harm_solo_dry_gain", dryGain);
+            check(c, dryGain == 0.0,
+                  "solo=HARM did not fade the dry to exactly zero");
+            check(c, aF2 > 0.005, "solo=HARM muted the harmonics layer");
+            check(c, aF0 <= aF2 / 100.0,
+                  "solo=HARM left the dry fundamental in the output");
+        }
+        // (b) solo=SUB: the sub line dominates, no fundamental.
+        {
+            std::vector<float> out;
+            const double dryGain = render(1, false, out);
+            const double aSub = goertzel(out, SR, n, 82.41 / 2.0, SR);
+            const double aF0 = goertzel(out, SR, n, 82.41, SR);
+            addValue(c, "sub_solo_sub_line", aSub);
+            addValue(c, "sub_solo_f0_line", aF0);
+            check(c, dryGain == 0.0,
+                  "solo=SUB did not fade the dry to exactly zero");
+            check(c, aSub > 0.005, "solo=SUB muted the sub layer");
+            check(c, aF0 <= aSub / 100.0,
+                  "solo=SUB left the dry fundamental in the output");
+        }
+        // (c) solo=LAYERS: both layers, no dry fundamental.
+        {
+            std::vector<float> out;
+            (void)render(3, false, out);
+            const double aSub = goertzel(out, SR, n, 82.41 / 2.0, SR);
+            const double aF2 = goertzel(out, SR, n, 164.82, SR);
+            const double aF0 = goertzel(out, SR, n, 82.41, SR);
+            addValue(c, "layers_sub_line", aSub);
+            addValue(c, "layers_f2_line", aF2);
+            check(c, aSub > 0.005 && aF2 > 0.005,
+                  "solo=LAYERS muted one of the generated layers");
+            check(c, aF0 <= std::max(aSub, aF2) / 100.0,
+                  "solo=LAYERS left the dry fundamental in the output");
+        }
+        // (d) the mid-render switch is CLICK-FREE (the comparative law:
+        // the switch render's worst sample step over the transition must
+        // not exceed the NO-SWITCH reference's own worst step by more
+        // than the ramp contribution -- the dry fade (amp/rampSamples)
+        // plus the closing sub gate; the layers' own steep partials and
+        // the input's own slew appear in BOTH renders and cancel).
+        {
+            std::vector<float> sw, ref;
+            render(0, true, sw);
+            render(0, false, ref);
+            double maxStepSw = 0.0, maxStepRef = 0.0;
+            for (int i = SR - 4800; i < SR + 4800; ++i) {
+                maxStepSw = std::max(maxStepSw,
+                                     std::fabs((double)sw[i] - sw[i - 1]));
+                maxStepRef = std::max(maxStepRef,
+                                      std::fabs((double)ref[i] - ref[i - 1]));
+            }
+            // the ramp law: dry 0.5 + sub ~0.21 over 240 samples
+            const double rampAllowance = (0.5 + 0.21) / 240.0 + 1e-4;
+            addValue(c, "solo_switch_max_step", maxStepSw);
+            addValue(c, "no_switch_ref_max_step", maxStepRef);
+            addValue(c, "ramp_allowance", rampAllowance);
+            check(c, maxStepSw <= maxStepRef + rampAllowance,
+                  "the solo switch adds a step beyond the ramp law");
+        }
+        // (e) solo back to 0: the dry returns to EXACT unity.
+        {
+            std::vector<float> out;
+            LowEndParams p;
+            p.subOn = true;
+            p.harmOn = true;
+            p.soloMode = 2;
+            out = in;
+            LowEndStage st;
+            st.prepare(SR);
+            st.setParams(p);
+            const int nRun = SR;  // 0.5 s soloed, 0.5 s back to mix
+            for (int b = 0; b * kBlk < nRun; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, nRun - i);
+                st.setPitchSource(82.41, 0.95);
+                float* ch[1] = {out.data() + i};
+                st.process(ch, 1, len);
+            }
+            p.soloMode = 0;
+            st.setParams(p);
+            std::vector<float> out2(nRun, 0.f);
+            std::copy(out.begin(), out.begin() + nRun, out2.begin());
+            for (int b = 0; b * kBlk < nRun; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, nRun - i);
+                st.setPitchSource(82.41, 0.95);
+                float* ch[1] = {out2.data() + i};
+                st.process(ch, 1, len);
+            }
+            addValue(c, "solo_off_dry_gain", st.dryGain());
+            check(c, st.dryGain() == 1.0,
+                  "returning to solo=0 did not restore the dry at unity");
+        }
+        // (f) determinism: the fade-switch render twice, bit-identical.
+        {
+            std::vector<float> a, b;
+            render(0, true, a);
+            render(0, true, b);
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (a[i] != b[i]) ++diff;
+            addValue(c, "solo_determinism_diffs", (double)diff);
+            check(c, diff == 0, "the solo render is not deterministic");
+        }
+        // (g) INERT: sections off + solo=3 -> the stage touches nothing.
+        {
+            std::vector<float> out;
+            out = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.soloMode = 3;  // both sections OFF
+            st.setParams(p);
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                st.setPitchSource(82.41, 0.95);
+                float* ch[1] = {out.data() + i};
+                st.process(ch, 1, len);
+            }
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (out[i] != in[i]) ++diff;
+            addValue(c, "inert_solo_diffs", (double)diff);
+            check(c, diff == 0,
+                  "solo activated an inert stage (both sections off)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -7550,7 +8117,7 @@ int main(int argc, char** argv) {
         {"r22", casesR22},                    {"r24", casesR24},
         {"r26", casesR26},                    {"r34", casesR34},
         {"r35", casesR35},                    {"r36", casesR36},
-        {"r37", casesR37},
+        {"r37", casesR37},                    {"r38", casesR38},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

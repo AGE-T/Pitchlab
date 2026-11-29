@@ -33,7 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertTriangle, Circle, Headphones, Play, Square, Upload } from "lucide-react";
 
-type Mode = "full" | "sub" | "harm" | "dry";
+type Mode = "full" | "sub" | "harm" | "layers" | "dry";
 type Wave = "sine" | "triangle" | "saw" | "square";
 
 type Params = {
@@ -60,6 +60,7 @@ type Telemetry = {
   conf: number;
   tracked: boolean;
   subHz: number;
+  consumedHz?: number;
   subGate: number;
   harmGate: number;
   env: number;
@@ -670,16 +671,18 @@ export function LowEndAudition() {
               value={params.mode}
               onValueChange={(v) => up({ mode: v as Mode })}
             >
-              <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
+              <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-5">
                 <TabsTrigger value="full" className="min-h-9 text-xs">Teljes lánc</TabsTrigger>
                 <TabsTrigger value="sub" className="min-h-9 text-xs">Csak SUB</TabsTrigger>
                 <TabsTrigger value="harm" className="min-h-9 text-xs">Csak harmonikusok</TabsTrigger>
+                <TabsTrigger value="layers" className="min-h-9 text-xs">Rétegek</TabsTrigger>
                 <TabsTrigger value="dry" className="min-h-9 text-xs">Nyers (A/B)</TabsTrigger>
               </TabsList>
             </Tabs>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
               A <strong>Csak SUB</strong> és a <strong>Csak harmonikusok</strong> kizárja a
-              nyers jelet: pontosan a generátor hangját hallod. A <strong>Nyers</strong> az
+              nyers jelet: pontosan a generátor hangját hallod. A <strong>Rétegek</strong>{" "}
+              mindkét generátort szólózza (a nyers némítva). A <strong>Nyers</strong> az
               előtte/utána összehasonlítás.
             </p>
           </div>
@@ -970,6 +973,10 @@ export function LowEndAudition() {
                   {(telem?.conf ?? 0).toFixed(2)}
                   <span className="text-muted-foreground"> / 0.80</span>
                 </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">stabilizált f0</dt>
+                <dd>{fmtHz(telem?.consumedHz ?? 0)}</dd>
               </div>
               <div className="flex items-baseline justify-between gap-2">
                 <dt className="text-muted-foreground">SUB frekvencia</dt>

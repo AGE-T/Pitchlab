@@ -373,6 +373,10 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         surface_.lowXoverHz = plain;
         applyLowEndToEngine();
         return;
+    case ParamId::kLowSolo:  // R38: the Low End solo/audition mode
+        surface_.lowSolo = plain;
+        applyLowEndToEngine();
+        return;
     default: break;
     }
     const uint32_t rel = id - static_cast<uint32_t>(ParamId::kVoiceOffsetBase);
@@ -415,6 +419,11 @@ void OctavoxNativeProcessor::applyLowEndToEngine() {
     p.harmShape = surface_.harmShape;
     p.lowDuck = surface_.lowDuck;
     p.crossoverHz = surface_.lowXoverHz;
+    // R38: the solo mode (0..3; the stage clamps defensively too)
+    p.soloMode = (surface_.lowSolo >= 0.5 && surface_.lowSolo < 1.5)   ? 1
+                 : (surface_.lowSolo >= 1.5 && surface_.lowSolo < 2.5) ? 2
+                 : (surface_.lowSolo >= 2.5)                           ? 3
+                                                                      : 0;
     engine_.setLowEnd(p);
 }
 

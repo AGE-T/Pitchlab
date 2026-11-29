@@ -52,6 +52,7 @@ constexpr ParamDomain kDomRangeHi{30.0, 120.0, 1.0}; // sub gate upper (Hz)
 constexpr ParamDomain kDomShape{0.0, 1.0, 0.0};      // harmonic recipe
 constexpr ParamDomain kDomDuck{0.0, 1.0, 0.0};       // low-band crossfade
 constexpr ParamDomain kDomXover{40.0, 400.0, 5.0};   // crossover (Hz)
+constexpr ParamDomain kDomSolo{0.0, 3.0, 1.0};       // R38: solo mode
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -143,11 +144,14 @@ const ParamSpec kSpecs[kNumParams] = {
     {kHarmShape,  "Harmonic Shape", "HarmShape", "",    kDomShape,   0.0, kAutomate, kUnitLowEnd},
     {kLowDuck,    "Low Duck",      "Duck",     "",       kDomDuck,    0.0, kAutomate, kUnitLowEnd},
     {kLowXover,   "Low Crossover", "Xover",    "Hz",     kDomXover,   100.0, kAutomate, kUnitLowEnd},
+    // -- R38 (id 49): the Low End solo/audition mode ----------------------
+    {kLowSolo,    "Low End Solo",  "Solo",     "",       kDomSolo,    0.0, kAutomate, kUnitLowEnd},
     // clang-format on
 };
 
 static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
-                  kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48,
+                  kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48 &&
+                  kLowSolo == 49,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -267,10 +271,14 @@ const char* const kParamHelp[kNumParams] = {
     "Default 100 Hz. Also the harmonics range gate (only the "
     "below-crossover note drives the bank), mirroring the referenced "
     "product class.",
+    "Low End Solo (0=off, 1=sub only, 2=harmonics only, 3=both layers, "
+    "dry muted): the audition mode -- hear each generator as a standalone "
+    "effect. The dry fades with the 5 ms gate-slew law; a soloed-out "
+    "layer's gate closes. Does not enable a disabled section. Default 0.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 49 parameters");
+              "help text table must cover all 50 parameters");
 
 }  // namespace
 
@@ -367,6 +375,7 @@ Surface defaultSurface() {
     s.harmShape = 0.0;
     s.lowDuck = 0.0;
     s.lowXoverHz = 100.0;
+    s.lowSolo = 0.0;  // R38: the normal mix (bit-neutral)
     return s;
 }
 
@@ -406,6 +415,7 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
     out[kHarmShape] = s.harmShape;
     out[kLowDuck] = s.lowDuck;
     out[kLowXover] = s.lowXoverHz;
+    out[kLowSolo] = s.lowSolo;
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -434,6 +444,7 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
     s.harmShape = clampPlain(kHarmShape, in[kHarmShape]);
     s.lowDuck = clampPlain(kLowDuck, in[kLowDuck]);
     s.lowXoverHz = clampPlain(kLowXover, in[kLowXover]);
+    s.lowSolo = clampPlain(kLowSolo, in[kLowSolo]);
 }
 
 //--------------------------------------------------------------------------
@@ -456,7 +467,11 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // after the width. Version 1/2/3 blobs remain READABLE: the Low End slots
 // take the bit-neutral defaults (both sections OFF, duck 0 -- a restored
 // pre-R35 session is bit-identical to a pre-R35 build).
-constexpr int32_t kStateVersion = 4;
+// R38: version 5 appends the Low End Solo double (param id 49). Version
+// 1/2/3/4 blobs remain READABLE: the solo takes the bit-neutral default 0
+// (a restored pre-R38 session is bit-identical to a pre-R38 build).
+constexpr int32_t kStateVersion = 5;
+constexpr int32_t kStateVersionLegacy4 = 4;
 constexpr int32_t kStateVersionLegacy3 = 3;
 constexpr int32_t kStateVersionLegacy2 = 2;
 constexpr int32_t kStateVersionLegacy1 = 1;
@@ -559,12 +574,14 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy3 &&
+        (version != kStateVersion && version != kStateVersionLegacy4 &&
+         version != kStateVersionLegacy3 &&
          version != kStateVersionLegacy2 && version != kStateVersionLegacy1))
         return false;
     const bool v2 = (version >= kStateVersionLegacy2);
     const bool v3 = (version >= kStateVersionLegacy3);
-    const bool v4 = (version >= kStateVersion);
+    const bool v4 = (version >= kStateVersionLegacy4);
+    const bool v5 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -601,15 +618,16 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     double vals[kNumParams];
     // v1/v2 blobs carry 38 plain doubles (ids 0..37); v3 appends the R34
     // Stereo Width (id 38); v4 appends the 10 R35 Low End doubles (ids
-    // 39..48). Pre-fill the whole array with the DEFAULT surface so a
-    // v1/v2/v3 read leaves every missing slot at its bit-neutral default
-    // (width 1.0, both Low End sections off, duck 0).
+    // 39..48); v5 appends the R38 Low End Solo (id 49). Pre-fill the whole
+    // array with the DEFAULT surface so a v1/v2/v3/v4 read leaves every
+    // missing slot at its bit-neutral default (width 1.0, both Low End
+    // sections off, duck 0, solo off).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v4 ? kNumParams : (v3 ? 39 : 38);
+    const int blobCount = v5 ? kNumParams : (v4 ? 49 : (v3 ? 39 : 38));
     if (!r.readDoubleArray(vals, blobCount))
         return false;
 

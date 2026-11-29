@@ -1,0 +1,15 @@
+[ OK ] font_table                   
+[ OK ] renderer_primitives          
+[ OK ] hitmap_coverage              
+[ OK ] slider_drag_protocol         
+[ OK ] value_relative_drag          
+[ OK ] toggle_and_stepper           
+[ OK ] double_click_default         
+[ OK ] low_end_controls             
+[ OK ] low_end_status               
+[ OK ] telemetry_display_values     
+[ OK ] golden_render                golden FNV-1a = 0x6ea5817f05d2f2a9
+[ OK ] view_lifecycle               
+[ OK ] x11_pixel_identity           
+
+UI tests: 13 passed, 0 failed, 0 skipped (13 total)
