@@ -5,7 +5,7 @@
 # (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
-#   linux-core    the DSP core suite, 138 cases, Release AND ASan/UBSan
+#   linux-core    the DSP core suite (R36: 141 cases), Release AND ASan/UBSan
 #                 (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
@@ -74,10 +74,10 @@ env:
 
 jobs:
   # --------------------------------------------------------------------------
-  # The DSP core: 138-case suite, Release + ASan/UBSan legs
+  # The DSP core: the case suite (R36: 141), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: Linux DSP core - 138-case suite (Release + ASan/UBSan)
+    name: Linux DSP core - the case suite (R36: 141 cases; Release + ASan/UBSan)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -89,7 +89,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q g++-14
 
-      - name: Core suite (Release — 138 cases incl. the four r15 reference hashes)
+      - name: Core suite (Release — the full case count, incl. the four r15 reference hashes)
         run: |
           set -euo pipefail
           mkdir -p evidence_ci
@@ -100,7 +100,7 @@ jobs:
             | tee evidence_ci/core_release_stdout.txt
           grep -q "passed, 0 failed" evidence_ci/core_release_stdout.txt
 
-      - name: Core suite (ASan + UBSan — the same 138 cases)
+      - name: Core suite (ASan + UBSan — the same cases)
         run: |
           set -euo pipefail
           cmake -S "$SRC" -B build_core_asan -G "Unix Makefiles" \
