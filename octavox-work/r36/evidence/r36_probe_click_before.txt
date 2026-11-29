@@ -1,0 +1,25 @@
+top-5 output steps:
+  sample 52800 (t=1.1000 s, dip-region=YES) step=0.10548  out=-0.4063 prev=-0.5118  [block 110: subGate=0.000 harmGate=0.000 subHz=0.00]
+  sample 48330 (t=1.0069 s, dip-region=YES) step=0.03405  out=0.3196 prev=0.2855  [block 100: subGate=1.000 harmGate=1.000 subHz=41.20]
+  sample 35516 (t=0.7399 s, dip-region=no) step=0.03405  out=0.3188 prev=0.2848  [block 73: subGate=1.000 harmGate=1.000 subHz=41.20]
+  sample 11053 (t=0.2303 s, dip-region=no) step=0.03405  out=0.3206 prev=0.2865  [block 23: subGate=1.000 harmGate=1.000 subHz=41.20]
+  sample 23867 (t=0.4972 s, dip-region=no) step=0.03405  out=0.3213 prev=0.2872  [block 49: subGate=1.000 harmGate=1.000 subHz=41.20]
+
+gate timeline (blocks around the dip, dip = blocks 100..111):
+  block 98 (t=0.980): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 99 (t=0.990): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 100 (t=1.000): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 101 (t=1.010): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 102 (t=1.020): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 103 (t=1.030): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 104 (t=1.040): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 105 (t=1.050): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 106 (t=1.060): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 107 (t=1.070): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 108 (t=1.080): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 109 (t=1.090): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 110 (t=1.100): subGate=0.0000 harmGate=0.0000 subHz=0.00
+  block 111 (t=1.110): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 112 (t=1.120): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 113 (t=1.130): subGate=1.0000 harmGate=1.0000 subHz=41.20
+  block 114 (t=1.140): subGate=1.0000 harmGate=1.0000 subHz=41.20

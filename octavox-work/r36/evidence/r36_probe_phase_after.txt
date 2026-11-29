@@ -1,0 +1,9 @@
+CLEAN differential: onset +15 deg => layer(2f0) phase -30.0 deg  [correct seed: +30.0 | reflected seed: -30.0]
+CLEAN differential: onset 15->30 deg => layer(2f0) phase -30.0 deg  [correct: +30.0 | reflected: -30.0]
+
+NOTE (convention): the probe's DISPLAYED number is minus the true layer-phase
+shift (its extractor returns Pi - phi). AFTER the fix the displayed -30.0 deg
+means the TRUE layer shift was +30.0 deg for a +15 deg onset shift -- the
+CORRECT seed law (2*delta). The calibrated, convention-proof pin is the
+r36_reseed_phase_law test case (expected -0.5236 rad, measured -0.5240 rad:
+0.024 deg error).

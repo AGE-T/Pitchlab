@@ -1,0 +1,1 @@
+layer peak ~0.375; max |jittery - steady| over the last 1 s = 0.2010 => max phase deviation ~32 deg (unsmoothing estimate below)

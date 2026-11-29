@@ -1,0 +1,29 @@
+R36 BROWSER WORKLET VERIFICATION (the audition surface, 2026-11-29)
+===================================================================
+Method: headless Chromium (agent-browser) against the dev server page,
+an OfflineAudioContext render of the REAL /worklets/lowend-aw.js module
+(not a mock), 3 s at 48 kHz, the internal pattern source, default
+audition parameters (sub on, harmonics on, duck 35%, crossover 100 Hz).
+
+Render telemetry (the last of 93 messages, ~32 ms cadence):
+  f0        = 73.62 Hz   (the pattern's 73.42 Hz step -- the tracker follows)
+  conf      = 0.993      (the 0.80 gate comfortably open)
+  tracked   = true
+  subHz     = 36.81 Hz   (= f0/2, the 1-octave-down sub, exactly)
+  subGate   = 1.00
+  harmGate  = 1.00
+  peak      = 0.983      (the safety limiter untouched, clips 0)
+  sr        = 48000
+
+UI flow (agent-browser, desktop 1280x800 + mobile 390x844):
+  Play click -> "hangmotor: kész" (the AudioWorklet module loads and the
+  node graph constructs; resume is fire-and-forget inside the gesture);
+  Stop click -> back to idle. Zero page errors, zero console errors
+  (after the worklet decimation fix; see the note below).
+
+A caught-and-fixed worklet defect during this verification (browser-side
+only, no plugin impact): the detector's decimation ring was written per
+SAMPLE while the lag math ran at fs/2, halving every estimate (the lock
+sat at the 60 Hz domain floor with conf 0.64). Fixed: one average sample
+per PAIR (the ring truly at fsA = fs/2) -- after the fix the numbers
+above.

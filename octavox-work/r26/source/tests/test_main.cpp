@@ -486,7 +486,13 @@ static const CaseMeta kAllCases[] = {
     {"r35_rt_allocfree", "r35", "unit"},
     {"r35_bypass_gates", "r35", "unit"},
     {"r35_octave_switch_clickfree", "r35", "unit"},
-// total: 138 cases, long: 25, unit: 113
+    // R36 (16.5.1): the audit round -- every fix pinned by a dedicated
+    // gate (the re-seed phase law after the rotation fix, the confidence-
+    // dip click freedom after the flywheel fix, the pitch smoothing law).
+    {"r36_reseed_phase_law", "r36", "unit"},
+    {"r36_conf_dip_clickfree", "r36", "unit"},
+    {"r36_pitch_smoothing", "r36", "unit"},
+// total: 141 cases, long: 25, unit: 116
 };
 
 static const int kAllCaseCount =
@@ -497,7 +503,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "stability",     "r13",       "r15p1",
                                   "r15acc",        "r19",       "r22",
                                   "r24",           "r26",       "r34",
-                                  "r35"};
+                                  "r35",           "r36"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -6961,6 +6967,249 @@ static void casesR35(std::vector<CaseResult>& R) {
     }
 }
 
+// R36 (16.5.1): the audit round's dedicated group -- the cases drive
+// LowEndStage DIRECTLY (scripted setPitchSource calls) because the audited
+// laws live in the stage's consumption of the tracker source, which the
+// full-engine path cannot script precisely (onset phase, confidence dips,
+// block-rate jitter).
+static void casesR36(std::vector<CaseResult>& R) {
+    // -- 1. r36_reseed_phase_law ------------------------------------------
+    if (harnSelected("r36_reseed_phase_law")) {
+        // THE audit gate (fix 1): the Goertzel re-seed must deliver the
+        // TRUE phase law -- an onset-phase shift of delta moves the
+        // generated 2nd harmonic by +2*delta (a reflected seed delivers
+        // -2*delta). The extractor's sign convention is CALIBRATED on
+        // synthetic reference sines (convention-proof by construction).
+        CaseResult c{"r36_reseed_phase_law"};
+        const int SR = 48000;
+        const int kBlk = 480;
+        const double f0 = 70.0;
+        // phase extractor (any fixed convention -- calibrated below)
+        auto phaseAt = [&](const std::vector<float>& x, int from, int to,
+                           double f) {
+            const double w = 2.0 * 3.14159265358979323846 * f / SR;
+            double re = 0.0, im = 0.0;
+            for (int n = from; n < to; ++n) {
+                const double ph = w * (n - from);
+                re += x[n] * std::cos(ph);
+                im -= x[n] * std::sin(ph);
+            }
+            return std::atan2(re, im);
+        };
+        // calibration: how does the extractor report a TRUE +30 deg shift?
+        const int calN = 38400;
+        std::vector<float> calA(calN, 0.f), calB(calN, 0.f);
+        for (int i = 0; i < calN; ++i) {
+            const double t = i / (double)SR;
+            calA[i] = (float)(0.2 * std::sin(2 * 3.14159265358979323846 *
+                                             (2 * f0) * t));
+            calB[i] = (float)(0.2 * std::sin(2 * 3.14159265358979323846 *
+                                             (2 * f0) * t + 3.14159265358979323846 / 6.0));
+        }
+        double cal = phaseAt(calB, 0, calN, 2 * f0) - phaseAt(calA, 0, calN, 2 * f0);
+        while (cal > 3.14159265358979323846) cal -= 2 * 3.14159265358979323846;
+        while (cal < -3.14159265358979323846) cal += 2 * 3.14159265358979323846;
+        addValue(c, "calibration_reported_for_true_plus30deg", cal);
+        // the case renderer: settle with conf LOW (filters + history reach
+        // steady state), then the conf edge fires the re-seed on a CLEAN
+        // one-period window; the layer's 2f0 phase is measured 100..900 ms
+        // after the edge.
+        auto runCase = [&](double onsetPhaseDeg) {
+            const int nSil = 4800, nSet = 14400, nSteady = 48000;
+            const int n = nSil + nSet + nSteady;
+            std::vector<float> in(n, 0.f), buf(n, 0.f);
+            for (int i = nSil; i < n; ++i) {
+                const double t = (i - nSil) / (double)SR;
+                in[i] = (float)(0.5 * std::sin(2 * 3.14159265358979323846 * f0 * t +
+                                               onsetPhaseDeg * 3.14159265358979323846 / 180.0));
+            }
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;  // duck 0, sub off: layer = out - in exactly
+            st.setParams(p);
+            const int hiAt = nSil + nSet;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                for (int k = 0; k < len; ++k) buf[i + k] = in[i + k];
+                st.setPitchSource(f0, (i >= hiAt) ? 0.95 : 0.10);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+            }
+            std::vector<float> layer(n, 0.f);
+            for (int i = 0; i < n; ++i) layer[i] = buf[i] - in[i];
+            return phaseAt(layer, hiAt + 4800, hiAt + 43200, 2 * f0);
+        };
+        const double p0 = runCase(0.0);
+        const double p15 = runCase(15.0);
+        double meas = p15 - p0;
+        while (meas > 3.14159265358979323846) meas -= 2 * 3.14159265358979323846;
+        while (meas < -3.14159265358979323846) meas += 2 * 3.14159265358979323846;
+        // A +15 deg onset shift must move the layer's 2f0 line by a TRUE
+        // +30 deg -- exactly the calibration shift, so the extractor must
+        // report `cal` again (a reflected seed reports -cal).
+        const double want = cal;
+        addValue(c, "measured_layer2f0_shift_rad", meas);
+        addValue(c, "expected_shift_rad", want);
+        check(c, std::fabs(cal) > 0.4,
+              "degenerate calibration (extractor sign undetermined)");
+        check(c, std::fabs(meas - want) < 0.105,
+              "the re-seed phase law is wrong (reflected seed?)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r36_conf_dip_clickfree ----------------------------------------
+    if (harnSelected("r36_conf_dip_clickfree")) {
+        // THE pop gate (fixes 2+5): an 11-block (110 ms) confidence dip --
+        // long enough to expire the 100 ms hold and close the gates, short
+        // enough that the re-lock arrives right at the settled boundary --
+        // must produce NO step beyond the steady-state slew (the flywheel
+        // keeps both oscillators running through the dip; the gate owns the
+        // amplitude; the re-seed defers until the gates settle). Before the
+        // fixes the layers vanished in ONE sample at the hold expiry (a
+        // measured 0.105 step vs the 0.034 steady slew -- 3.1x).
+        CaseResult c{"r36_conf_dip_clickfree"};
+        const int SR = 48000;
+        const int kBlk = 480;
+        const double f0 = 82.41;
+        const int n = 48000 * 2;
+        std::vector<float> in(n, 0.f);
+        for (int i = 0; i < n; ++i)
+            in[i] = (float)(0.5 * std::sin(2 * 3.14159265358979323846 * f0 * i /
+                                           (double)SR));
+        auto render = [&](bool withDip, std::vector<float>& buf) {
+            buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.subOn = true;
+            p.harmOn = true;
+            st.setParams(p);
+            const int dipStart = 48000, dipBlocks = 11;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                double conf = 0.95;
+                if (withDip && i >= dipStart && i < dipStart + dipBlocks * kBlk)
+                    conf = 0.10;
+                st.setPitchSource(f0, conf);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+            }
+        };
+        std::vector<float> clean, dipped;
+        render(false, clean);
+        render(true, dipped);
+        auto maxStep = [&](const std::vector<float>& x, int from, int to) {
+            double mx = 0.0;
+            for (int i = from + 1; i < to; ++i)
+                mx = std::max(mx, std::fabs((double)x[i] - x[i - 1]));
+            return mx;
+        };
+        const int winA = 48000 - 4800, winB = 48000 + 11 * 480 + 4800;
+        const double steady = maxStep(clean, winA, winB);
+        const double dippedStep = maxStep(dipped, winA, winB);
+        // the layers were genuinely engaged before the dip (no vacuous pass)
+        long engaged = 0;
+        for (int i = 48000 - 4800; i < 48000; ++i)
+            if (dipped[i] != in[i]) ++engaged;
+        addValue(c, "engaged_samples_before_dip", (double)engaged);
+        addValue(c, "max_step_steady", steady);
+        addValue(c, "max_step_conf_dip", dippedStep);
+        check(c, engaged > 1000, "the layers never engaged (vacuous test)");
+        check(c, steady > 0.0, "degenerate signal (no slope to compare)");
+        check(c, dippedStep <= 2.0 * steady,
+              "the confidence dip clicked (layer hard-stop / re-seed jump)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r36_pitch_smoothing --------------------------------------------
+    if (harnSelected("r36_pitch_smoothing")) {
+        // Fix 4's law: (a) the consumed f0 is smoothed -- a +-2.5 Hz white
+        // block-rate source jitter must NOT reach the generating frequency
+        // unattenuated (the reported subHz moves by < 0.8 Hz block-to-
+        // block; the unsmoothed passthrough moves by up to 1.25 Hz); and
+        // (b) the re-lock SNAP -- a pitch change that lands while the gates
+        // are closed is adopted IMMEDIATELY at the first re-locked block
+        // (no EMA glide across notes).
+        CaseResult c{"r36_pitch_smoothing"};
+        const int SR = 48000;
+        const int kBlk = 480;
+        const double f0 = 82.41;
+        const int n = 48000 * 2;
+        std::vector<float> in(n, 0.f);
+        for (int i = 0; i < n; ++i)
+            in[i] = (float)(0.5 * std::sin(2 * 3.14159265358979323846 * f0 * i /
+                                           (double)SR));
+        // (a) jitter attenuation via the reported generating frequency
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.subOn = true;
+            st.setParams(p);
+            unsigned rng = 12345;
+            double maxDelta = 0.0;
+            double prevHz = 0.0;
+            int warm = 0;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                rng = rng * 1664525u + 1013904223u;
+                const double jit =
+                    ((double)((rng >> 8) & 0xFFFF) / 65535.0 - 0.5) * 5.0;
+                st.setPitchSource(f0 + jit, 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                const double hz = st.subHz();
+                if (warm > 20 && hz > 0.0 && prevHz > 0.0)
+                    maxDelta = std::max(maxDelta, std::fabs(hz - prevHz));
+                prevHz = hz;
+                ++warm;
+            }
+            addValue(c, "max_block_to_block_subHz_delta", maxDelta);
+            check(c, maxDelta < 0.8,
+                  "the raw source jitter reaches the generator unsmoothed");
+        }
+        // (b) the re-lock snap: the note CHANGES during the gap (82.41 ->
+        // 98 Hz while the gates are closed); the first re-locked block
+        // must adopt the NEW pitch immediately (no EMA glide).
+        {
+            std::vector<float> buf = in;
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.subOn = true;
+            st.setParams(p);
+            const int dipStart = 48000, dipLen = 150 * 48;  // 150 ms
+            double firstRelockHz = -1.0;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                const bool inDip = i >= dipStart && i < dipStart + dipLen;
+                const bool afterDip = i >= dipStart + dipLen;
+                // during + after the dip the source carries the NEW pitch
+                st.setPitchSource(inDip || afterDip ? 98.0 : 82.41,
+                                  inDip ? 0.10 : 0.95);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                if (afterDip && firstRelockHz < 0.0 && st.subHz() > 0.0)
+                    firstRelockHz = st.subHz();
+            }
+            addValue(c, "first_relock_subHz", firstRelockHz);
+            check(c, firstRelockHz > 0.0, "the sub never re-engaged after the dip");
+            check(c, std::fabs(firstRelockHz - 49.0) < 0.01,
+                  "the re-lock did not SNAP to the new pitch (EMA glide?)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // JSON report
 // ---------------------------------------------------------------------------
@@ -7150,7 +7399,7 @@ int main(int argc, char** argv) {
         {"r15acc", casesR15Acc},              {"r19", casesR19},
         {"r22", casesR22},                    {"r24", casesR24},
         {"r26", casesR26},                    {"r34", casesR34},
-        {"r35", casesR35},
+        {"r35", casesR35},                    {"r36", casesR36},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

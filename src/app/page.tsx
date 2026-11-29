@@ -1,6 +1,45 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ReportViewer } from "../components/report-viewer";
+import { LowEndAudition } from "../components/lowend-audition";
+
+// R36 (current round): THE LOW-END AUDIT + THE AUDITION DELIVERY — delivered
+// on the user's request ("Sub és a harmonikus generátor dsp-khez kellene egy
+// belehallgatás funkció, hogy kipróbálhatóak, hallgathatóak legyenek önálló
+// effektként. Kellene rájuk egy alapos audit is, sajnos van velük valami
+// probléma."). The audit found TWO CRITICAL user-audible defects in the R35
+// stage plus three moderate ones, all fixed in 16.5.1: (F1) the Goertzel
+// re-seed rotated BACKWARDS — the phase estimate was REFLECTED (returned
+// Pi - Phi), so the harmonic bank was seeded at an essentially random phase
+// per note onset (constructive/destructive against the input's real
+// harmonics was a coin flip — the "phasey/inconsistent/hollow" sound);
+// (F2) BOTH generated layers HARD-STOPPED in one sample when the tracker's
+// confidence hold expired (the output lived inside `if (subStep > 0)` —
+// bypassing the gate ramp entirely; a measured 0.105 output step vs the
+// 0.0054 input slew = a POP on every confidence dip: note changes,
+// transients, vibrato — the most likely direct cause of the report);
+// (F3) the re-seed could fire while the gates were mid-slew (~100-105 ms
+// dip window); (F4) the raw id-7 pitch estimate was consumed unsmoothed
+// (detector jitter became sub/harmonics FM); (F5) the Goertzel history
+// stored the LP2-filtered key (the seed carried the filter's ~-60 deg
+// rotation). Fixes: the FORWARD rotation, the re-seed deferral until the
+// gates settle, the RAW-mid history, the 25 ms block-rate smoothing with a
+// re-lock SNAP, and the FLYWHEEL (the oscillators never stall — the gate
+// owns the amplitude, never the phase advance). Every fix pinned by a new
+// r36 gate (the suite 138 -> 141; the re-seed phase law asserted with a
+// convention-CALIBRATED extractor). The R35 matrix stays green end to end
+// (core 141/141 Release AND ASan/UBSan incl. the four r15 hashes, wrapper
+// 22/22, module 19/19, ui 12/12, validator 47/47; Linux .so record
+// IDENTICAL to the R35 twin; the Windows PE32+ record IDENTICAL to
+// R32-W..R35-W). PART B (the belehallgatás): the web audition surface — a
+// browser-native 1:1 mirror of the FIXED stage (AudioWorklet), with SOLO
+// modes to hear each generator AS A STANDALONE EFFECT, an internal test
+// source (sine/triangle/saw/square + a stepped bass-line) or any uploaded
+// audio file, the full 10-parameter Low End surface, a live telemetry panel
+// (detected f0, confidence, sub Hz, gate states, output peak — the audit's
+// F7 observation made visible), a spectrum+waveform display and an output
+// safety limiter. Delivery: PitchLab_R36_Audit_VST3.zip (Linux + Windows
+// bundles + PDB + README + the audit report + logs + screenshots).
 
 // R35 (current round): THE LOW END STAGE — SUB + BASS HARMONICS — delivered
 // on the user's request ("A láncba kellene egy sub, és egy bass harmonikusokat
@@ -137,6 +176,9 @@ import { ReportViewer } from "../components/report-viewer";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R36_AUDIT =
+  "/home/z/my-project/OCTAVOX_R36_AUDIT.md";
+const R36_AUDIT_LOCAL = path.join(process.cwd(), "OCTAVOX_R36_AUDIT.md");
 const R34_REPORT =
   "/home/z/my-project/OCTAVOX_R34_STEREO_WIDTH.md";
 const R34_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R34_STEREO_WIDTH.md");
@@ -189,7 +231,9 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R35: the Low End build (the current delivery: Linux + Windows).
+// R36: the audit round build (the current delivery: Linux + Windows).
+const R36_DEMO_ZIP = "PitchLab_R36_Audit_VST3.zip";
+// R35: the Low End build (the previous delivery).
 const R35_DEMO_ZIP = "PitchLab_R35_LowEnd_VST3.zip";
 // R34: the stereo-width build (the previous delivery).
 const R34_DEMO_ZIP = "PitchLab_R34_Stereo_Width_VST3.zip";
@@ -212,6 +256,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r36Audit = readFirstExisting([R36_AUDIT, R36_AUDIT_LOCAL]);
   const r35Report = readFirstExisting([R35_REPORT, R35_REPORT_LOCAL]);
   const r35Research = readFirstExisting([R35_RESEARCH, R35_RESEARCH_LOCAL]);
   const r34Report = readFirstExisting([R34_REPORT, R34_REPORT_LOCAL]);
@@ -235,8 +280,15 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r36Audit)
+    parts.push(r36Audit.trim()); // R36 first (current round) — keeps the page H1
   if (r35Report)
-    parts.push(r35Report.trim()); // R35 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r35Report
+          .replace(/^# /m, "## ") // demote the R35 H1 (one page, one H1)
+          .trim(),
+    );
   if (r35Research)
     parts.push(
       "\n\n---\n\n" +
@@ -342,7 +394,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;
@@ -366,5 +418,11 @@ export default function Home() {
   const markdown = readMarkdown();
   const delivery = readDelivery();
 
-  return <ReportViewer markdown={markdown} delivery={delivery} />;
+  return (
+    <ReportViewer
+      markdown={markdown}
+      delivery={delivery}
+      audition={<LowEndAudition />}
+    />
+  );
 }

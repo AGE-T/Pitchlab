@@ -1,4 +1,42 @@
-// OCTAVOX independent native DSP core -- R35 low-end stage (16.5.0)
+// OCTAVOX independent native DSP core -- R35 low-end stage (16.5.1)
+// ============================================================================
+// R36 AUDIT ROUND (the user-reported "there is a problem with them" -- the
+// four fixes below are fully derived + measured in OCTAVOX_R36_AUDIT.md;
+// every fix is pinned by a new r36_* regression gate):
+//   1. GOERTZEL RE-SEED ROTATION (CRITICAL): the angle-addition recurrence
+//      in keyPhaseEstimate() rotated the WRONG WAY (e^{+iwj} instead of
+//      e^{-iwj}), so the estimate returned Pi - Phi instead of Phi -- a
+//      REFLECTED phase. At every (re)lock the harmonic bank was seeded at
+//      an essentially arbitrary phase (error 2*Phi - Pi, uniform over
+//      onsets): the generated harmonics alternated constructive/
+//      destructive against the input's real ones note-by-note (the
+//      "phasey / inconsistent / sometimes hollow" the user heard). The R35
+//      suite missed it because every gate was phase-blind (Goertzel
+//      amplitudes + autocorrelation). Measured: +15 deg onset-phase shift
+//      moved the generated 2nd harmonic by -30 deg (must be +30).
+//   2. RE-SEED DEFERRAL (click safety): a confidence dip of ~100--105 ms
+//      expires the hold with the gates still mid-slew; the re-lock re-seed
+//      then hard-reset subPhase_ and jumped theta_ -- a measured 19.6x
+//      output sample-step vs the input's own. The re-seed now DEFERS until
+//      both gates have settled at exactly 0 (if they never settle, the
+//      frequency-lock simply continues -- the correct behavior for a dip
+//      that never fully closed the layer).
+//   3. RAW-MID GOERTZEL HISTORY: the history stored the LP2-filtered key,
+//      so the seed carried the key filter's phase rotation (about -60 deg
+//      at 70 Hz vs a 100 Hz crossover) -- even a correct seed misaligned
+//      the bank against the input's real harmonics by n*Delta. The history
+//      now stores the RAW mid: the Goertzel's one-period correlation at f0
+//      is itself the band selector (harmonics cancel over an integer
+//      period window), so the seed is the raw fundamental's phase. The
+//      history feeds nothing else (verified: keyHist_ is read only by
+//      keyPhaseEstimate).
+//   4. BLOCK-RATE PITCH SMOOTHING: the stage consumed the raw id-7 estimate
+//      sample-exactly; detector jitter passed straight into both
+//      generators (a measured 35-cent peak-to-peak warble of the sub under
+//      a +-2.5 Hz random-walk source). The consumed f0 is now a block-rate
+//      Euler one-pole (kSmoothSeconds) that SNAPS on the re-lock edge (a
+//      fresh note starts at its own pitch -- no cross-note glide) and
+//      steadies the sustained tone.
 // ============================================================================
 // PROVENANCE / MANDATE: our own design (see OCTAVOX_R35_SUB_BASS_RESEARCH.md
 // -- the user-requested round-35 feature: a sub-octave generator + a
@@ -243,6 +281,11 @@ public:
     static constexpr double kEnvFloor = 1.0e-7;
     /// Key silence that long closes both gates (exact-zero discipline).
     static constexpr double kEnvHoldSeconds = 0.030;
+    /// R36: block-rate smoothing of the consumed f0 (Euler one-pole tau).
+    /// Snaps on the re-lock edge (fresh note = fresh pitch); steadies the
+    /// sustained tone against raw-estimate jitter (the audit's 35-cent
+    /// warble measurement). 0 disables (not a valid domain value).
+    static constexpr double kSmoothSeconds = 0.025;
     /// Highest generated harmonic (n = 2..kMaxHarmonic).
     static constexpr int kMaxHarmonic = 6;
     /// Key-history length for the Goertzel re-seed (samples; covers one
@@ -305,6 +348,9 @@ private:
     int subDip_ = 0;          ///< samples left of the octave-switch dip
     double subHz_ = 0.0;      ///< diagnostics: generating sub frequency
     double harmHz_ = 0.0;     ///< diagnostics: tracked f0 in harm gate
+    double smoothHz_ = 0.0;   ///< R36: block-rate smoothed consumed f0
+    double subStepHold_ = 0.0;   ///< R36 fix 5: flywheel phase step (sub)
+    double harmStepHold_ = 0.0;  ///< R36 fix 5: flywheel phase step (harm)
 
     // -- block-rate source state (setPitchSource + the in-process hold) ----
     double sourceHz_ = 0.0;      ///< the tracker's f0 (0 = none)

@@ -1,0 +1,21 @@
+Phi_true   returned       err(rad)       err(deg)       verdict
+0.0000     -3.141580      -3.141580      -180.0         FAIL
+0.5236     2.618675       2.095076       120.0          FAIL
+0.7854     2.356974       1.571576       90.0           FAIL
+1.0472     2.095064       1.047867       60.0           FAIL
+1.5708     1.570784       -0.000012      -0.0           OK
+2.0944     1.046516       -1.047879      -60.0          FAIL
+2.3562     0.784619       -1.571576      -90.0          FAIL
+3.1416     0.000012       -3.141580      -180.0         FAIL
+3.9270     -0.784619      1.571576       90.0           FAIL
+4.7124     -1.570809      -0.000012      -0.0           OK
+5.4978     -2.356974      -1.571576      -90.0          FAIL
+5.7596     -2.618662      -2.095064      -120.0         FAIL
+
+--- reflection test: is returned == Pi - Phi? ---
+Phi=0.300  returned=2.84204   Pi-Phi=2.84159   MATCH (reflected!)
+Phi=1.000  returned=2.14230   Pi-Phi=2.14159   MATCH (reflected!)
+Phi=2.000  returned=1.14099   Pi-Phi=1.14159   MATCH (reflected!)
+Phi=4.000  returned=-0.85764  Pi-Phi=5.42478   no
+
+10/12 phase-accuracy failures

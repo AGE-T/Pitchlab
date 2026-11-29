@@ -1,0 +1,13 @@
+R36 BUILD ENVIRONMENT RECORD
+Date (UTC): 2026-11-29
+Source line: octavox-work/r26/source (the r31-telemetry-demo branch line)
+R36 delta: include/octavox/low_end.hpp + src/low_end.cpp (the five audit
+  fixes, 16.5.0 -> 16.5.1); src/dsp.cpp (versionString 16.5.1);
+  tests/test_main.cpp (the r36 group: 3 new cases, the runner + registry).
+Toolchains: g++ 14.2.0 (Debian), cmake 4.4.5 via pip (re-installed after
+  ANOTHER sandbox reset), Zig 0.13.0 (re-acquired), Xvfb :99 (restarted
+  per-command; the sandbox kills background processes at command exit).
+Builds: build_r36 + build_r36_asan (core), build_r36 (Linux VST3, in
+  vst3/), build_win_r36 (Windows cross, Ninja + the moduleinfotool host
+  shim + the twin moduleinfo from the Linux build; the attrib host-shim
+  needed chmod +x after the sandbox restore).

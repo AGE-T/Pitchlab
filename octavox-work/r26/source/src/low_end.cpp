@@ -1,8 +1,11 @@
 // ---------------------------------------------------------------------------
-// OCTAVOX native DSP core -- R35 low-end stage implementation (16.5.0)
+// OCTAVOX native DSP core -- R35 low-end stage implementation (16.5.1)
 // ============================================================================
 // PROVENANCE: our own design (see include/octavox/low_end.hpp for the full
 // contract + OCTAVOX_R35_SUB_BASS_RESEARCH.md for the decision record).
+// R36 AUDIT ROUND: four fixes, each derived + measured in
+// OCTAVOX_R36_AUDIT.md and pinned by an r36_* regression gate (the header
+// note summarises them).
 // ---------------------------------------------------------------------------
 
 #include "octavox/low_end.hpp"
@@ -109,6 +112,9 @@ void LowEndStage::reset() {
     subDip_ = 0;
     subHz_ = 0.0;
     harmHz_ = 0.0;
+    smoothHz_ = 0.0;
+    subStepHold_ = 0.0;
+    harmStepHold_ = 0.0;
     sourceHz_ = 0.0;
     sourceConf_ = 0.0;
     confHoldSecs_ = 0.0;
@@ -211,6 +217,14 @@ double LowEndStage::keyPhaseEstimate(double f0) const {
     const double w = kTwoPi * f0 / rate_;
     // Iterate the complex rotation w^j by the angle-addition recurrence
     // (pure arithmetic; the seed is exact at j = 0).
+    // R36 AUDIT FIX 1: the recurrence must rotate FORWARD --
+    // (cos(wj), sin(wj)) -> (cos(w(j+1)), sin(w(j+1))). The previous form
+    // (cs*dcs + sn*dsn / sn*dcs - cs*dsn) rotates BACKWARD, computing
+    // e^{-iwj}; with the kernel then taken as cos(wj) - i*sin(wj) the
+    // effective correlation ran at e^{+iwj} and atan2(re, im) returned
+    // Pi - Phi (a REFLECTED phase) instead of Phi -- numerically pinned
+    // (10/12 probe phases off by up to 180 deg; end-to-end: a +15 deg
+    // onset-phase shift moved the generated 2nd harmonic by -30 deg).
     double cs = 1.0, sn = 0.0;               // e^{-i*w*j} = cs - i*sn
     const double dcs = std::cos(w), dsn = std::sin(w);
     double re = 0.0, im = 0.0;
@@ -222,11 +236,13 @@ double LowEndStage::keyPhaseEstimate(double f0) const {
         const double s = keyHist_[idx];
         re += s * cs;
         im += -s * sn;
-        const double ncs = cs * dcs + sn * dsn;
-        const double nsn = sn * dcs - cs * dsn;
+        const double ncs = cs * dcs - sn * dsn;
+        const double nsn = sn * dcs + cs * dsn;
         cs = ncs;
         sn = nsn;
     }
+    // With the raw-mid history (R36 fix 3) and s[j] = P*sin(Phi - w*j):
+    // C = sum s*e^{-iwj} = (P*N/2)(sin Phi + i cos Phi) => Phi = atan2(re, im).
     return std::atan2(re, im);
 }
 
@@ -255,9 +271,26 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
     }
     const bool track = sourceHz_ > 0.0 && confHoldSecs_ > 0.0 &&
                        silenceSecs_ < kEnvHoldSeconds;
+    // R36 AUDIT FIX 4: the consumed f0 is the block-rate one-pole of the
+    // raw id-7 estimate (Euler law, kSmoothSeconds), SNAPPED on the re-lock
+    // edge -- a fresh note starts at its own pitch (no cross-note glide),
+    // and the sustained tone is steadied against detector jitter (the
+    // audit measured a 35-cent peak-to-peak sub warble under a +-2.5 Hz
+    // random-walk source with the raw passthrough).
+    if (track) {
+        if (!wasTrack_) {
+            smoothHz_ = sourceHz_;  // snap (fresh note = fresh pitch)
+        } else if (kSmoothSeconds > 0.0) {
+            double a = static_cast<double>(n) * invRate_ / kSmoothSeconds;
+            if (a > 1.0) a = 1.0;
+            smoothHz_ += a * (sourceHz_ - smoothHz_);
+        } else {
+            smoothHz_ = sourceHz_;
+        }
+    }
     if (track && !wasTrack_) reseedPending_ = true;
     wasTrack_ = track;
-    const double f0 = sourceHz_;
+    const double f0 = track ? smoothHz_ : 0.0;
     // The sub divisor: 1 octave down = f0/2, 2 octaves down = f0/4
     // (2^octaves; the parameter counts OCTAVES, the phase advance divides).
     const int div = (params_.subOctaves == 2) ? 4 : 2;
@@ -275,12 +308,37 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
     // Phase steps for THIS block (block-constant, feed-forward).
     const double subStep = (subF > 0.0) ? kTwoPi * subF / rate_ : 0.0;
     const double harmStep = (track && f0 > 0.0) ? kTwoPi * f0 / rate_ : 0.0;
+    // R36 AUDIT FIX 5 (THE POP): the generators must NEVER stall. The
+    // output used to live inside `if (subRun && subStep > 0)` -- when the
+    // tracker lost confidence (the hold expiring) subStep/harmStep went to
+    // 0 and BOTH LAYERS VANISHED IN ONE SAMPLE, bypassing the gate ramp
+    // entirely (a measured 0.105 output step vs the 0.0054 input slew --
+    // a hard pop on every confidence dip: note changes, transients,
+    // vibrato -- exactly what the user heard). The flywheel: the
+    // oscillators keep advancing at the LAST tracked frequency while the
+    // gates slew closed; the gate (never the phase advance) owns the
+    // amplitude. A pitch change during the dip is corrected by the
+    // re-seed at the re-lock edge.
+    if (subStep > 0.0) subStepHold_ = subStep;
+    if (harmStep > 0.0) harmStepHold_ = harmStep;
+    const double subStepRun = (subStep > 0.0) ? subStep : subStepHold_;
+    const double harmStepRun = (harmStep > 0.0) ? harmStep : harmStepHold_;
 
     const bool subRun = params_.subOn && !bypass_;
     const bool harmRun = params_.harmOn && !bypass_;
     const double duckTarget = params_.lowDuck;
+    // R36 AUDIT FIX 2: the re-seed defers until both gates have settled at
+    // exactly 0. A confidence dip of ~100--105 ms expires the hold with the
+    // gates mid-slew; consuming the re-seed then hard-reset subPhase_ and
+    // jumped theta_ (a measured 19.6x output sample-step -- the click). If
+    // the gates never settle (the dip ended before closing), the pending
+    // flag simply survives and the frequency-lock continues -- correct.
     bool doReseed = reseedPending_;
-    reseedPending_ = false;
+    if (doReseed && (subGate_ > 0.0 || harmGate_ > 0.0)) {
+        doReseed = false;  // keep reseedPending_: retry at the next block
+    } else {
+        reseedPending_ = false;
+    }
 
     const int nch = (channels >= 2 && ch[1] != nullptr) ? 2 : 1;
     const double subTarget = subOpen ? 1.0 : 0.0;
@@ -293,7 +351,13 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
 
         // Key band (feed-forward from the STAGE INPUT, never the output).
         const double key = keyLP_.tick(mid);
-        keyHist_[keyPos_] = key;
+        // R36 AUDIT FIX 3: the Goertzel history stores the RAW mid, not the
+        // LP2-filtered key -- the one-period correlation at f0 is itself the
+        // band selector (harmonics cancel over an integer period window),
+        // and the seed then carries the RAW fundamental phase instead of
+        // the key filter's rotation (about -60 deg at 70 Hz vs a 100 Hz
+        // crossover). keyHist_ feeds nothing else (the envelope uses `key`).
+        keyHist_[keyPos_] = mid;
         keyPos_ = (keyPos_ + 1 == kKeyHistory) ? 0 : keyPos_ + 1;
 
         // The re-lock re-seed happens HERE (the history now includes this
@@ -302,7 +366,7 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         if (doReseed) {
             doReseed = false;
             if (f0 > 0.0) {
-                theta_ = keyPhaseEstimate(f0) - harmStep;
+                theta_ = keyPhaseEstimate(f0) - harmStepRun;
                 if (theta_ < 0.0) theta_ += kTwoPi;
             }
             subPhase_ = 0.0;  // the sub has nothing to beat against (2.5)
@@ -333,15 +397,15 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         // ---- generated layers (mono-centered: identical into L and R) ----
         double add = 0.0;
 
-        if (subRun && subStep > 0.0) {
-            subPhase_ += subStep;
+        if (subRun && subStepRun > 0.0) {
+            subPhase_ += subStepRun;
             if (subPhase_ >= kTwoPi) subPhase_ -= kTwoPi;
             if (subGate_ > 0.0)
                 add += subGain_ * env_ * subGate_ * std::sin(subPhase_);
         }
 
-        if (harmRun && harmStep > 0.0) {
-            theta_ += harmStep;
+        if (harmRun && harmStepRun > 0.0) {
+            theta_ += harmStepRun;
             if (theta_ >= kTwoPi) theta_ -= kTwoPi;
             double bank = 0.0;
             if (harmGate_ > 0.0) {
