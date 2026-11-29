@@ -839,6 +839,98 @@ static void caseLowEndControls(CaseResult& c) {
     }
 }
 
+// R37 (F7a): the Low End STATUS row -- the range-window indicator driven
+// by the LIVE reference telemetry (id 7 = the engine-level f0 the stage
+// consumes; the window law mirrors low_end.cpp). Pixel-semantic checks in
+// the status band: a tracked 110 Hz input with the default windows puts
+// the SUB IN (55.0 Hz in [20,60] -> green) and the HARMONICS OUT
+// (110 > 100 xover -> red); widening the crossover turns the harmonics
+// green (no red left anywhere in the band); narrowing the sub range turns
+// the sub red again.
+static void caseLowEndStatus(CaseResult& c) {
+    using octavox::vst3wrap::ui::UiRenderer;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MinimalUiModel m(p, p, "V");
+    // Both sections ON (the indicator commits to a window state only for
+    // an enabled section).
+    p->setParamNormalized(kSubEnable, normalizedFromPlain(kSubEnable, 1.0));
+    p->setParamNormalized(kHarmEnable, normalizedFromPlain(kHarmEnable, 1.0));
+    m.tick();
+    // Drive a 110 Hz stereo sine until the tracker locks (id 7 ~= 110 Hz;
+    // 1200*log2(110/261.6256) ~= -1500.2 cents).
+    const double sr = 48000.0, f0 = 110.0;
+    std::vector<float> inL(4096), outL(4096), inR(4096), outR(4096);
+    float* inCh[2] = {inL.data(), inR.data()};
+    float* outCh[2] = {outL.data(), outR.data()};
+    double phase = 0.0;
+    const double inc = 2.0 * 3.14159265358979323846 * f0 / sr;
+    bool locked = false;
+    for (int block = 0; block < static_cast<int>(3.0 * sr / 4096) + 1 && !locked;
+         ++block) {
+        for (int i = 0; i < 4096; ++i) {
+            const float s = static_cast<float>(0.5 * std::sin(phase));
+            phase += inc;
+            inL[i] = s;
+            inR[i] = s;
+        }
+        driveBlock(p, inCh, outCh, 2, 4096);
+        m.tick();
+        const double cents = m.cachedFrame(0).cell[octavox::kTelCentsFromC4];
+        if (cents > -60000.0 && std::fabs(cents + 1500.2) < 1.0) locked = true;
+    }
+    check(c, locked, "110 Hz tracks (id 7 ~= -1500.2 cents)");
+    if (!locked) return;
+    // The status band scanner (the row renders at y=236 inside the panel).
+    constexpr int kBandY0 = 232, kBandY1 = 248;
+    auto bandCount = [&](const std::vector<uint32_t>& buf, uint32_t col) {
+        size_t n = 0;
+        for (int y = kBandY0; y < kBandY1; ++y)
+            for (int x = 16; x < 768; ++x)
+                if (buf[static_cast<size_t>(y) * MinimalUiModel::kWidth + x] ==
+                    col)
+                    ++n;
+        return n;
+    };
+    // (1) Defaults: SUB in-window (55.0 in [20,60]) -> green; HARM out
+    // (110 > 100 xover) -> red. (The conf segment is a DIM reference
+    // value -- id 11 carries the state weight, not the stage's raw gate
+    // input -- so it contributes no green/red.)
+    m.tick();
+    auto buf1 = renderModel(m);
+    const size_t g1 = bandCount(buf1, UiRenderer::kColGreen);
+    const size_t r1 = bandCount(buf1, UiRenderer::kColRed);
+    check(c, g1 > 0, "status band: green present (SUB 55.0 Hz in-window)");
+    check(c, r1 > 0, "status band: red present (HARM 110 > 100 xover)");
+    check(c, bandCount(buf1, UiRenderer::kColText) > 0,
+          "status band: the f0 text renders");
+    // (2) Xover 100 -> 150: the harmonics window opens; NO red may remain
+    // anywhere in the band.
+    p->setParamNormalized(kLowXover, normalizedFromPlain(kLowXover, 150.0));
+    m.tick();
+    auto buf2 = renderModel(m);
+    check(c, bandCount(buf2, UiRenderer::kColGreen) > 0,
+          "xover 150: green remains (both windows open)");
+    check(c, bandCount(buf2, UiRenderer::kColRed) == 0,
+          "xover 150: no red left in the band");
+    // (3) Sub range hi 60 -> 50: the sub window closes (55 > 50) -> red.
+    p->setParamNormalized(kSubRangeHi, normalizedFromPlain(kSubRangeHi, 50.0));
+    m.tick();
+    auto buf3 = renderModel(m);
+    check(c, bandCount(buf3, UiRenderer::kColRed) > 0,
+          "rangeHi 50: the sub turns red (55.0 > 50)");
+    // (4) Both sections OFF: the indicators park faint (no green/red).
+    p->setParamNormalized(kSubEnable, normalizedFromPlain(kSubEnable, 0.0));
+    p->setParamNormalized(kHarmEnable, normalizedFromPlain(kHarmEnable, 0.0));
+    m.tick();
+    auto buf4 = renderModel(m);
+    // The conf segment keeps its color from the live telemetry; the
+    // section segments go faint -- so red must be gone (a clean sine's
+    // conf stays green).
+    check(c, bandCount(buf4, UiRenderer::kColRed) == 0,
+          "sections off: no window red in the band");
+    p->setComponentHandler(nullptr);
+}
+
 static void caseTelemetryDisplayValues(CaseResult& c) {
     Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);  // born-1 ownership
     MinimalUiModel m(p, p, "V");
@@ -909,7 +1001,13 @@ static void caseGoldenRender(CaseResult& c) {
     // the view grew 416 -> 520, the voice/telemetry panels shifted +104 px,
     // the footer identity line reads "R35 - FIXED 784x520" -- the frame
     // hash changed consciously from the R34 pin 0x929df78511dc9220.
-    const uint64_t kGolden = 0xea44928190814605ULL;
+    // R37 re-pin (DELIBERATE layout change, documented): the Low End panel
+    // gained the STATUS row E (y=236, inside the panel; the F7a window
+    // indicator: f0 / conf reference / the SUB + HARM range windows) --
+    // the frame hash changed consciously from the R35/R36 pin
+    // 0xea44928190814605. No geometry moved (the row fits the panel's
+    // existing 96 px height; every other pixel row is unchanged).
+    const uint64_t kGolden = 0x4898ce21e7af3b01ULL;
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1158,6 +1256,7 @@ int main() {
         {"toggle_and_stepper", caseToggleAndStepper},
         {"double_click_default", caseDoubleClickDefault},
         {"low_end_controls", caseLowEndControls},
+        {"low_end_status", caseLowEndStatus},
         {"telemetry_display_values", caseTelemetryDisplayValues},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},

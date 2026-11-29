@@ -1,0 +1,21 @@
+WINDOWS MODULE (R37, 16.5.2):
+  format      : PE32+ executable for MS Windows 6.00 (DLL), x86-64, 11 sections
+  ymm uses    : 275
+  vfmadd uses : 26
+  cpuid uses  : 3
+  xgetbv uses : 1
+  size        : 690176
+
+DLL IMPORTS:
+  USER32.dll
+  GDI32.dll
+  KERNEL32.dll
+  api-ms-win-crt-math-l1-1-0.dll
+  api-ms-win-crt-private-l1-1-0.dll
+  api-ms-win-crt-runtime-l1-1-0.dll
+  api-ms-win-crt-string-l1-1-0.dll
+  api-ms-win-crt-heap-l1-1-0.dll
+  api-ms-win-crt-stdio-l1-1-0.dll
+  api-ms-win-crt-environment-l1-1-0.dll
+  api-ms-win-crt-time-l1-1-0.dll
+  ole32.dll

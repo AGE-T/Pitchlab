@@ -562,6 +562,76 @@ void MinimalUiModel::render(UiRenderer& r) const {
     r.textCenter(kLeXoverX + kLeFieldW / 2, kLeRowDTrackY + 3, buf,
                  harmOn ? C::kColText : C::kColFaint);
     r.text(kLeXoverX + kLeFieldW + 6, kLeRowDTrackY + 3, "Hz", C::kColFaint);
+    // Row E (R37, the audit's F7a): the STATUS row -- the range-window
+    // indicator, computed view-side from the reference voice's live
+    // telemetry (id 7 carries the SAME engine-level f0 the stage consumes
+    // via the id-7 law; id 11 is the confidence analogue of the telemetry
+    // panel's bar) and the panel's own parameters. It mirrors the stage's
+    // RANGE gates exactly (low_end.cpp: subF = f0/2^oct in [lo,hi]; harm:
+    // f0 <= xover) so the user can SEE why a section generates or not --
+    // "the user cannot see that from the plugin" made visible. It does
+    // NOT mirror the stage's internal gate slewing / envelope state (the
+    // indicator is the window law; those need the section ON and audio
+    // flowing). Fixed x-advances keep the layout deterministic.
+    {
+        constexpr int kLeStatusY = 236;
+        int x = kLeTglX;
+        r.text(x, kLeStatusY, "STATUS", C::kColFaint);
+        x += r.textWidth("STATUS") + 10;
+        const double cents = tel_[0].cell[kTelCentsFromC4];
+        const bool hasF0 = cents > -60000.0;  // not the -65535 sentinel
+        const double f0Hz =
+            hasF0 ? 261.6255653006 * std::pow(2.0, cents / 1200.0) : 0.0;
+        if (hasF0) {
+            std::snprintf(buf, sizeof(buf), "f0 %.1f Hz", f0Hz);
+            r.text(x, kLeStatusY, buf, C::kColText);
+        } else {
+            r.text(x, kLeStatusY, "f0 --", C::kColFaint);
+        }
+        x += r.textWidth("f0 0000.0 Hz") + 12;
+        // The confidence REFERENCE value: id 11 = periodicity x state
+        // weight (the telemetry panel's bar). The stage's actual gate
+        // input is the RAW periodicity (1 - cmndf_min) -- NOT in the
+        // frozen id space -- so this segment deliberately carries NO
+        // green/red semantics (id 11 < 0.80 does NOT imply the stage's
+        // gate closed; the weight is 0.5 while merely locking).
+        std::snprintf(buf, sizeof(buf), "conf %.2f",
+                      tel_[0].cell[kTelConfidence]);
+        r.text(x, kLeStatusY, buf, C::kColDim);
+        x += r.textWidth("conf 0.00") + 12;
+        // The SUB window: subF = f0 / 2^octaves must sit in [lo, hi].
+        if (subOn && hasF0) {
+            const int div = (plain_[kSubOctaves] >= 1.5) ? 4 : 2;
+            const double subF = f0Hz / div;
+            const double lo = plain_[kSubRangeLo], hi = plain_[kSubRangeHi];
+            if (subF >= lo && subF <= hi) {
+                std::snprintf(buf, sizeof(buf), "SUB %.1f Hz", subF);
+                r.text(x, kLeStatusY, buf, C::kColGreen);
+            } else {
+                std::snprintf(buf, sizeof(buf), "SUB off (%.1f %s %.0f)",
+                              subF, subF < lo ? "<" : ">",
+                              subF < lo ? lo : hi);
+                r.text(x, kLeStatusY, buf, C::kColRed);
+            }
+        } else {
+            r.text(x, kLeStatusY, subOn ? "SUB --" : "SUB off", C::kColFaint);
+        }
+        x += r.textWidth("SUB off (00.0 < 000)") + 12;
+        // The HARM window: f0 must sit at or below the crossover.
+        if (harmOn && hasF0) {
+            const double xo = plain_[kLowXover];
+            if (f0Hz <= xo) {
+                r.text(x, kLeStatusY, "HARM on", C::kColGreen);
+            } else {
+                std::snprintf(buf, sizeof(buf), "HARM off (%.1f > %.0f)",
+                              f0Hz, xo);
+                r.text(x, kLeStatusY, buf, C::kColRed);
+            }
+        } else {
+            r.text(x, kLeStatusY, harmOn ? "HARM --" : "HARM off",
+                   C::kColFaint);
+        }
+    }
 
     // ---- voice panel -----------------------------------------------------
     r.rect(16, kVoicePanelY, 752, kVoicePanelH, C::kColPanel);

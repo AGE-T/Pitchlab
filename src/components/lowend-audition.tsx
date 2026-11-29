@@ -31,7 +31,7 @@ import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AlertTriangle, Headphones, Play, Square, Upload } from "lucide-react";
+import { AlertTriangle, Circle, Headphones, Play, Square, Upload } from "lucide-react";
 
 type Mode = "full" | "sub" | "harm" | "dry";
 type Wave = "sine" | "triangle" | "saw" | "square";
@@ -97,6 +97,67 @@ function peakDb(p: number) {
   return p > 1e-6 ? `${(20 * Math.log10(p)).toFixed(1)} dBFS` : "−∞";
 }
 
+// ---- WAV felvétel (R37 web side-task) --------------------------------------
+// A felvétel a DSP UTÁNI kimenetről történik: a worklet-csomópont kimenetéről
+// párhuzamosan leágazó csap (az analyser mellett), így a fájl pontosan azt
+// tartalmazza, amit a hallgató hall.
+
+const MAX_REC_SECS = 120; // automatikus lezárás
+const REC_MIN_SECS = 0.25; // ennél rövidebb felvétel nem menthető
+
+function fmtRecTime(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function recFileStamp() {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}` +
+    `-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+  );
+}
+
+// 16 bites PCM sztereo WAV (standard 44 bájtos RIFF fejléc), interleaved L/R,
+// a minták [-1, 1] közé vágva, kerekítéssel.
+function formatWav(chunks: Float32Array[], sampleRate: number, channels: number): Blob {
+  let frames = 0;
+  for (const c of chunks) frames += c.length;
+  frames = Math.floor(frames / channels);
+  const dataBytes = frames * channels * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); // fmt chunk mérete
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true); // bájt/sebesség
+  view.setUint16(32, channels * 2, true); // blokk-igazítás
+  view.setUint16(34, 16, true); // bit/minta
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+  let off = 44;
+  for (const c of chunks) {
+    for (let i = 0; i < c.length; i++) {
+      const s = Math.max(-1, Math.min(1, c[i]));
+      let iv = Math.round(s * 32767);
+      if (iv > 32767) iv = 32767;
+      else if (iv < -32768) iv = -32768;
+      view.setInt16(off, iv, true);
+      off += 2;
+    }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
 export function LowEndAudition() {
   const [params, setParams] = React.useState<Params>(DEFAULT_PARAMS);
   const [playing, setPlaying] = React.useState(false);
@@ -104,6 +165,12 @@ export function LowEndAudition() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [telem, setTelem] = React.useState<Telemetry | null>(null);
   const [fileName, setFileName] = React.useState<string | null>(null);
+  const [isRecording, setIsRecording] = React.useState(false);
+  const [recSecs, setRecSecs] = React.useState(0);
+  const [recStatus, setRecStatus] = React.useState<{
+    kind: "ok" | "warn";
+    text: string;
+  } | null>(null);
 
   const ctxRef = React.useRef<AudioContext | null>(null);
   const nodeRef = React.useRef<AudioWorkletNode | null>(null);
@@ -114,6 +181,14 @@ export function LowEndAudition() {
   const telemRef = React.useRef<Telemetry | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const rafRef = React.useRef<number>(0);
+  // -- a felvétel (R37) csomópontjai és állapota --
+  const recNodeRef = React.useRef<ScriptProcessorNode | null>(null);
+  const recSinkRef = React.useRef<GainNode | null>(null);
+  const recActiveRef = React.useRef(false);
+  const recChunksRef = React.useRef<Float32Array[]>([]);
+  const recStartRef = React.useRef(0);
+  const recSrRef = React.useRef(48000);
+  const recTimerRef = React.useRef<number>(0);
 
   React.useEffect(() => {
     paramsRef.current = params;
@@ -211,7 +286,129 @@ export function LowEndAudition() {
     setPlaying(true);
   };
 
+  // ---- a felvétel csapja és élettartama (R37) ------------------------------
+  // node -> recNode (ScriptProcessorNode) -> 0 erősítésű sink -> destination.
+  // A csap párhuzamosan ágazik le az analyser mellett, így a rögzítés a DSP
+  // UTÁNI jelet kapja; a nulla gain biztosítja a pull-t anélkül, hogy a hang
+  // duplán szólna (a recNode kimeneti pufferét amúgy sem írjuk).
+  const teardownRecorder = () => {
+    if (recTimerRef.current) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = 0;
+    }
+    const rec = recNodeRef.current;
+    if (rec) {
+      try {
+        nodeRef.current?.disconnect(rec);
+      } catch {
+        /* nem volt összekötve */
+      }
+      rec.onaudioprocess = null;
+      try {
+        rec.disconnect();
+      } catch {
+        /* már szétkapcsolva */
+      }
+    }
+    if (recSinkRef.current) {
+      try {
+        recSinkRef.current.disconnect();
+      } catch {
+        /* már szétkapcsolva */
+      }
+    }
+    recNodeRef.current = null;
+    recSinkRef.current = null;
+  };
+
+  const finalizeRecording = () => {
+    if (!recActiveRef.current) return;
+    recActiveRef.current = false;
+    teardownRecorder();
+    setIsRecording(false);
+
+    const sr = recSrRef.current;
+    const chunks = recChunksRef.current;
+    recChunksRef.current = [];
+
+    let frames = 0;
+    for (const c of chunks) frames += c.length;
+    const dur = frames / 2 / sr;
+
+    if (dur < REC_MIN_SECS) {
+      setRecStatus({ kind: "warn", text: "A felvétel túl rövid" });
+      return;
+    }
+
+    const blob = formatWav(chunks, sr, 2);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pitchlab-lowend-auditio-${recFileStamp()}.wav`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setRecStatus({
+      kind: "ok",
+      text: `WAV mentve (${fmtRecTime(dur)}, ${Math.max(1, Math.round(blob.size / 1024))} KB)`,
+    });
+  };
+
+  const startRecording = () => {
+    const ctx = ctxRef.current;
+    const node = nodeRef.current;
+    if (!ctx || !node || !playing || recActiveRef.current) return;
+
+    recChunksRef.current = [];
+    setRecStatus(null);
+    setRecSecs(0);
+    recSrRef.current = ctx.sampleRate;
+    recStartRef.current = ctx.currentTime;
+
+    const rec = ctx.createScriptProcessor(4096, 2, 2);
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    rec.onaudioprocess = (e: AudioProcessingEvent) => {
+      if (!recActiveRef.current) return;
+      const input = e.inputBuffer;
+      const n = input.length;
+      const L = input.getChannelData(0);
+      const R = input.numberOfChannels > 1 ? input.getChannelData(1) : L;
+      const inter = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        inter[i * 2] = L[i];
+        inter[i * 2 + 1] = R[i];
+      }
+      recChunksRef.current.push(inter);
+      // kemény 120 s-es plafon -- akkor is lezár, ha a böngésző a timereket
+      // fojtja (pl. háttérfül); a disconnect után nem jön több callback
+      if (ctx.currentTime - recStartRef.current >= MAX_REC_SECS) {
+        finalizeRecording();
+      }
+    };
+    node.connect(rec);
+    rec.connect(sink);
+    sink.connect(ctx.destination);
+    recNodeRef.current = rec;
+    recSinkRef.current = sink;
+    recActiveRef.current = true;
+    setIsRecording(true);
+
+    // eltelt idő kijelzése + 120 s-es automatikus lezárás (a ctx.currentTime
+    // felfüggesztésnél megáll, így csak a ténylegesen rögzített hangot méri)
+    recTimerRef.current = window.setInterval(() => {
+      const c = ctxRef.current;
+      if (!c || !recActiveRef.current) return;
+      const el = c.currentTime - recStartRef.current;
+      setRecSecs(Math.min(MAX_REC_SECS, Math.floor(el)));
+      if (el >= MAX_REC_SECS) finalizeRecording();
+    }, 250);
+  };
+
   const stopPlayback = () => {
+    // ha a leállítás alatt fut a felvétel, automatikusan lezárjuk és mentjük
+    if (recActiveRef.current) finalizeRecording();
     stopSource();
     const ctx = ctxRef.current;
     if (ctx) void ctx.suspend();
@@ -221,6 +418,8 @@ export function LowEndAudition() {
   React.useEffect(() => {
     return () => {
       stopSource();
+      teardownRecorder();
+      recChunksRef.current = [];
       if (nodeRef.current) nodeRef.current.disconnect();
       if (analyserRef.current) analyserRef.current.disconnect();
       if (ctxRef.current) void ctxRef.current.close();
@@ -372,6 +571,31 @@ export function LowEndAudition() {
               )}
               {playing ? "Stop" : "Play"}
             </Button>
+            <Button
+              onClick={isRecording ? finalizeRecording : startRecording}
+              disabled={!playing || status === "loading"}
+              variant={isRecording ? "destructive" : "outline"}
+              className="min-h-11 min-w-11 gap-2"
+              aria-label={
+                isRecording
+                  ? "Felvétel leállítása és WAV letöltése"
+                  : "Felvétel indítása (lejátszás közben)"
+              }
+              title={
+                isRecording
+                  ? "Felvétel leállítása és WAV letöltése"
+                  : playing
+                    ? "Felvétel indítása (lejátszás közben) — a DSP utáni kimenet WAV fájlba mentődik"
+                    : "Felvétel csak lejátszás közben indítható"
+              }
+            >
+              {isRecording ? (
+                <Square className="size-4" aria-hidden="true" />
+              ) : (
+                <Circle className="size-4 fill-red-600 text-red-600" aria-hidden="true" />
+              )}
+              {isRecording ? fmtRecTime(recSecs) : "Felvétel"}
+            </Button>
           </div>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -393,6 +617,28 @@ export function LowEndAudition() {
           {telem && telem.clips > 0 && (
             <Badge variant="outline" className="border-amber-600/50 text-[11px] text-amber-600 dark:text-amber-400">
               limiter: {telem.clips}× érintve
+            </Badge>
+          )}
+          {isRecording && (
+            <Badge
+              variant="outline"
+              className="border-red-600/50 text-[11px] text-red-600 dark:text-red-400"
+            >
+              FELVÉTEL · {fmtRecTime(recSecs)} / {fmtRecTime(MAX_REC_SECS)}
+            </Badge>
+          )}
+          {recStatus && (
+            <Badge
+              variant="outline"
+              role="status"
+              className={`text-[11px] ${
+                recStatus.kind === "ok"
+                  ? "border-emerald-600/50 text-emerald-700 dark:text-emerald-400"
+                  : "border-amber-600/50 text-amber-600 dark:text-amber-400"
+              }`
+            }
+            >
+              {recStatus.text}
             </Badge>
           )}
         </div>

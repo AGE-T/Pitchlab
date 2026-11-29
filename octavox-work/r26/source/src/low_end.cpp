@@ -89,6 +89,14 @@ void LowEndStage::prepare(double sampleRate) {
     rampStep_ = 1.0 / (kRampSeconds * rate_);
     rampSamples_ = static_cast<int>(kRampSeconds * rate_ + 0.5);
     if (rampSamples_ < 1) rampSamples_ = 1;
+    // R37: the headroom-safety constants (control path; exp is fine here --
+    // the same law as duckAlpha_). The per-sample path stays pure
+    // arithmetic + comparisons.
+    pkDecay_ = std::exp(-1.0 / (kSafetyDecaySeconds * rate_));
+    safetyDownStep_ = 1.0 / (kSafetyDownSeconds * rate_);
+    safetyUpStep_ = 1.0 / (kSafetyUpSeconds * rate_);
+    if (safetyDownStep_ > 1.0) safetyDownStep_ = 1.0;
+    if (safetyUpStep_ > 1.0) safetyUpStep_ = 1.0;
     updateCoefficients();
     reset();
 }
@@ -115,6 +123,8 @@ void LowEndStage::reset() {
     smoothHz_ = 0.0;
     subStepHold_ = 0.0;
     harmStepHold_ = 0.0;
+    needDef_ = 0.0;
+    safety_ = 1.0;  // R37: transparent until the sum would exceed the ceil
     sourceHz_ = 0.0;
     sourceConf_ = 0.0;
     confHoldSecs_ = 0.0;
@@ -439,6 +449,59 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
                 rb += duckAlpha_ * (z1 - rb);
                 dry1 = z1 - duckEff_ * rb;
             }
+        }
+
+        // ---- R37 output headroom safety (the audit's F7b, promoted to a
+        // fix): the ADDED layers carry a hybrid auto-headroom gain so the
+        // stage never pushes the sum past kSafetyCeil (0 dBFS). The law,
+        // all feed-forward (dry + the PRE-GAIN layer; the output is never
+        // read back):
+        //   (1) the instantaneous UNITY-NEED: would THIS sample clip if
+        //       the layer ran at full gain? need = (ceil-|dry|)/|add|;
+        //   (2) the smooth target: a MIN-HOLD of the unity-need deficit
+        //       (instant capture, kSafetyDecaySeconds exponential release)
+        //       -- anticipates the sustained overload with zero per-sample
+        //       wiggle; it NEVER engages on material whose actual sum
+        //       respects the ceiling (non-coincident peaks are free);
+        //   (3) the smooth gain safety_ slews toward the target (down
+        //       kSafetyDownSeconds, up kSafetyUpSeconds -- no pumping);
+        //   (4) a sample-exact residual clamp for the transients the
+        //       down-slew cannot yet cover (engages ONLY on samples that
+        //       would actually exceed; s <= safety_ by construction).
+        // At safety_ == 1.0 with a clip-free sum the multiply is SKIPPED
+        // entirely -- the render is bit-identical to 16.5.1 (pinned by
+        // r37_safety_transparent + the cross-version probe). The DRY path
+        // is NEVER touched; only `add` is scaled.
+        {
+            const double dm = (nch > 1)
+                ? std::max(std::fabs(dry0), std::fabs(dry1))
+                : std::fabs(dry0);
+            const double am = std::fabs(add);
+            // (1) the instantaneous unity-need.
+            double needInst = 1.0;
+            if (am > kSafetyFloor && dm + am > kSafetyCeil)
+                needInst = std::max(0.0, kSafetyCeil - dm) / am;
+            // (2) the min-held deficit (the smooth target's memory).
+            const double dInst = 1.0 - needInst;
+            if (dInst > needDef_) needDef_ = dInst;
+            else needDef_ *= pkDecay_;
+            const double gt = 1.0 - needDef_;
+            // (3) slew the smooth gain toward the target.
+            if (gt < safety_) {
+                safety_ -= safetyDownStep_;
+                if (safety_ < gt) safety_ = gt;
+            } else {
+                safety_ += safetyUpStep_;
+                if (safety_ > gt) safety_ = gt;
+                if (safety_ > 1.0) safety_ = 1.0;
+            }
+            // (4) the sample-exact residual clamp (transients only).
+            double s = safety_;
+            if (am > kSafetyFloor && dm + am * s > kSafetyCeil) {
+                const double need = std::max(0.0, kSafetyCeil - dm) / am;
+                if (need < s) s = need;
+            }
+            if (s < 1.0) add *= s;
         }
 
         ch[0][i] = static_cast<float>(dry0 + add);

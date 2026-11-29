@@ -1,0 +1,16 @@
+R37 cross-version probe (16.5.1 shipped vs 16.5.2 fixed)
+==========================================================
+
+[HOT] input 0.60 peak, sub+harm +6 dB, shape=1
+  16.5.1 settled peak : 2.976501  (9.47 dBFS)  <-- the defect
+  16.5.2 settled peak : 1.000000  (0.00 dBFS)  (ceiling held)
+  16.5.1 full-render peak : 2.976501
+  16.5.2 full-render peak : 1.000000
+  layer RMS (16.5.2, diff vs input): 0.241994 (audible)
+
+[CLIPFREE] sub_only_0db_amp050        old peak 0.903564 new peak 0.903564 differing samples: 0 / 48000
+[CLIPFREE] harm_shape0_0db_amp050     old peak 0.837021 new peak 0.837021 differing samples: 0 / 48000
+[CLIPFREE] harm_shape1_0db_amp025     old peak 0.455451 new peak 0.455451 differing samples: 0 / 48000
+[CLIPFREE] both_shape05_0db_amp025    old peak 0.624273 new peak 0.624273 differing samples: 0 / 48000
+
+BIT IDENTITY: 4 / 4 configurations sample-exact (16.5.2 == 16.5.1 on clip-free material)

@@ -1,4 +1,4 @@
-// OCTAVOX independent native DSP core -- R35 low-end stage (16.5.1)
+// OCTAVOX independent native DSP core -- R35 low-end stage (16.5.2)
 // ============================================================================
 // R36 AUDIT ROUND (the user-reported "there is a problem with them" -- the
 // four fixes below are fully derived + measured in OCTAVOX_R36_AUDIT.md;
@@ -37,6 +37,26 @@
 //      Euler one-pole (kSmoothSeconds) that SNAPS on the re-lock edge (a
 //      fresh note starts at its own pitch -- no cross-note glide) and
 //      steadies the sustained tone.
+//   5. R37 OUTPUT HEADROOM SAFETY (the audit's F7b observation, promoted to
+//      a fix): with shape = 1 the RMS-normalised bank's worst-case peak is
+//      ~2.2x the key-band envelope, and the sub adds up to its full gain
+//      on top -- on hot material the ADDED LAYERS could push the stage
+//      output past 0 dBFS and clip DOWNSTREAM (the audition tool shipped
+//      with a safety limiter; the plugin had nothing). The fix (a HYBRID
+//      law on the ADDED layer path only -- the pass-through is never
+//      touched; everything feed-forward, the output never read back):
+//      (1) the instantaneous UNITY-NEED of each sample -- would it clip
+//      with the layer at full gain? (2) a MIN-HOLD of that need's deficit
+//      (instant capture, kSafetyDecaySeconds release) forms the smooth
+//      target, so the anticipation NEVER engages on material whose actual
+//      sum respects the ceiling (non-coincident peaks are free); (3) the
+//      smooth gain slews down kSafetyDownSeconds / up
+//      kSafetyUpSeconds (no pumping); (4) a sample-exact residual clamp
+//      covers what the down-slew cannot yet (engages only on samples that
+//      would actually exceed). At safety_ == 1.0 with a clip-free sum the
+//      multiply is SKIPPED entirely -- every clip-free render is
+//      BIT-IDENTICAL to 16.5.1 (pinned by r37_safety_transparent and the
+//      cross-version probe; the ceiling itself by r37_headroom_safety).
 // ============================================================================
 // PROVENANCE / MANDATE: our own design (see OCTAVOX_R35_SUB_BASS_RESEARCH.md
 // -- the user-requested round-35 feature: a sub-octave generator + a
@@ -259,6 +279,9 @@ public:
     double harmHz() const { return harmHz_; }
     /// The effective duck currently applied (duck * harmGate).
     double duckEffective() const { return duckEff_; }
+    /// R37: the current output-safety gain on the added layers in [0,1]
+    /// (exactly 1.0 = full headroom, the transparent no-op path).
+    double safetyGain() const { return safety_; }
     /// The parameter targets (post-clamp).
     const LowEndParams& params() const { return params_; }
 
@@ -291,6 +314,18 @@ public:
     /// Key-history length for the Goertzel re-seed (samples; covers one
     /// period of f0 >= 11.7 Hz at 48 kHz).
     static constexpr int kKeyHistory = 4096;
+    /// R37 headroom safety: the output ceiling the added layers respect
+    /// (1.0 = 0 dBFS; the pass-through itself is never touched).
+    static constexpr double kSafetyCeil = 1.0;
+    /// R37: release tau of the min-held unity-need deficit (the smooth
+    /// target's memory; instant capture, exponential release).
+    static constexpr double kSafetyDecaySeconds = 0.150;
+    /// Safety-gain reduction slew (full-scale, seconds).
+    static constexpr double kSafetyDownSeconds = 0.010;
+    /// Safety-gain recovery slew (seconds; slow = no pumping).
+    static constexpr double kSafetyUpSeconds = 0.300;
+    /// Layer magnitude below this = no layer (the safety idles at 1.0).
+    static constexpr double kSafetyFloor = 1.0e-9;
 
 private:
     /// RBJ Butterworth (Q = 1/sqrt(2)) biquad, transposed direct form I.
@@ -329,6 +364,9 @@ private:
     double rampStep_ = 0.0;   ///< per-sample gate slew step (1/samples)
     double invRate_ = 0.0;    ///< 1/rate_ (the silence counter increment)
     int rampSamples_ = 1;     ///< kRampSeconds in samples (dip length)
+    double pkDecay_ = 0.0;        ///< R37: per-sample peak-hold decay
+    double safetyDownStep_ = 0.0; ///< R37: per-sample down-slew (fast)
+    double safetyUpStep_ = 0.0;   ///< R37: per-sample recovery slew (slow)
 
     // -- filters (all fed from the stage INPUT, never the output) ----------
     Biquad keyLP_;            ///< key band: LP2 of the mid at the crossover
@@ -351,6 +389,8 @@ private:
     double smoothHz_ = 0.0;   ///< R36: block-rate smoothed consumed f0
     double subStepHold_ = 0.0;   ///< R36 fix 5: flywheel phase step (sub)
     double harmStepHold_ = 0.0;  ///< R36 fix 5: flywheel phase step (harm)
+    double needDef_ = 0.0;       ///< R37: min-held unity-need deficit [0,1]
+    double safety_ = 1.0;        ///< R37: the added-layer headroom gain
 
     // -- block-rate source state (setPitchSource + the in-process hold) ----
     double sourceHz_ = 0.0;      ///< the tracker's f0 (0 = none)

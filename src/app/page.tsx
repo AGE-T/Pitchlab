@@ -3,7 +3,45 @@ import path from "node:path";
 import { ReportViewer } from "../components/report-viewer";
 import { LowEndAudition } from "../components/lowend-audition";
 
-// R36 (current round): THE LOW-END AUDIT + THE AUDITION DELIVERY — delivered
+// R37 (current round): HEADROOM SAFETY + THE STATUS ROW + THE AUDITION
+// EXPORT — delivered on the user's request ("lehet még bármit javítani a
+// programon?"). The R36 audit's two KEPT observations promoted to fixes:
+// (F7b) with shape=1 the bank's worst-case peak is ~2.2x the key-band
+// envelope — on hot material the ADDED layers pushed the stage output
+// past 0 dBFS (measured on the shipped 16.5.1: a settled peak of 2.9765
+// = +9.47 dBFS) and clipped downstream. Fixed with a HYBRID auto-headroom
+// law on the ADDED layers only (the pass-through is never touched): the
+// instantaneous UNITY-NEED per sample, a MIN-HOLD of its deficit as the
+// smooth target (instant capture, 150 ms release; down 10 ms / up 300
+// ms), and a sample-exact residual clamp. Engagement happens EXACTLY
+// when the actual sum would exceed the ceiling — the first design (a
+// peak-hold envelope pair) was REJECTED BY OUR OWN TRANSPARENCY GATE
+// during the round (it engaged at 0.63 on a render whose sum peaks at
+// 0.84 — non-coincident envelope peaks are not signal peaks). On
+// clip-free material the gain stays EXACTLY 1.0 (the multiply is
+// skipped) — proven bit-identical against the SHIPPED 16.5.1 sources
+// (0/48000 differing samples, 4/4 configurations, the cross-version
+// probe). Pinned by r37_headroom_safety (the ceiling: settled peak
+// exactly 1.000000, the layers survive at RMS 0.312, the gain recovers)
+// and r37_safety_transparent (safetyGain() == 1.0 EXACTLY on the
+// standard battery). (F7a) the STATUS ROW in the plugin editor: live f0
+// (the id-7 law value the stage consumes), the conf reference (id 11,
+// deliberately DIM — it carries the state weight, not the stage's raw
+// gate input), and the SUB/HARM range-window indicators (green
+// in-window / red with the reason / faint off) — "why does nothing
+// happen" made visible. The UI suite grew low_end_status (12 -> 13; the
+// golden frame re-pinned 0xea44928190814605 -> 0x4898ce21e7af3b01, no
+// geometry moved). Plus the AUDITION WAV EXPORT (record what you hear,
+// 16-bit stereo, 120 s cap, 0.25 s minimum). The suite: 141 -> 143 with
+// every pre-R37 number UNCHANGED. Matrix: core 143/143 Release AND
+// ASan/UBSan (the four r15 hashes), wrapper 22/22, module 19/19, ui
+// 13/13 under Xvfb, validator 47/47, both machine-code records
+// (Linux ymm=230 vfmadd=11 cpuid=13 xgetbv=1 X11=1; Windows
+// ymm=275 vfmadd=26 cpuid=3 xgetbv=1, moduleinfo byte-identical twin).
+// Delivery: PitchLab_R37_Headroom_VST3.zip (Linux + Windows bundles +
+// PDB + README + the report + logs + the probe + screenshots).
+
+// R36 (previous round): THE LOW-END AUDIT + THE AUDITION DELIVERY — delivered
 // on the user's request ("Sub és a harmonikus generátor dsp-khez kellene egy
 // belehallgatás funkció, hogy kipróbálhatóak, hallgathatóak legyenek önálló
 // effektként. Kellene rájuk egy alapos audit is, sajnos van velük valami
@@ -176,6 +214,9 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R37_REPORT =
+  "/home/z/my-project/OCTAVOX_R37_HEADROOM_SAFETY.md";
+const R37_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R37_HEADROOM_SAFETY.md");
 const R36_AUDIT =
   "/home/z/my-project/OCTAVOX_R36_AUDIT.md";
 const R36_AUDIT_LOCAL = path.join(process.cwd(), "OCTAVOX_R36_AUDIT.md");
@@ -231,7 +272,9 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R36: the audit round build (the current delivery: Linux + Windows).
+// R37: the hardening round build (the current delivery: Linux + Windows).
+const R37_DEMO_ZIP = "PitchLab_R37_Headroom_VST3.zip";
+// R36: the audit round build (the previous delivery).
 const R36_DEMO_ZIP = "PitchLab_R36_Audit_VST3.zip";
 // R35: the Low End build (the previous delivery).
 const R35_DEMO_ZIP = "PitchLab_R35_LowEnd_VST3.zip";
@@ -256,6 +299,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r37Report = readFirstExisting([R37_REPORT, R37_REPORT_LOCAL]);
   const r36Audit = readFirstExisting([R36_AUDIT, R36_AUDIT_LOCAL]);
   const r35Report = readFirstExisting([R35_REPORT, R35_REPORT_LOCAL]);
   const r35Research = readFirstExisting([R35_RESEARCH, R35_RESEARCH_LOCAL]);
@@ -280,8 +324,15 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r37Report)
+    parts.push(r37Report.trim()); // R37 first (current round) — keeps the page H1
   if (r36Audit)
-    parts.push(r36Audit.trim()); // R36 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r36Audit
+          .replace(/^# /m, "## ") // demote the R36 H1 (one page, one H1)
+          .trim(),
+    );
   if (r35Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -394,7 +445,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

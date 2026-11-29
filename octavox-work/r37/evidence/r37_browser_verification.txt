@@ -1,0 +1,41 @@
+R37 BROWSER VERIFICATION (headless Chromium via agent-browser, real trusted clicks)
+Date (UTC): 2026-11-29
+Page: http://localhost:3000/ (the dev server)
+
+PAGE RENDER
+- Title: "PitchLab Research - Round 37: Headroom Safety + the Status Row
+  + the Audition Export"; header "Octavox Research - 37. kor"; the R37
+  report is the page H1; the R37 delivery card first; the r37 editor
+  screenshots (default + demo) render on the card.
+- The WAV record button present, DISABLED at idle (aria-label "Felvétel
+  indítása (lejátszás közben)").
+
+LAYOUT DEFECT CAUGHT AND FIXED (a real improvement)
+- The round-summary META table lived INSIDE the sticky header; with the
+  R37 texts it grew to 633 px -- taller than the 577 px test viewport,
+  covering the audition Play button's click point.
+- Fix: the meta table moved into the main content (a section below the
+  header). After: header 201 px @ desktop, 93 px @ 390 px; the header
+  badge ROUND 36 -> ROUND 37.
+- 390 x 844 mobile: NO horizontal overflow.
+
+THE AUDITION + RECORD FLOW (real clicks; the autoplay policy accepts
+the trusted gesture -- a JS-dispatched click leaves the context
+suspended, verified separately)
+- Play -> the engine starts; the live telemetry tracks the pattern
+  source: f0 82.4 Hz (the E2 step), the sub generating at 41.3 Hz =
+  f0/2; the record button ENABLES only while playing.
+- Record ~3-4 s -> stop -> "WAV mentve (0:03, 576 KB)" (first run
+  0:04, 736 KB) -- 48 kHz stereo 16-bit; the sizes match the durations.
+- Stop playback clean; the engine status returns to idle.
+
+ERRORS
+- ZERO page errors (agent-browser errors empty after fresh loads).
+- One pre-existing React dev-mode "unique key" console warning on the
+  FULL ~15-document concatenation; the R37 and R36 documents verified
+  CLEAN in isolation (0 warnings each) -- the warning comes from the
+  older documents' chain and predates this round (known item for a
+  future web-cleanup pass).
+
+SCREENSHOTS
+- browser_desktop.png (1440 px), browser_mobile.png (390 px).

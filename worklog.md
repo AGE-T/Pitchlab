@@ -1424,3 +1424,80 @@ harmonic bank, in the Option-G arrangement).
 **Delivery**: `public/PitchLab_R36_Audit_VST3.zip` (2 046 358 bytes, 46 files: both VST3 bundles + PDB, README, the full audit report, the complete verification logs incl. the before/after probe outputs and the browser worklet verification, the screenshots) + the .sha256 sidecar.
 
 **Push**: COMPLETED as bbfc4d1 (33 files, 25A+8M, zero deletions; the R36 delivery on r31-telemetry-demo). CI run 46271733719 GREEN end-to-end in ~6 min: linux-core (the 141-case suite, Release + ASan/UBSan, 297 s), linux-vst3 (build + wrapper 22 + module 19 + UI 12 under Xvfb + validator 47 + the machine-code record, 84 s), windows-vst3 (the Zig 0.13.0 cross-build + the machine-code gates, 165 s) — the R36 fixes build and verify clean on GitHub Actions. The workflow labels updated 138 -> the R36: 141 case count (commit c42d98e; the label-only follow-up).
+
+---
+## ROUND 37 DELIVERY (2026-11-29) — HEADROOM SAFETY + THE STATUS ROW + THE AUDITION EXPORT (user: "lehet még bármit javítani a programon?")
+
+**Sandbox state**: ANOTHER reset at round start (cmake/zig/remote gone; the token
+re-secured from upload/token.txt; remote re-added; fetch origin/r31-telemetry-demo —
+tip 1d34c46, the R36 CI-fix commit). Worktree reconciled against the tip via the
+temp-index method: identical except the known strays (the vst3sdk gitlink +
+app/report-viewer.tsx duplicate). Toolchain restored: cmake 4.4.5 + ninja via pip,
+Zig 0.13.0 from ziglang.org, Xvfb per-command.
+
+**The round (the R36 audit's two KEPT observations promoted to fixes + the export):**
+
+- **F7b FIXED — the hybrid headroom safety (16.5.1 -> 16.5.2)**: with shape=1 the
+  bank's worst-case peak is ~2.2x the key-band envelope; on hot material the ADDED
+  layers pushed the stage output past 0 dBFS — MEASURED on the shipped 16.5.1 (the
+  cross-version probe renders the SHIPPED sources, namespace-wrapped): a settled
+  peak of 2.9765 = +9.47 dBFS. The fix (low_end.{hpp,cpp}, all feed-forward, the
+  output never read back, the PASS-THROUGH never touched): (1) the instantaneous
+  UNITY-NEED per sample; (2) a MIN-HOLD of its deficit as the smooth target
+  (instant capture, 150 ms release; down 10 ms / up 300 ms); (3) the smooth gain
+  slews; (4) a sample-exact residual clamp. Engagement happens EXACTLY when the
+  actual sum would exceed the ceiling. DESIGN NOTE (caught by our own gate): the
+  first design (a peak-hold envelope pair) engaged at 0.63 on clip-free material
+  whose sum peaks at 0.84 — non-coincident envelope peaks are not signal peaks;
+  r37_safety_transparent rejected it; the unity-need min-hold replaced it.
+- **F7a FIXED — the STATUS row (octavox_minimal_view.cpp)**: a new row E at the
+  Low End panel's bottom (y=236, inside the existing 96 px panel — no geometry
+  moved): live f0 (the id-7 law value the stage consumes), the conf REFERENCE
+  (id 11, deliberately DIM: it carries the state weight, not the stage's raw gate
+  input), and the SUB/HARM range-window indicators (green/red-with-reason/faint).
+  The UI suite: low_end_controls + the new low_end_status (a real 110 Hz drive,
+  pixel-semantic window checks) -> 12 -> 13 cases; the golden frame re-pinned
+  0xea44928190814605 -> 0x4898ce21e7af3b01 (the documented re-pin lineage).
+- **The audition WAV export (src/components/lowend-audition.tsx)**: a parallel
+  ScriptProcessor tap on the worklet output (exactly the heard signal), 120 s hard
+  cap inside the audio callback, 0.25 s minimum, a client-side 16-bit stereo WAV
+  encoder, timestamped download, Hungarian labels + live elapsed badges.
+
+**The two new gates (the suite 141 -> 143)**: r37_headroom_safety (the ceiling: the
+settled hot peak EXACTLY 1.000000, engagement 0.284, the layers survive at RMS
+0.312, the recovery >= 0.999, the tail respects the ceiling) and
+r37_safety_transparent (safetyGain() == 1.0 EXACTLY on the standard battery:
+sub-only 0 dB @0.50, harm shape0 @0.50, harm shape1 @0.25, both shape0.5 @0.25,
+silence).
+
+**The full matrix on 16.5.2 (all green; octavox-work/r37/evidence/)**: core
+**143/143 Release AND 143/143 ASan/UBSan** — every pre-R37 pinned number UNCHANGED
+(the four r15 hashes, all r35/r36 gates). Wrapper **22/22**; module integration
+**19/19**; UI **13/13** under Xvfb (incl. x11_pixel_identity); validator **47/47**.
+Linux .so record ymm=230 vfmadd=11 cpuid=13 xgetbv=1 X11=1 (identical counts to the
+R35/R36 twins; size 503536 -> 507632). Windows PE32+ (Zig 0.13.0): ymm=275 vfmadd=26
+cpuid=3 xgetbv=1, GetPluginFactory exported, the same 12 system-DLL imports,
+moduleinfo byte-identical to the Linux twin. Cross-version probe: HOT 2.9765 ->
+1.000000; CLIP-FREE 4/4 configurations 0/48000 differing samples vs the SHIPPED
+16.5.1 sources. The editor screenshots regenerated (r37_editor_{default,demo}.png
+— the STATUS row is new UI; the R36 byte-identity statement ends by design).
+
+**Web round bump + a layout defect caught and fixed during the browser
+verification**: the page -> 37. kör, the R37 report the new H1 (R36 demoted), the
+R37 card first, layout.tsx metadata. The round-summary META table lived INSIDE the
+sticky header — with the R37 texts it grew to 633 px (taller than the test
+viewport), COVERING the audition Play button's click point; the meta table moved
+into the main content (header 201 px @ desktop / 93 px @ 390 px; the ROUND badge
+36 -> 37). Browser-verified (headless Chromium, REAL trusted clicks): the engine
+tracks the pattern (f0 82.4 Hz, sub 41.3 Hz), the record button enables ONLY while
+playing, a 3-4 s recording -> "WAV mentve (0:03, 576 KB / 0:04, 736 KB)" (48 kHz
+stereo 16-bit — the sizes match), Stop clean, 390 px mobile NO horizontal overflow,
+ZERO page errors. Honest note: ONE pre-existing React dev-mode "unique key" warning
+on the full ~15-document concatenation; the R37 and R36 documents verified CLEAN in
+isolation (0 warnings each) — a known item for a future web-cleanup pass.
+
+**Delivery**: public/PitchLab_R37_Headroom_VST3.zip (2 325 069 bytes; 52 files:
+both VST3 bundles + PDB, README, the R37 report, the full verification logs, the
+cross-version probe source + output, the browser verification record + screenshots,
+the editor screenshots) + the .sha256 sidecar
+(6f5cc2c72631542f7244535bffc4a4121b587238325ec3bcda4b76cfbb65827a).

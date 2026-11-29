@@ -492,7 +492,14 @@ static const CaseMeta kAllCases[] = {
     {"r36_reseed_phase_law", "r36", "unit"},
     {"r36_conf_dip_clickfree", "r36", "unit"},
     {"r36_pitch_smoothing", "r36", "unit"},
-// total: 141 cases, long: 25, unit: 116
+    // R37 (16.5.2): the headroom-safety round -- the audit's F7b
+    // observation promoted to a fix (the hybrid auto-headroom law on the
+    // added layers: the ceiling is held sample-exactly, engagement happens
+    // only where the actual sum would exceed 0 dBFS, and clip-free renders
+    // are bit-identical to 16.5.1 -- safety_ stays EXACTLY 1.0).
+    {"r37_headroom_safety", "r37", "unit"},
+    {"r37_safety_transparent", "r37", "unit"},
+// total: 143 cases, long: 25, unit: 118
 };
 
 static const int kAllCaseCount =
@@ -503,7 +510,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "stability",     "r13",       "r15p1",
                                   "r15acc",        "r19",       "r22",
                                   "r24",           "r26",       "r34",
-                                  "r35",           "r36"};
+                                  "r35",           "r36",       "r37"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -7210,6 +7217,149 @@ static void casesR36(std::vector<CaseResult>& R) {
     }
 }
 
+// R37 (16.5.2): the headroom-safety round -- the audit's F7b observation
+// (shape=1 bank peak ~2.2x the envelope + a hot input pushes the stage
+// output past 0 dBFS downstream) promoted to a fix. The two gates pin the
+// hybrid law end-to-end: the CEILING (the layers are attenuated, never
+// deleted; the settled output holds at/below 1.0; the gain recovers) and
+// the TRANSPARENCY (whenever the actual sum never exceeds the ceiling the
+// safety gain stays EXACTLY 1.0 -- the multiply is skipped and the render
+// is bit-identical to 16.5.1; the cross-version sample diff itself is the
+// r37 probe's job, on the shipped 16.5.1 sources).
+static void casesR37(std::vector<CaseResult>& R) {
+    // -- 1. r37_headroom_safety --------------------------------------------
+    if (harnSelected("r37_headroom_safety")) {
+        CaseResult c{"r37_headroom_safety"};
+        const int SR = 48000;
+        const int kBlk = 480;
+        const double f0 = 70.0;
+        const int nHot = 48000;              // 1.0 s hot (0.60 peak)
+        const int nTail = 48000 * 3 / 2;     // 1.5 s quiet tail (0.10 peak)
+        const int n = nHot + nTail;
+        std::vector<float> in(n, 0.f), buf(n, 0.f);
+        for (int i = 0; i < n; ++i) {
+            const double amp = (i < nHot) ? 0.60 : 0.10;
+            in[i] = (float)(amp * std::sin(2 * 3.14159265358979323846 * f0 *
+                                           i / (double)SR));
+        }
+        buf = in;
+        LowEndStage st;
+        st.prepare(SR);
+        LowEndParams p;
+        p.subOn = true;
+        p.subLevelDb = 6.0;
+        p.harmOn = true;
+        p.harmLevelDb = 6.0;
+        p.harmShape = 1.0;  // the audit's worst-case bank peak (~2.2x env)
+        st.setParams(p);
+        double minSafetyHot = 1.0;
+        for (int b = 0; b * kBlk < n; ++b) {
+            const int i = b * kBlk;
+            const int len = std::min(kBlk, n - i);
+            st.setPitchSource(f0, 0.95);
+            float* ch[1] = {buf.data() + i};
+            st.process(ch, 1, len);
+            if (i < nHot) minSafetyHot = std::min(minSafetyHot, st.safetyGain());
+        }
+        // (a) THE CEILING: the settled hot region (skip the onset + the
+        // 10 ms down-slew + envelope settle) holds at or below 1.0.
+        double peakHot = 0.0;
+        for (int i = 14400; i < nHot; ++i)
+            peakHot = std::max(peakHot, (double)std::fabs(buf[i]));
+        addValue(c, "settled_hot_peak", peakHot);
+        check(c, peakHot <= 1.0 + 1.0e-6,
+              "the added layers push the output past 0 dBFS");
+        // (b) engagement (the no-vacuous-pass guard): the safety really
+        // engaged on the hot material...
+        addValue(c, "min_safety_hot", minSafetyHot);
+        check(c, minSafetyHot < 0.9,
+              "the safety never engaged (no overload was rendered?)");
+        // ...and the layers SURVIVE (attenuated, not deleted): duck = 0
+        // so the difference signal IS the layer.
+        double acc = 0.0;
+        for (int i = 14400; i < nHot; ++i) {
+            const double d = buf[i] - in[i];
+            acc += d * d;
+        }
+        const double rms = std::sqrt(acc / (double)(nHot - 14400));
+        addValue(c, "layer_rms_hot", rms);
+        check(c, rms > 0.02, "the layers were deleted, not attenuated");
+        // (c) recovery: after 1.5 s of quiet tail the gain is transparent
+        // again (the 300 ms recovery slew), and the tail also respects
+        // the ceiling while the envelopes drain.
+        double peakTail = 0.0;
+        for (int i = nHot + 14400; i < n; ++i)
+            peakTail = std::max(peakTail, (double)std::fabs(buf[i]));
+        addValue(c, "settled_tail_peak", peakTail);
+        check(c, peakTail <= 1.0 + 1.0e-6,
+              "the tail region exceeds the ceiling");
+        addValue(c, "safety_end", st.safetyGain());
+        check(c, st.safetyGain() >= 0.999,
+              "the safety gain did not recover after headroom returned");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r37_safety_transparent ------------------------------------------
+    if (harnSelected("r37_safety_transparent")) {
+        // THE transparency law: whenever the actual dry+layer sum never
+        // exceeds the ceiling, safetyGain() must be EXACTLY 1.0 -- the
+        // multiply is skipped and the render is bit-identical to 16.5.1
+        // (proven cross-version by the r37 probe on the shipped 16.5.1
+        // sources; this gate pins the in-stage law on a battery of the
+        // suite's standard configurations).
+        CaseResult c{"r37_safety_transparent"};
+        const int SR = 48000;
+        const int kBlk = 480;
+        const double f0 = 70.0;
+        const int n = 48000;
+        struct Cfg { const char* name; bool sub; bool harm; double shape;
+                     double levelDb; double amp; };
+        const Cfg cfgs[] = {
+            {"sub_only_0db_amp050",   true,  false, 0.0, 0.0, 0.50},
+            {"harm_shape0_0db_amp050", false, true,  0.0, 0.0, 0.50},
+            {"harm_shape1_0db_amp025", false, true,  1.0, 0.0, 0.25},
+            {"both_shape05_0db_amp025", true, true,  0.5, 0.0, 0.25},
+            {"silence_no_layer",      true,  true,  1.0, 0.0, 0.00},
+        };
+        for (const Cfg& cfg : cfgs) {
+            std::vector<float> buf(n, 0.f);
+            for (int i = 0; i < n; ++i)
+                buf[i] = (float)(cfg.amp *
+                                 std::sin(2 * 3.14159265358979323846 * f0 * i /
+                                          (double)SR));
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.subOn = cfg.sub;
+            p.subLevelDb = cfg.levelDb;
+            p.harmOn = cfg.harm;
+            p.harmLevelDb = cfg.levelDb;
+            p.harmShape = cfg.shape;
+            st.setParams(p);
+            double minSafety = 1.0;
+            double peak = 0.0;
+            for (int b = 0; b * kBlk < n; ++b) {
+                const int i = b * kBlk;
+                const int len = std::min(kBlk, n - i);
+                st.setPitchSource(f0, cfg.amp > 0.0 ? 0.95 : 0.10);
+                float* ch[1] = {buf.data() + i};
+                st.process(ch, 1, len);
+                minSafety = std::min(minSafety, st.safetyGain());
+                for (int k = 0; k < len; ++k)
+                    peak = std::max(peak, (double)std::fabs(buf[i + k]));
+            }
+            addValue(c, std::string(cfg.name) + "_min_safety", minSafety);
+            addValue(c, std::string(cfg.name) + "_peak", peak);
+            check(c, minSafety == 1.0,
+                  std::string(cfg.name) +
+                      ": the safety engaged on clip-free material");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // JSON report
 // ---------------------------------------------------------------------------
@@ -7400,6 +7550,7 @@ int main(int argc, char** argv) {
         {"r22", casesR22},                    {"r24", casesR24},
         {"r26", casesR26},                    {"r34", casesR34},
         {"r35", casesR35},                    {"r36", casesR36},
+        {"r37", casesR37},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

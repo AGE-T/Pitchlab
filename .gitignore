@@ -77,3 +77,11 @@ octavox-work/r26/source/-
 octavox-work/r26/source/vst3/-
 # sandbox file-type icon artifact (junk, never part of the delivery)
 upload/txt.svg
+# R37 regenerable build trees + package staging (zip tracked in public/)
+octavox-work/r26/source/build_r37/
+octavox-work/r26/source/build_r37_asan/
+octavox-work/r26/source/vst3/build_r37/
+octavox-work/r26/source/vst3/build_win_r37/
+octavox-work/r37/stage/
+# agent scratch (subagent work records)
+agent-ctx/
