@@ -77,7 +77,7 @@ jobs:
   # The DSP core: the case suite (R36: 141), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: Linux DSP core - the case suite (R36: 141 cases; Release + ASan/UBSan)
+    name: "Linux DSP core - the case suite (R36, 141 cases; Release + ASan/UBSan)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
