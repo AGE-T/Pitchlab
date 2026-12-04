@@ -1585,3 +1585,57 @@ its full-CI re-run 47396940339 GREEN end-to-end — the corrected job label visi
 on the run: linux-core 303 s, linux-vst3 89 s, windows-vst3 186 s); these two
 push closures backfilled by the docs-only worklog commit 28e76f3 (no source
 change, no CI trigger by the *.md path-ignore).
+
+## Round 39 — THE SOLO/IN-PLUGIN AUDITION DEMO (user: "a SUB és a HARMONIKUS
+generátor önálló effektként - itt lehet van egy nagy félreértés. A generált
+vst-ben kellene ezeket használni, nem külön effekt kell legyen. Hanem a
+generált effekt legyen külön meghallgatható a pitch chainen belül.")
+
+**The clarification, resolved.** No misunderstanding on the implementation
+side: the R38 SOLO LAW lives INSIDE the generated VST, in the pitch chain
+(host parameter id 49 "Low End Solo", 0..3; the editor's Low End panel row-D
+SOLO cycler OFF/SUB/HARM/BOTH; the LowEndStage at the chain end -- engines ->
+wet/dry -> LowEndStage -> width). While a sound is being pitched, the layers
+generate from the engine's input-pitch telemetry and are added to the PITCHED
+signal; SOLO mutes the dry (the pitched signal) with the 5 ms gate-slew law
+and a soloed-out layer's gate closes -- the soloed layer keeps tracking and
+keeps its exact mix level. Nothing about it is a separate effect; the
+web-audition tool is only a browser DEMO mirror of the same law.
+
+**The audible proof (cli/r39_solo_demo.cpp, target built with the plain g++
+baseline + the two ISA units):** five renders of an E2-F2-G2 bass phrase
+(6 partials 1/n, peak 0.25, held G2 with a short vibrato), pitch -5 st, wet
+100%, the shipped Balanced build config (Lagrange6 + Decimated), the
+plugin-default Low End surface (Sub +0 dB range 20..60, Harm -3 dB shape
+0.5, Duck 0, Xover 100), only param id 49 differing -- exactly what turning
+the SOLO knob does. The renders are served for listening at
+public/pitchlab-solo-demo/ (1_pitch_only, 2_full_mix, 3_solo_sub,
+4_solo_harm, 5_solo_layers; 48 kHz stereo 16-bit, 4.33 s each).
+
+**The measured semantics (r39/evidence/, Hann-FFT over the steady held G2;
+absolute dB):** the sub line 49 Hz = -19.8 dB in the full mix AND in
+SOLO=SUB AND in SOLO=BOTH (exact level parity); the bank lines 196/392 Hz =
+-29.2/-31.5 dB in the full mix AND SOLO=HARM AND SOLO=BOTH (exact parity);
+the dry fingerprint (73/220 Hz = the shifted fundamental/3rd partial) muted
+to the 16-bit noise floor in every solo mode (-18.9 -> -124.2 dB = the dry
+contributes EXACTLY 0); zero clipped samples; the R37 safety transparent
+(mix peak 0.508).
+
+**The harness bug found and fixed (the DEMO only, never the plugin):** the
+demo's first version passed INTERLEAVED-buffer pointers to the shifter's
+PLANAR process() -- the two channel engines' writes overlapped with a
+one-sample offset and the low-end stage read its own in-block writes as its
+key input (a contaminating feedback through the layout bug). The VST3
+wrapper always receives planar buffers from the host, so the shipped plugin
+never had this defect. The demo now uses the planar block scratch the
+wrapper semantics imply. A block-rate sideband observation made with the
+broken harness was likewise re-tested with the fixed one: the engine is
+BLOCK-SIZE ROBUST (identical spectra at host blocks 64/128/256/1024/4096,
+the worst non-partial line in 80..2000 Hz at -59.9 dB at every size).
+
+**Delivery:** public/pitchlab-solo-demo/*.wav (5 files) + the demo source
+(cli/r39_solo_demo.cpp) + the evidence set (octavox-work/r39/evidence/: the
+demo output, the trajectory CSV, the verification record). No core change,
+no wrapper change, no test-suite change -- the 147/147 core suite, the
+22/19/13/47 wrapper/module/UI/validator matrix and every pinned hash are
+untouched (the demo links the same sources).

@@ -1,0 +1,14 @@
+input: E2-F2-G2 bass phrase, 208080 samples (4.33 s), 6 partials 1/n, peak 0.25
+chain: MultichannelShifter (the shipped core), Lagrange6 + Decimated (the Balanced build), pitch -5 st, wet 100%
+surface: Sub ON +0 dB (range 20..60 Hz, 1 octave), Harm ON +0 dB shape 0.5, Duck 0, Xover 100 Hz -- plugin defaults, ids 39..48
+solo <-> host parameter id 49 "Low End Solo" (0=off 1=sub 2=harm 3=both), host block 64
+
+file                 mode                            peak     rms |    49Hz    73Hz   220Hz   196Hz   392Hz | stage (subHz/harmHz/gates, tracked)
+1_pitch_only.wav     pitch only (sub/harm OFF)      0.250  0.0959 |   -62.5   -18.7   -28.3   -67.1   -71.2 | 0.0 / 0.0 / 0.00+0.00, tracked 0.0 Hz
+2_full_mix.wav       full mix (solo OFF)            0.508  0.1285 |   -19.9   -18.7   -28.3   -28.9   -30.2 | 0.0 / 0.0 / 0.00+0.00, tracked 0.0 Hz
+3_solo_sub.wav       SOLO = SUB                     0.134  0.0690 |   -19.8   -71.4   -76.3   -73.8   -80.1 | 0.0 / 0.0 / 0.00+0.00, tracked 0.0 Hz
+4_solo_harm.wav      SOLO = HARMONICS               0.204  0.0481 |   -83.1   -80.9   -65.9   -28.9   -30.2 | 0.0 / 0.0 / 0.00+0.00, tracked 0.0 Hz
+5_solo_layers.wav    SOLO = BOTH LAYERS             0.300  0.0841 |   -19.8   -72.3   -66.9   -28.8   -30.2 | 0.0 / 0.0 / 0.00+0.00, tracked 0.0 Hz
+
+line legend: 49 Hz = the sub line; 73/220 Hz = the SHIFTED signal's fundamental/3rd partial (the dry fingerprint); 196/392 Hz = harmonics-bank-only lines (2nd/4th of 98 Hz)
+solo semantics: SOLO=SUB mutes the dry fingerprint AND the bank; SOLO=HARM mutes 49 Hz and the dry fingerprint; BOTH keeps only the two generated layers
