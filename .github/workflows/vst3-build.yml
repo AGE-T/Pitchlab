@@ -318,9 +318,18 @@ jobs:
         run: |
           set -euo pipefail
           cmake --build "$SRC/vst3/build_win_ci" --target moduleinfotool
-          MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' -path '*/bin/*' | head -1)"
+          # DETERMINISTIC: the bundle's POST_BUILD invokes exactly
+          # <build>/bin/moduleinfotool.exe. The previous find-based pick
+          # ('moduleinfotool*' | head -1) was a readdir-order lottery: on
+          # run 47405176196 it matched moduleinfotool.PDB first, the shim
+          # landed on the pdb, and the real PE ran at link time
+          # ("Exec format error") -- a latent flake since R32-W, now fixed.
+          MITOOL="$SRC/vst3/build_win_ci/bin/moduleinfotool.exe"
+          if [ ! -f "$MITOOL" ]; then
+            MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' -not -name '*.pdb' -path '*/bin/*' | head -1)"
+          fi
           if [ -z "$MITOOL" ]; then
-            MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' | head -1)"
+            MITOOL="$(find "$SRC/vst3/build_win_ci" -type f -name 'moduleinfotool*' -not -name '*.pdb' | head -1)"
           fi
           test -n "$MITOOL"
           cp "$WINZIG/moduleinfotool-host.sh" "$MITOOL"
