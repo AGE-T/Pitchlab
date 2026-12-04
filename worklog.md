@@ -1502,6 +1502,13 @@ cross-version probe source + output, the browser verification record + screensho
 the editor screenshots) + the .sha256 sidecar
 (6f5cc2c72631542f7244535bffc4a4121b587238325ec3bcda4b76cfbb65827a).
 
+**Push**: COMPLETED as 3e6f384 (37 files, +2988/-56; the R37 delivery on
+r31-telemetry-demo). CI run 46280545692 GREEN end-to-end: linux-core (the 143-case
+suite, Release + ASan/UBSan, 320 s), linux-vst3 (build + wrapper 22 + module 19 +
+UI 13 under Xvfb + validator 47 + the machine-code record, 83 s), windows-vst3
+(the Zig 0.13.0 cross-build + the machine-code gates, 171 s) — the R37 fixes build
+and verify clean on GitHub Actions.
+
 ## Round 38 — REAL-MATERIAL HARMONICS FIX + THE SOLO LAW (16.6.0)
 
 **The user report:** „harmonics generátor furcsa középtartományos zajt generál. Solozni nem
@@ -1563,3 +1570,16 @@ package ships the Linux bundle, the Windows rebuild deferred, documented honestl
 **Delivery:** public/PitchLab_R38_RealMaterial_VST3.zip (265 367 bytes; 19 files: the Linux
 .vst3 bundle, README, the R38 report, the full verification logs, the flicker probe's
 before/after outputs + source, the editor screenshots) + the .sha256 sidecar.
+
+**Push**: COMPLETED as 21daf81 (39 files, +3579/-147; the R38 delivery on
+r31-telemetry-demo). CI run 46296360505 GREEN end-to-end: linux-core (the 147-case
+suite, Release + ASan/UBSan, 263 s — both legs 147/147 in the run's core-suite-logs
+artifact; the job LABEL still read "R37, 143 cases" from the pre-sync workflow),
+linux-vst3 (build + wrapper 22 + module 19 + UI 13 under Xvfb + validator 47 + the
+machine-code record, 80 s), windows-vst3 (the Zig 0.13.0 cross-build + the
+machine-code gates, 138 s — the Windows PE32+ twin the sandbox could not rebuild,
+built AND machine-code-verified by CI; the pitchlab-windows-x64-vst3 artifact
+downloadable from the run, expires 2027-02-27). The workflow labels synced
+R37: 143 -> the R38: 147 case count in the label-only follow-up (re-triggers the
+full CI by design); these two push closures backfilled by the docs-only worklog
+commit (no source change).
