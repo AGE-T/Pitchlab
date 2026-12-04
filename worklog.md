@@ -1580,6 +1580,8 @@ machine-code record, 80 s), windows-vst3 (the Zig 0.13.0 cross-build + the
 machine-code gates, 138 s — the Windows PE32+ twin the sandbox could not rebuild,
 built AND machine-code-verified by CI; the pitchlab-windows-x64-vst3 artifact
 downloadable from the run, expires 2027-02-27). The workflow labels synced
-R37: 143 -> the R38: 147 case count in the label-only follow-up (re-triggers the
-full CI by design); these two push closures backfilled by the docs-only worklog
-commit (no source change).
+R37: 143 -> the R38: 147 case count in the label-only follow-up (commit 6be65d3;
+its full-CI re-run 47396940339 GREEN end-to-end — the corrected job label visible
+on the run: linux-core 303 s, linux-vst3 89 s, windows-vst3 186 s); these two
+push closures backfilled by the docs-only worklog commit 28e76f3 (no source
+change, no CI trigger by the *.md path-ignore).
