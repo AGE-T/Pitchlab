@@ -1,4 +1,41 @@
-// R38 (current round): REAL-MATERIAL HARMONICS FIX + THE SOLO LAW —
+// R40 (current round): VERSIONED NAMES — the round-tagged plugin identity,
+// delivered on the user's request ("PitchLab_Lagrange6_Balanced.vst3 -
+// szeretném, ha bevezetnénk egy vst verziózást a névbe. A probléma az, hogy
+// mindig felül kell írjam a régit és a vst sem jelenik meg ugyanazzal a
+// névvel, nem tudom őket összehasonlítani."). The root cause: the plugin's
+// VST3 identity was round-INDEPENDENT — the same bundle folder name (every
+// new round OVERWROTE the previous install), the same factory display name
+// (the host list cannot tell two rounds apart) and the same processor CLASS
+// FUID (the value hosts actually key a plugin by: two builds sharing one
+// FUID can never coexist as two plugins — renaming the folder by hand
+// changes nothing the host shows). THE LAW: every delivery round is now
+// part of the identity, stamped from ONE place (OCTAVOX_BUILD_TAG_STR in
+// octavox_build_config.h; CMake parses it FROM the header): the display
+// name carries the tag ("PitchLab Harmonizer Lagrange6 Balanced R40"), the
+// bundle is PitchLab_Lagrange6_Balanced_R40.vst3 (no round ever overwrites
+// a previous one's folder), and the class FUIDs are MINTED PER ROUND
+// (tools/mint_round_fuids.sh — the deterministic sha256 law of the R21
+// mint, reproduced byte-exactly first, applied to all NINE build variants;
+// processor {2463B082-0D3A-BAAD-5CB5-B374A4A5F9BE}). The state blob
+// 'OVR1' v5 is round-INDEPENDENT (byte-identical across rounds, proven)
+// and the DSP core (16.6.0) + the 50-parameter surface are UNCHANGED —
+// plugin identity 1.2.0 -> 1.3.0. THE PROOF (vst3/octavox_r40_
+// coexistence.cpp): the delivered R38 bundle and the R40 bundle loaded
+// SIMULTANEOUSLY in one process — distinct class FUIDs, names differing
+// exactly by the round tag, identical 50-param surface, lockstep audio
+// BIT-IDENTICAL (144000/144000 samples — the round changed the identity,
+// not the sound), state blobs BYTE-IDENTICAL (552 bytes) + cross-restorable
+// (the old round's session drives both engines identically). Suite:
+// wrapper 22 -> 23 (identity_round_tag_r40), UI golden re-pin
+// 0x6ea5817f05d2f2a9 -> 0x9574cf7dcb479c22 (the editor header's variant
+// label gains " R40"). Matrix: core 147/147 Release AND ASan/UBSan (every
+// pinned number unchanged), module 19/19, validator 47/47, machine-code
+// record identical counts to the R35-R38 twins (ymm=230 vfmadd=11 cpuid=13
+// xgetbv=1 X11=1). Delivery: PitchLab_R40_VersionedNames_VST3.zip (Linux
+// bundle + report + README + logs + the probe output + screenshots; the
+// Windows PE twin built by CI — no Zig toolchain in this environment).
+
+// R38 (previous round): REAL-MATERIAL HARMONICS FIX + THE SOLO LAW —
 // delivered on the user's report ("harmonics generátor furcsa
 // középtartományos zajt generál. Solozni nem tudom a sub és harmonics
 // részt, nem tudom ezeket külön meghallgatni."). The R36 audit was
@@ -253,6 +290,9 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R40_REPORT =
+  "/home/z/my-project/OCTAVOX_R40_VERSIONED_NAMES.md";
+const R40_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R40_VERSIONED_NAMES.md");
 const R38_REPORT =
   "/home/z/my-project/OCTAVOX_R38_REAL_MATERIAL.md";
 const R38_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R38_REAL_MATERIAL.md");
@@ -314,7 +354,10 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R38: the real-material round build (the current delivery: Linux; the
+// R40: the versioned-names round build (the current delivery: Linux; the
+// Windows twin built by CI — no Zig toolchain in this environment).
+const R40_DEMO_ZIP = "PitchLab_R40_VersionedNames_VST3.zip";
+// R38: the real-material round build (the previous delivery: Linux; the
 // Windows twin deferred — no Zig toolchain in this environment).
 const R38_DEMO_ZIP = "PitchLab_R38_RealMaterial_VST3.zip";
 // R37: the hardening round build (the previous delivery: Linux + Windows).
@@ -344,6 +387,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r40Report = readFirstExisting([R40_REPORT, R40_REPORT_LOCAL]);
   const r38Report = readFirstExisting([R38_REPORT, R38_REPORT_LOCAL]);
   const r37Report = readFirstExisting([R37_REPORT, R37_REPORT_LOCAL]);
   const r36Audit = readFirstExisting([R36_AUDIT, R36_AUDIT_LOCAL]);
@@ -370,8 +414,15 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r40Report)
+    parts.push(r40Report.trim()); // R40 first (current round) — keeps the page H1
   if (r38Report)
-    parts.push(r38Report.trim()); // R38 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r38Report
+          .replace(/^# /m, "## ") // demote the R38 H1 (one page, one H1)
+          .trim(),
+    );
   if (r37Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -498,7 +549,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

@@ -1,0 +1,28 @@
+{
+  "suite": "octavox-module-integration",
+  "build_variant": "PitchLab_Lagrange6_Balanced_R40",
+  "default_interpolation": "Lagrange6",
+  "module_path": "./vst3/build_r40/bin/Release/../../VST3/Release/PitchLab_Lagrange6_Balanced_R40.vst3",
+  "cases": [
+    {"name": "module_load_factory", "pass": true, "values": {"factory_class_count": 1}, "note": ""},
+    {"name": "processor_creation", "pass": true, "note": ""},
+    {"name": "component_initialize_buses", "pass": true, "values": {"audio_input_buses": 1, "audio_output_buses": 1, "parameter_count": 50}, "note": ""},
+    {"name": "bus_negotiation_mono", "pass": true, "note": ""},
+    {"name": "bus_negotiation_stereo", "pass": true, "note": ""},
+    {"name": "activation_lifecycle", "pass": true, "note": ""},
+    {"name": "process_mono_bitexact", "pass": true, "values": {"mono_max_abs_diff": 0, "mono_bit_exact": 1}, "note": ""},
+    {"name": "process_stereo_bitexact", "pass": true, "values": {"stereo_L_max_abs_diff": 0, "stereo_R_max_abs_diff": 0, "stereo_bit_exact": 1}, "note": ""},
+    {"name": "param_queue_events", "pass": true, "values": {"queue_surface_vs_reference_maxdiff": 0, "midblock_event_effect_maxdiff": 0.2082225084}, "note": ""},
+    {"name": "state_save_restore_second_instance", "pass": true, "values": {"state_blob_bytes": 552, "restored_replay_bit_exact": 1, "restored_replay_maxdiff": 0}, "note": ""},
+    {"name": "latency_reporting", "pass": true, "values": {"expected_latency_samples": 2304, "reported_latency_samples": 2304, "reported_tail_samples": 15080}, "note": ""},
+    {"name": "telemetry_vendor_interface", "pass": true, "note": ""},
+    {"name": "telemetry_values_sentinel", "pass": true, "values": {"silence_id7_cents": -65535, "sine220_id7_cents": -300.0094814, "sine220_id8_ratio": 1, "sine220_id11_confidence": 0}, "note": ""},
+    {"name": "telemetry_dirty_bits", "pass": true, "values": {"silence_id7_bit": 0, "tone_id7_bit": 1}, "note": ""},
+    {"name": "latency_notification", "pass": true, "values": {"restarts_after_first_activate": 1, "restarts_after_reactivate": 1, "restarts_after_changed_latency": 2, "latency_after_change": 1280}, "note": ""},
+    {"name": "minimal_editor_surface", "pass": true, "values": {"view_width": 784, "view_height": 520, "attach_exercised": 0}, "note": ""},
+    {"name": "stereo_width_module", "pass": true, "values": {"nonmono_samples_after_settle": 0, "steady_state_energy_delta_db": 0.01334193142, "bypass_width_gate_bitexact": 1}, "note": ""},
+    {"name": "low_end_module", "pass": true, "values": {"diff_samples_after_settle": 48000, "diff_peak_amplitude": 0.3020786643, "sub_dominant_hz": 41.5, "nonmono_samples_after_settle": 0, "bypass_lowend_gate_bitexact": 1}, "note": ""},
+    {"name": "terminate_unload", "pass": true, "values": {"module_name_len": 36}, "note": ""}
+  ],
+  "summary": {"passed": 19, "failed": 0, "total": 19}
+}

@@ -31,12 +31,15 @@ using Steinberg::IBStream;
 using namespace Steinberg::Vst;
 
 // Fresh UIDs minted for this wrapper (not copied from any SDK sample);
-// per-variant FUIDs since R18-WDB (see octavox_build_config.h):
-//   LAGRANGE6  processor {6F4E6258-9A31-42E1-8F3C-5A971D2B4E60} (lineage)
-//              factory   {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44} (lineage)
-//   OBSKERNEL6 processor {E3E7FA70-6A38-0D35-B05F-64B91F1E2689} (minted)
-//              factory   {3D4CDBC6-ACAC-BB09-077F-D5B80BD2F550} (minted)
-// (declared as constexpr TUIDs in octavox_build_config.h -- DECLARE_UID form)
+// per-variant FUIDs since R18-WDB, per-ROUND identities since R40 (see
+// octavox_build_config.h -- the side-by-side law: a host keys a plugin by
+// its class FUID, so every delivery round mints its own):
+//   LAGRANGE6  processor {2463B082-0D3A-BAAD-5CB5-B374A4A5F9BE} (R40 mint)
+//              factory   {C4577231-FB3D-EB97-118C-9C5C0563CC7C} (R40 mint)
+//   OBSKERNEL6 processor {463DFFF7-1E95-1A24-CB01-0934F8BDB2DD} (R40 mint)
+//              factory   {1FB51E67-F87A-A310-E7FD-813D98AC8694} (R40 mint)
+// (declared as constexpr TUIDs in octavox_build_config.h -- DECLARE_UID form;
+//  the R16-R39 lineage UIDs are retired with the installed older builds)
 
 //==========================================================================
 // Construction / lifecycle

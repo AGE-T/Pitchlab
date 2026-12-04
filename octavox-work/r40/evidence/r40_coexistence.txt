@@ -1,0 +1,31 @@
+R40 ROUND-TAGGED COEXISTENCE PROBE
+  new (this round) : vst3/build_r40/VST3/Release/PitchLab_Lagrange6_Balanced_R40.vst3
+  old (previous)   : /tmp/my-project/octavox-work/r40/r38_reference/PitchLab_Lagrange6_Balanced.vst3
+
+[1] simultaneous load + factory identity
+  R40 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R40" id 2463B0820D3ABAAD5CB5B374A4A5F9BE version 1.3.0
+  [ok] R40: exactly one Audio Module Class with the expected id
+  R38/lineage factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced" id 6F4E62589A3142E18F3C5A971D2B4E60 version 1.2.0
+  [ok] R38/lineage: exactly one Audio Module Class with the expected id
+
+[2] the side-by-side identity laws
+  [ok] the two processor class FUIDs differ (distinct plug-ins for the host)
+  [ok] the new factory registers the round-tagged name
+  [ok] the old factory registers the untagged lineage name
+  [ok] the names differ exactly by the round tag
+  [ok] both expose the identical 50-parameter host surface (ids 0..49)
+
+[3] lockstep audio (pitch -5 st, all-wet; the DSP is unchanged)
+  144000 samples, 0 differing, max |diff| = 0
+  [ok] the two rounds' audio is BIT-IDENTICAL (identity changed, not sound)
+
+[4] state round-independence
+  [ok] both instances save state
+  blob sizes: new 552 bytes, old 552 bytes; magic 'OVR1' / 'OVR1'
+  [ok] the saved state blobs are BYTE-IDENTICAL across the two rounds
+  [ok] the old round's blob restores into the new instance
+  [ok] the old round's blob restores into the old instance
+  post-restore lockstep: 0 differing samples
+  [ok] the restored old session drives both rounds' engines BIT-IDENTICALLY
+
+r40-coexistence: ALL LAWS HOLD (0 failures)

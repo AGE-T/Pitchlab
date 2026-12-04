@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
 // PITCHLAB HARMONIZER (formerly the "OctavoxRE" wrapper) -- VST3 wrapper
-// BUILD CONFIGURATION (R18-WDB, R21 two-axis variant matrix)
+// BUILD CONFIGURATION (R18-WDB, R21 two-axis variant matrix, R40
+// round-tagged identities)
 // ============================================================================
 // PROVENANCE: our own independent harmonizer implementation around the
 // octavox native DSP core. NOT a reproduction of the original Eventide
@@ -37,6 +38,35 @@
 //     kPluginDisplayName -- the obvious-to-the-user identity strings.
 //   * the per-variant processor class FUIDs + factory UIDs (see below).
 //
+// R40 ROUND-TAGGED IDENTITY LAW (the versioned-build round, delivered on
+// the user's request: "szeretnem, ha bevezetnenk egy vst verziozast a
+// nevbe. A problema az, hogy mindig felul kell irjam a regit es a vst
+// sem jelenik meg ugyanazzal a nevvel, nem tudom oket osszehasonlitani"):
+// every delivered build carries its DELIVERY ROUND TAG in the
+// user-visible names AND in its own freshly minted VST3 class identity,
+// so any two delivery rounds install SIDE BY SIDE and A/B compare inside
+// a host. The tag alone would NOT be enough: hosts key a VST3 plugin by
+// its processor CLASS FUID (never by the bundle folder or the display
+// name), and two builds that share a class FUID cannot coexist as
+// separate plugins in a host's list (one loses the scan conflict) --
+// which is exactly why renaming the old bundle folder never produced a
+// second entry. The mint (tools/mint_round_fuids.sh) is deterministic:
+// sha256 of a fixed namespace string parameterized by the round tag and
+// the variant, first 16 bytes, grouped per the R21 Hybrid mint
+// convention (whose namespace was reproduced byte-exactly before this
+// law was written). Compatibility record:
+//   * the R16-R39 lineage FUIDs are RETIRED with the installed older
+//     builds: sessions pinned to them keep loading them (a host stores
+//     the FUID it instantiated); deleting an old build removes only the
+//     inserts that explicitly reference it -- the documented, intended
+//     price of true side-by-side versions,
+//   * the state blob is 'OVR1'-family and round-INDEPENDENT: a blob
+//     saved by any round restores in any other (the compile-time
+//     selections stay authoritative -- the R21 law, unchanged),
+//   * the LAGRANGE6Q+DECIMATED auxiliary stops SHARING the Lagrange6
+//     Balanced class FUID (a latent coexistence conflict of its own,
+//     closed by the same law).
+//
 // R21 PRODUCT IDENTITY (the P0 rebrand): the user-facing product is
 // "PitchLab Harmonizer" with neutral vendor metadata "PitchLab Project"
 // (see octavox_ids.h). The three RECOMMENDED user-facing builds are:
@@ -46,8 +76,10 @@
 // FullRate builds remain available for OFFLINE/benchmark comparisons only
 // (96.8% of CPU at 96 kHz -- never the recommended real-time mode).
 //
-// FUID COMPATIBILITY MATRIX (R21, all compatibility implications recorded
-// in PITCHLAB_ROUND21_FINDINGS.md "Identity changes"):
+// FUID COMPATIBILITY MATRIX (pre-R40 history -- the identities below are
+// the RETIRED R21-era record; the active per-round identities are minted
+// per the R40 law above. All R21 implications recorded in
+// PITCHLAB_ROUND21_FINDINGS.md "Identity changes"):
 //   * LAGRANGE6+DECIMATED keeps the R16-R18 lineage identity:
 //       processor {6F4E6258-9A31-42E1-8F3C-5A971D2B4E60}
 //       factory   {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44}
@@ -90,6 +122,24 @@
 
 #include <string>
 
+// ---------------------------------------------------------------------------
+// THE R40 DELIVERY ROUND TAG (the single versioned-build stamp; the ONE
+// place a new delivery round bumps its identity). It is carried in:
+//   * the plugin display name  ("... <Variant> <TAG>"  -- the host's
+//     plug-in list shows the round, so two installed rounds are told
+//     apart at a glance),
+//   * the bundle base name     ("PitchLab_<Variant>_<TAG>.vst3" -- no
+//     delivery ever overwrites a previous one's folder),
+//   * the minted class FUIDs   (the per-round identity that makes the
+//     two builds genuinely distinct plugins for the host).
+// CMake READS this macro from this header for the bundle directory name
+// (the header stays the single identity authority; a mismatch fails the
+// module-integration tests, which locate the bundle via this header).
+// Bump it EVERY delivery round, together with re-minting the FUID
+// matrix below (tools/mint_round_fuids.sh <TAG>).
+// ---------------------------------------------------------------------------
+#define OCTAVOX_BUILD_TAG_STR "R40"
+
 namespace octavox {
 namespace vst3wrap {
 namespace build {
@@ -130,6 +180,10 @@ constexpr Interpolation kDefaultInterpolation = kInterpSel;
 /// R19/R20 shipped Decimated only; FullRate = offline/benchmark only).
 constexpr DetectorMode kDefaultDetectorMode = kDetectorSel;
 
+/// The R40 delivery round tag of THIS build (the versioned-identity law;
+/// mirrors OCTAVOX_BUILD_TAG_STR for C++ consumers and the tests).
+constexpr const char* kBuildTag = OCTAVOX_BUILD_TAG_STR;
+
 //--------------------------------------------------------------------------
 // The per-variant identity (display name, bundle name, FUIDs)
 //--------------------------------------------------------------------------
@@ -137,78 +191,106 @@ constexpr DetectorMode kDefaultDetectorMode = kDetectorSel;
 // ---- LAGRANGE6 ----------------------------------------------------------
 #if defined(OCTAVOX_VST3_INTERP_LAGRANGE6) && defined(OCTAVOX_VST3_DET_DECIMATED)
 
-/// Plugin display name (the factory-registered class name).
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6 Balanced";
-/// VST3 bundle/package base name (PitchLab_<Variant>.vst3).
-constexpr const char* kBundleName = "PitchLab_Lagrange6_Balanced";
-/// Processor class FUID (R16-R20 lineage identity, PRESERVED).
-DECLARE_UID(OctavoxNativeProcessorUID, 0x6F4E6258, 0x9A3142E1, 0x8F3C5A97, 0x1D2B4E60)
-/// Module factory UID (R16-R20 lineage identity, PRESERVED).
-DECLARE_UID(OctavoxNativeFactoryUID, 0x7C5F93E2, 0x4B184D7A, 0x9E6C3A2B, 0x8F1D5C44)
+/// Plugin display name (the factory-registered class name) -- carries the
+/// delivery round tag (R40: two installed rounds are told apart at a glance).
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6 Balanced " OCTAVOX_BUILD_TAG_STR;
+/// VST3 bundle/package base name (PitchLab_<Variant>_<RoundTag>.vst3 -- no
+/// delivery round ever overwrites a previous one's folder).
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6_Balanced_" OCTAVOX_BUILD_TAG_STR;
+/// Processor class FUID (R40 round-tagged mint {2463b082-0d3a-baad-5cb5-
+/// b374a4a5f9be}; the R16-R39 lineage identity {6F4E6258-9A31-42E1-8F3C-
+/// 5A971D2B4E60} is RETIRED with the installed older builds -- their
+/// sessions keep loading them by FUID).
+DECLARE_UID(OctavoxNativeProcessorUID, 0x2463B082, 0x0D3ABAAD, 0x5CB5B374, 0xA4A5F9BE)
+/// Module factory UID (R40 round-tagged mint {c4577231-fb3d-eb97-118c-
+/// 9c5c0563cc7c}; the lineage {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44} retired).
+DECLARE_UID(OctavoxNativeFactoryUID, 0xC4577231, 0xFB3DEB97, 0x118C9C5C, 0x0563CC7C)
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6) && defined(OCTAVOX_VST3_DET_HYBRID)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6 Hybrid";
-constexpr const char* kBundleName = "PitchLab_Lagrange6_Hybrid";
-/// Processor class FUID (R21 deterministic mint -- see header comment).
-DECLARE_UID(OctavoxNativeProcessorUID, 0xBD4A5DDF, 0x24B12C39, 0xDD2B7F74, 0xA7A867CB)
-DECLARE_UID(OctavoxNativeFactoryUID, 0x5062BAD4, 0xA7A0F34E, 0xB3A81E2E, 0xA53A5619)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6 Hybrid " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6_Hybrid_" OCTAVOX_BUILD_TAG_STR;
+/// Processor class FUID (R40 round-tagged mint; the R21 deterministic mint
+/// {BD4A5DDF-24B1-2C39-DD2B-7F74A7A867CB} retired with the older builds).
+DECLARE_UID(OctavoxNativeProcessorUID, 0xC83AAFE4, 0xB22DD6F3, 0xA58AD3A4, 0x9A28D010)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x59F06D2C, 0x78653E19, 0x12645F84, 0x9B41A73F)
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6 FullRate";
-constexpr const char* kBundleName = "PitchLab_Lagrange6_FullRate";
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6 FullRate " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6_FullRate_" OCTAVOX_BUILD_TAG_STR;
 /// OFFLINE/BENCHMARK ONLY (96.8% of CPU at 96 kHz) -- not a shipped mode.
-DECLARE_UID(OctavoxNativeProcessorUID, 0xC13E1BB5, 0x5BFB0598, 0xF25DDD4A, 0x52B0E817)
-DECLARE_UID(OctavoxNativeFactoryUID, 0xF47099E7, 0x0B320AE1, 0x086E8325, 0x65140998)
+DECLARE_UID(OctavoxNativeProcessorUID, 0xD671C7A1, 0x65040674, 0x5C721697, 0xAAB6B167)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x0232947B, 0x760294A0, 0x83F75E27, 0xD206CA25)
 
 // ---- LAGRANGE6Q (auxiliary kernel variant) -------------------------------
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_DECIMATED)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6Q";
-constexpr const char* kBundleName = "PitchLab_Lagrange6Q";
-/// Processor class FUID (R16-R20 lineage identity, shared with the
-/// LAGRANGE6 Balanced class exactly as in R18-R20 -- preserved verbatim).
-DECLARE_UID(OctavoxNativeProcessorUID, 0x6F4E6258, 0x9A3142E1, 0x8F3C5A97, 0x1D2B4E60)
-DECLARE_UID(OctavoxNativeFactoryUID, 0x7C5F93E2, 0x4B184D7A, 0x9E6C3A2B, 0x8F1D5C44)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6Q " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6Q_" OCTAVOX_BUILD_TAG_STR;
+/// Processor class FUID (R40 round-tagged mint -- the auxiliary ALSO stops
+/// SHARING the Lagrange6 Balanced class FUID: two build variants with one
+/// class identity could never coexist either; the shared R18-R39 lineage
+/// {6F4E6258-...} retired with the older builds).
+DECLARE_UID(OctavoxNativeProcessorUID, 0x63F64046, 0x999C6FE2, 0x4BBD2AF3, 0x93EF3EBC)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x52B6E3F6, 0x12CFBDF1, 0x9D53DEFC, 0x579810E0)
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_HYBRID)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6Q Hybrid";
-constexpr const char* kBundleName = "PitchLab_Lagrange6Q_Hybrid";
-DECLARE_UID(OctavoxNativeProcessorUID, 0xE37DC7BC, 0xA7F66D0D, 0x726A9477, 0x963B2A5D)
-DECLARE_UID(OctavoxNativeFactoryUID, 0xA012C97B, 0xCE36B6D0, 0x39F6ABD2, 0x4ADEE5DB)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6Q Hybrid " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6Q_Hybrid_" OCTAVOX_BUILD_TAG_STR;
+DECLARE_UID(OctavoxNativeProcessorUID, 0x20F157E4, 0xC8AAE9ED, 0x08F34535, 0x729AAC35)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x79D20F65, 0x7CE3148A, 0x2644F3E9, 0xBCADD759)
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer Lagrange6Q FullRate";
-constexpr const char* kBundleName = "PitchLab_Lagrange6Q_FullRate";
-DECLARE_UID(OctavoxNativeProcessorUID, 0x2F2E7034, 0x591E46F3, 0x0794E1E1, 0x3DD51B96)
-DECLARE_UID(OctavoxNativeFactoryUID, 0xAB32838B, 0xB320718C, 0x9C61FE7E, 0x073D3723)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer Lagrange6Q FullRate " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_Lagrange6Q_FullRate_" OCTAVOX_BUILD_TAG_STR;
+DECLARE_UID(OctavoxNativeProcessorUID, 0xBD1261E5, 0x20C5E109, 0xE418C620, 0x13218FD5)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x27D3D782, 0x3AC4E0E7, 0xCB500B00, 0x2CB195CD)
 
 // ---- OBSKERNEL6 ----------------------------------------------------------
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_DECIMATED)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer ObsKernel6 Balanced";
-constexpr const char* kBundleName = "PitchLab_ObsKernel6_Balanced";
-/// Processor class FUID (R18-R20 identity, PRESERVED).
-DECLARE_UID(OctavoxNativeProcessorUID, 0xE3E7FA70, 0x6A380D35, 0xB05F64B9, 0x1F1E2689)
-DECLARE_UID(OctavoxNativeFactoryUID, 0x3D4CDBC6, 0xACACBB09, 0x077FD5B8, 0x0BD2F550)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer ObsKernel6 Balanced " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_ObsKernel6_Balanced_" OCTAVOX_BUILD_TAG_STR;
+/// Processor class FUID (R40 round-tagged mint; the R18-R39 identity
+/// {E3E7FA70-6A38-0D35-B05F-64B91F1E2689} retired with the older builds).
+DECLARE_UID(OctavoxNativeProcessorUID, 0x463DFFF7, 0x1E951A24, 0xCB010934, 0xF8BDB2DD)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x1FB51E67, 0xF87AA310, 0xE7FD813D, 0x98AC8694)
 
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_HYBRID)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer ObsKernel6 Hybrid";
-constexpr const char* kBundleName = "PitchLab_ObsKernel6_Hybrid";
-DECLARE_UID(OctavoxNativeProcessorUID, 0xA9BE5A71, 0xD192F1BA, 0x5A32D5FA, 0x9315FFC0)
-DECLARE_UID(OctavoxNativeFactoryUID, 0x1F7DA6FE, 0xB91C0509, 0xF117F422, 0xBD3528D7)
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer ObsKernel6 Hybrid " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_ObsKernel6_Hybrid_" OCTAVOX_BUILD_TAG_STR;
+DECLARE_UID(OctavoxNativeProcessorUID, 0x697C157A, 0xE41DFE01, 0x1EA84BC6, 0xF773EABF)
+DECLARE_UID(OctavoxNativeFactoryUID, 0x0BE821A8, 0x92034C06, 0x9D34C6E6, 0x9634DC23)
 
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
-constexpr const char* kPluginDisplayName = "PitchLab Harmonizer ObsKernel6 FullRate";
-constexpr const char* kBundleName = "PitchLab_ObsKernel6_FullRate";
+constexpr const char* kPluginDisplayName =
+    "PitchLab Harmonizer ObsKernel6 FullRate " OCTAVOX_BUILD_TAG_STR;
+constexpr const char* kBundleName =
+    "PitchLab_ObsKernel6_FullRate_" OCTAVOX_BUILD_TAG_STR;
 /// OFFLINE/BENCHMARK ONLY -- not a shipped mode.
-DECLARE_UID(OctavoxNativeProcessorUID, 0x64E9EEBA, 0xF112DDED, 0xABBE2CD9, 0x242695D3)
-DECLARE_UID(OctavoxNativeFactoryUID, 0x9F215D3E, 0xDE8ABFCA, 0x3A1423A0, 0xC0FACAE3)
+DECLARE_UID(OctavoxNativeProcessorUID, 0x342A1718, 0xFCE1B051, 0x1920D479, 0x9220EEA7)
+DECLARE_UID(OctavoxNativeFactoryUID, 0xA284247F, 0x7634A26D, 0x1BC1921F, 0x39365AA2)
 
 #else
 #error "octavox_build_config.h: no (interpolation x detector) variant selected"
@@ -233,7 +315,9 @@ inline Config referenceConfig() {
     return c;
 }
 
-/// The .vst3 bundle file name of THIS variant (PitchLab_<Variant>.vst3).
+/// The .vst3 bundle file name of THIS variant
+/// (PitchLab_<Variant>_<RoundTag>.vst3 -- R40: the delivery round is part
+/// of the file name, so no round's install ever overwrites another's).
 inline std::string bundleFileName() { return std::string(kBundleName) + ".vst3"; }
 
 }  // namespace build

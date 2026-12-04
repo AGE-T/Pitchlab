@@ -1,0 +1,5 @@
+tag          : R40
+display name : PitchLab Harmonizer Lagrange6 Balanced R40
+bundle       : PitchLab_Lagrange6_Balanced_R40.vst3
+version      : 1.3.0
+processor FUID differs from lineage: YES

@@ -986,7 +986,10 @@ static void caseTelemetryDisplayValues(CaseResult& c) {
 
 static void caseGoldenRender(CaseResult& c) {
     Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);  // born-1 ownership
-    MinimalUiModel m(p, p, "PitchLab Harmonizer Lagrange6 Balanced");
+    // R40: the variant label comes from the build configuration (the
+    // round-tagged identity law -- the golden frame now pins the
+    // ROUND-TAGGED header label; a new delivery round re-pins by design).
+    MinimalUiModel m(p, p, octavox::vst3wrap::build::kPluginDisplayName);
     m.tick();
     auto buf = renderModel(m);
     const uint64_t h = fnv1a(buf.data(), buf.size());
@@ -1014,7 +1017,12 @@ static void caseGoldenRender(CaseResult& c) {
     // BOTH -- the audition feature; the xover field's right side had the
     // space) -- the frame hash changed consciously from the R37 pin
     // 0x4898ce21e7af3b01.
-    const uint64_t kGolden = 0x6ea5817f05d2f2a9ULL;
+    // R40 re-pin (DELIBERATE identity change, documented): the header's
+    // variant label gained the round tag ("PitchLab Harmonizer Lagrange6
+    // Balanced R40" -- right-aligned at x=768, y=6; no other pixel row
+    // touched) -- the frame hash changed consciously from the R38 pin
+    // 0x6ea5817f05d2f2a9 to 0x9574cf7dcb479c22.
+    const uint64_t kGolden = 0x9574cf7dcb479c22ULL;
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

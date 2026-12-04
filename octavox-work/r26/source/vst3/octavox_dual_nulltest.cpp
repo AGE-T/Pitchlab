@@ -2,10 +2,11 @@
 // OCTAVOX native core -- DETERMINISTIC DUAL-MODULE VST3 NULL TEST (R19-P3b)
 // ============================================================================
 // PROVENANCE: this tool tests OUR OWN independently developed harmonizer
-// plugin bundles (PitchLab_Lagrange6_Balanced.vst3 /
-// PitchLab_ObsKernel6_Balanced.vst3 -- the R21 product identity; the class
-// FUIDs are UNCHANGED from the R18-R20 OctavoxRE builds, built
-// from native/vst3 around the octavox native DSP core).  It is NOT a
+// plugin bundles (PitchLab_Lagrange6_Balanced_R40.vst3 /
+// PitchLab_ObsKernel6_Balanced_R40.vst3 -- the R40 round-tagged identity:
+// every delivery round mints its own class FUIDs per the versioned-build
+// law; the constants below are the R40 mints, built from native/vst3
+// around the octavox native DSP core).  It is NOT a
 // reproduction of, and contains no code from, the original Eventide Octavox
 // plug-in; the original binary was never executed.
 //
@@ -98,15 +99,16 @@ constexpr uint32_t kPidSpread = 3;    // bool
 constexpr uint32_t kPidFeedback = 4;  // [0,0.9] continuous
 constexpr uint32_t kPidWetDry = 5;    // [0,1] continuous
 
-// -- the two variant processor class FUIDs (hardcoded; the Lagrange6 variant
-//    keeps the R16-R18 lineage identity, the ObsKernel6 variant carries the
-//    deterministically minted one -- see octavox_build_config.h) -----------
-//    Lagrange6 : {6F4E6258-9A31-42E1-8F3C-5A971D2B4E60}
-constexpr uint32_t kLag6L1 = 0x6F4E6258u, kLag6L2 = 0x9A3142E1u;
-constexpr uint32_t kLag6L3 = 0x8F3C5A97u, kLag6L4 = 0x1D2B4E60u;
-//    ObsKernel6: {E3E7FA70-6A38-0D35-B05F-64B91F1E2689}
-constexpr uint32_t kObs6L1 = 0xE3E7FA70u, kObs6L2 = 0x6A380D35u;
-constexpr uint32_t kObs6L3 = 0xB05F64B9u, kObs6L4 = 0x1F1E2689u;
+// -- the two variant processor class FUIDs (hardcoded; since R40 they are
+//    the ROUND-TAGGED mints of this delivery round -- bump them together
+//    with octavox_build_config.h via tools/mint_round_fuids.sh; the
+//    R16-R39 lineage identities are retired with the older builds) -------
+//    Lagrange6 : {2463B082-0D3A-BAAD-5CB5-B374A4A5F9BE}  (R40 mint)
+constexpr uint32_t kLag6L1 = 0x2463B082u, kLag6L2 = 0x0D3ABAADu;
+constexpr uint32_t kLag6L3 = 0x5CB5B374u, kLag6L4 = 0xA4A5F9BEu;
+//    ObsKernel6: {463DFFF7-1E95-1A24-CB01-0934F8BDB2DD}  (R40 mint)
+constexpr uint32_t kObs6L1 = 0x463DFFF7u, kObs6L2 = 0x1E951A24u;
+constexpr uint32_t kObs6L3 = 0xCB010934u, kObs6L4 = 0xF8BDB2DDu;
 
 const VST3::UID kCidLagrange6{kLag6L1, kLag6L2, kLag6L3, kLag6L4};
 const VST3::UID kCidObsKernel6{kObs6L1, kObs6L2, kObs6L3, kObs6L4};
@@ -728,8 +730,8 @@ void writeJson(const std::string& path, const ModuleSession& lag,
 void printUsage(const char* argv0) {
     std::printf(
         "usage: %s [options]\n"
-        "  --lagrange6 <path>   Lagrange6 bundle (PitchLab_Lagrange6_Balanced.vst3)\n"
-        "  --obskernel6 <path>  ObsKernel6 bundle (PitchLab_ObsKernel6_Balanced.vst3)\n"
+        "  --lagrange6 <path>   Lagrange6 bundle (PitchLab_Lagrange6_Balanced_R40.vst3)\n"
+        "  --obskernel6 <path>  ObsKernel6 bundle (PitchLab_ObsKernel6_Balanced_R40.vst3)\n"
         "  --out <dir>          output dir for the WAVs (default: dual_nulltest_out)\n"
         "  --json <path>        JSON report path (default: <out>/dual_nulltest.json)\n"
         "  --case <name>        run only the named case (see --list)\n"
@@ -769,8 +771,8 @@ int main(int argc, char** argv) {
     if (jsonPath.empty()) jsonPath = outDir + "/dual_nulltest.json";
 
     // resolve default module paths (mirror of the module harness's candidates)
-    if (pathLag.empty()) pathLag = defaultModulePath(argv[0], "PitchLab_Lagrange6_Balanced.vst3");
-    if (pathObs.empty()) pathObs = defaultModulePath(argv[0], "PitchLab_ObsKernel6_Balanced.vst3");
+    if (pathLag.empty()) pathLag = defaultModulePath(argv[0], "PitchLab_Lagrange6_Balanced_R40.vst3");
+    if (pathObs.empty()) pathObs = defaultModulePath(argv[0], "PitchLab_ObsKernel6_Balanced_R40.vst3");
     if (pathLag.empty() || pathObs.empty()) {
         std::fprintf(stderr,
                      "error: module bundle(s) not found (pass --lagrange6 / --obskernel6)\n"

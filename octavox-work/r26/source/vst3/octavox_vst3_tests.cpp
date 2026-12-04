@@ -3135,6 +3135,104 @@ static void caseIdentityR21(CaseResult& c) {
 }
 
 //==========================================================================
+// R40 case 23: the ROUND-TAGGED IDENTITY LAW (the versioned-build round,
+// delivered on the user's request "szeretnem, ha bevezetnenk egy vst
+// verziozast a nevbe ... nem tudom oket osszehasonlitani"): every
+// delivered build carries its delivery round in the DISPLAY NAME, in the
+// BUNDLE base name and in its own MINTED class FUIDs -- the three
+// together are what makes two delivery rounds genuinely coexist as
+// separate plugins inside a host (a host keys a plugin by its CLASS
+// FUID, never by its bundle folder or display name; a rename alone would
+// leave the two builds one shared plugin-list entry).
+//==========================================================================
+
+// The retired R16-R39 lineage identities, pinned BY VALUE for the
+// side-by-side gate below (the class the Lagrange6-Decimated product
+// carried before the round-tagged mint law; installed older builds keep
+// serving their sessions under these FUIDs).
+DECLARE_UID(kRetiredLagrange6LineageProcessorUID, 0x6F4E6258, 0x9A3142E1, 0x8F3C5A97, 0x1D2B4E60)
+DECLARE_UID(kRetiredLagrange6LineageFactoryUID, 0x7C5F93E2, 0x4B184D7A, 0x9E6C3A2B, 0x8F1D5C44)
+
+static void caseIdentityRoundTagR40(CaseResult& c) {
+    namespace wrap = octavox::vst3wrap;
+
+    // (a) the tag itself: 'R' + digits, non-empty (the delivery stamp).
+    {
+        const char* tag = wrap::build::kBuildTag;
+        check(c, tag && tag[0] == 'R' && tag[1] != '\0',
+              "the round tag must be 'R<digits>' (the delivery stamp)");
+        bool digits = true;
+        for (const char* p = tag + 1; *p; ++p)
+            if (*p < '0' || *p > '9') digits = false;
+        check(c, digits, "the round tag must be digits after 'R'");
+        addValue(c, "round_tag", 0.0);  // tag text in the note below
+        c.note += " [round tag: ";
+        c.note += tag;
+        c.note += "]";
+    }
+
+    // (b) the display name: the base variant identity + ' ' + tag -- two
+    //     installed rounds are told apart at a glance in the host list.
+    {
+        const std::string name = wrap::kPluginName;
+        const std::string tag = wrap::build::kBuildTag;
+        check(c, name.size() > tag.size() + 1 &&
+                      name.compare(name.size() - tag.size(), tag.size(), tag) == 0,
+              "the display name must END with the round tag");
+        check(c, name[name.size() - tag.size() - 1] == ' ',
+              "the round tag must be space-separated in the display name");
+        check(c, name.find("PitchLab Harmonizer") == 0,
+              "the display name must keep the 'PitchLab Harmonizer' identity");
+    }
+
+    // (c) the bundle law: PitchLab_<Variant>_<Tag> -- no delivery round's
+    //     install ever overwrites a previous round's folder.
+    {
+        const std::string base = wrap::build::kBundleName;
+        const std::string tag = wrap::build::kBuildTag;
+        check(c, base.rfind("PitchLab_", 0) == 0,
+              "bundle base name must use the PitchLab_ prefix");
+        check(c, base.size() > tag.size() + 1 &&
+                      base.compare(base.size() - tag.size(), tag.size(), tag) == 0,
+              "the bundle base name must END with the round tag");
+        check(c, base[base.size() - tag.size() - 1] == '_',
+              "the round tag must be '_'-separated in the bundle name");
+        const std::string file = wrap::build::bundleFileName();
+        check(c, file == base + ".vst3",
+              "bundleFileName() must be kBundleName + \".vst3\"");
+    }
+
+    // (d) THE SIDE-BY-SIDE LAW: this build's processor class FUID and its
+    //     factory UID must BOTH differ from the retired R16-R39 lineage
+    //     identities -- the minted per-round identity is the ONLY thing
+    //     that makes the two rounds distinct plugins for the host. If
+    //     this gate fails after a round bump, the FUID matrix was not
+    //     re-minted: run tools/mint_round_fuids.sh <new tag> and paste.
+    {
+        check(c,
+              std::memcmp(wrap::build::OctavoxNativeProcessorUID,
+                          kRetiredLagrange6LineageProcessorUID, 16) != 0,
+              "the processor class FUID must be a ROUND-TAGGED mint "
+              "(differs from the retired lineage identity)");
+        check(c,
+              std::memcmp(wrap::build::OctavoxNativeFactoryUID,
+                          kRetiredLagrange6LineageFactoryUID, 16) != 0,
+              "the factory UID must be a ROUND-TAGGED mint (differs from "
+              "the retired lineage identity)");
+    }
+
+    // (e) the version string carries the round bump (1.2.0 -> 1.3.0 with
+    //     the versioned-build law; the 'OVR1' v5 blob is round-INDEPENDENT
+    //     -- the v5/v4/v3/v2 restore chain elsewhere in this suite already
+    //     proves blobs never carried the class identity).
+    {
+        check(c, std::strcmp(wrap::kPluginVersion, "1.3.0") == 0,
+              "the plugin version must be 1.3.0 (the R40 versioned-build "
+              "round; 49-param surface and 16.6.0 core unchanged)");
+    }
+}
+
+//==========================================================================
 // main
 //==========================================================================
 int main(int argc, char** argv) {
@@ -3188,6 +3286,7 @@ int main(int argc, char** argv) {
         {"param_state_restore_new_instance", caseParamStateRestoreNewInstance},
         {"param_defaults_reinit_cycles", caseParamDefaultsReinitCycles},
         {"identity_variant_authority_r21", caseIdentityR21},
+        {"identity_round_tag_r40", caseIdentityRoundTagR40},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

@@ -83,5 +83,12 @@ octavox-work/r26/source/build_r37_asan/
 octavox-work/r26/source/vst3/build_r37/
 octavox-work/r26/source/vst3/build_win_r37/
 octavox-work/r37/stage/
+# R40 regenerable build trees + package staging (zip tracked in public/)
+octavox-work/r26/source/build_r40/
+octavox-work/r26/source/build_r40_asan/
+octavox-work/r26/source/vst3/build_r40/
+octavox-work/r40/stage/
+# the R38 reference bundle extracted for the coexistence probe (local only)
+octavox-work/r40/r38_reference/
 # agent scratch (subagent work records)
 agent-ctx/

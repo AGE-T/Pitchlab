@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// PITCHLAB HARMONIZER -- VST3 wrapper: class identity (R16-P4b, R18-WDB, R21)
+// PITCHLAB HARMONIZER -- VST3 wrapper: class identity (R16-P4b, R18-WDB,
+// R21, R40 round-tagged identities)
 // ============================================================================
 // PROVENANCE: our own independent harmonizer implementation around the
 // octavox native DSP core. NOT a reproduction of the original Eventide
@@ -16,19 +17,23 @@
 // (octavox::vst3wrap) and the historical evidence files are deliberately
 // NOT renamed (provenance preservation; see PITCHLAB_ROUND21_FINDINGS.md).
 //
-// R18-WDB + R21 (two-axis variant matrix): every identity in this header is
-// VARIANT-CONDITIONAL and comes from the single central build configuration
-// helper octavox_build_config.h:
+// R18-WDB + R21 (two-axis variant matrix) + R40 (round-tagged identities):
+// every identity in this header is VARIANT-CONDITIONAL and ROUND-CONDITIONAL,
+// and comes from the single central build configuration helper
+// octavox_build_config.h:
 //
-//   * OctavoxNativeProcessorUID / OctavoxNativeFactoryUID -- per-variant
-//     FUIDs (see the full compatibility matrix in octavox_build_config.h:
-//     the Lagrange6-Decimated and ObsKernel6-Decimated "Balanced" variants
-//     keep their R16-R20 lineage FUIDs; the new Lagrange6-Hybrid variant
-//     carries a freshly minted deterministic identity).
-//   * kPluginName -- the per-variant display name ("PitchLab Harmonizer
-//     Lagrange6 Balanced" / "... Lagrange6 Hybrid" / "... ObsKernel6
-//     Balanced") which makes the interpolation AND detector choice obvious
-//     in any host's plug-in list.
+//   * OctavoxNativeProcessorUID / OctavoxNativeFactoryUID -- per-variant,
+//     per-round FUIDs (minted deterministically for EVERY delivery round
+//     per the R40 law -- see the mint record in octavox_build_config.h and
+//     tools/mint_round_fuids.sh; the R16-R39 lineage identities are retired
+//     with the installed older builds, whose sessions keep loading them).
+//     THE SIDE-BY-SIDE LAW: hosts key a plugin by its class FUID, never by
+//     its bundle folder or display name -- two rounds coexist as separate
+//     plugins ONLY because their class identities differ.
+//   * kPluginName -- the per-variant display name carrying the round tag
+//     ("PitchLab Harmonizer Lagrange6 Balanced R40" / "... Lagrange6 Hybrid
+//     R40" / "... ObsKernel6 Balanced R40"): the interpolation + detector
+//     choice AND the delivery round are obvious in any host's plug-in list.
 //
 // The names of the symbols are UNCHANGED (all consumers -- factory.cpp,
 // the wrapper tests, the integration harness -- keep compiling against
@@ -44,18 +49,20 @@
 namespace octavox {
 namespace vst3wrap {
 
-// Per-variant FUIDs, declared in octavox_build_config.h (the full matrix
-// with compatibility implications is documented there and in
+// Per-variant, per-round FUIDs, declared in octavox_build_config.h (the
+// full matrix with compatibility implications is documented there and in
 // PITCHLAB_ROUND21_FINDINGS.md "Identity changes"):
-//   LAGRANGE6+DECIMATED ("Balanced"): processor {6F4E6258-9A31-42E1-8F3C-5A971D2B4E60}
-//                                    factory   {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44}
-//                                    (R16-R20 lineage identity, PRESERVED)
-//   LAGRANGE6+HYBRID:    processor {BD4A5DDF-24B1-2C39-DD2B-7F74A7A867CB}
-//                                    factory   {5062BAD4-A7A0-F34E-B3A8-1E2EA53A5619}
-//                                    (R21 deterministic mint)
-//   OBSKERNEL6+DECIMATED ("Balanced"): processor {E3E7FA70-6A38-0D35-B05F-64B91F1E2689}
-//                                    factory   {3D4CDBC6-ACAC-BB09-077F-D5B80BD2F550}
-//                                    (R18-R20 identity, PRESERVED)
+//   LAGRANGE6+DECIMATED ("Balanced"): processor {2463B082-0D3A-BAAD-5CB5-B374A4A5F9BE}
+//                                    factory   {C4577231-FB3D-EB97-118C-9C5C0563CC7C}
+//                                    (R40 round-tagged mint; the R16-R39 lineage
+//                                     {6F4E6258-...}/{7C5F93E2-...} RETIRED)
+//   LAGRANGE6+HYBRID:    processor {C83AAFE4-B22D-D6F3-A58A-D3A49A28D010}
+//                                    factory   {59F06D2C-7865-3E19-1264-5F849B41A73F}
+//                                    (R40 round-tagged mint; the R21 mint RETIRED)
+//   OBSKERNEL6+DECIMATED ("Balanced"): processor {463DFFF7-1E95-1A24-CB01-0934F8BDB2DD}
+//                                    factory   {1FB51E67-F87A-A310-E7FD-813D98AC8694}
+//                                    (R40 round-tagged mint; the R18-R39 identity
+//                                     {E3E7FA70-...}/{3D4CDBC6-...} RETIRED)
 // (DECLARE_UID form: constexpr TUID, usable by the constexpr module factory
 // and directly as an FIDString by hosts/tests.)
 using build::OctavoxNativeProcessorUID;
@@ -70,11 +77,13 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.2.0";  // R21: the 16.1.0 core with
-// the PitchLab product identity (three-variant detector matrix); the class
-// identities of the two "Balanced" variants are UNCHANGED from 1.0.0/1.1.0
-// -- state blobs remain compatible ('OVR1' v1 restores with the build's
-// compile-time detector/interpolation selections, which are authoritative).
+constexpr const char* kPluginVersion = "1.3.0";  // R40: the versioned-build
+// round -- every delivery carries its round tag in the names and its own
+// minted class identity (side-by-side A/B in the host); the 16.6.0 DSP core
+// and the 49-parameter surface are UNCHANGED from the R38/R39 builds. State
+// blobs remain compatible across every round ('OVR1' v5 restores with the
+// build's compile-time detector/interpolation selections, which stay
+// authoritative -- the blob is round-INDEPENDENT).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap

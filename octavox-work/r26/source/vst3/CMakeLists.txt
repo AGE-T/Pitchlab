@@ -74,6 +74,20 @@ set(OCTAVOX_VST3_VARIANT_DEF
 # The bundle name mirrors build::kBundleName in octavox_build_config.h
 # (the header is the single identity authority; a mismatch fails the
 # module-integration tests, which locate the bundle via the header).
+#
+# R40 (the round-tag law): the DELIVERY ROUND TAG is parsed out of the same
+# header (#define OCTAVOX_BUILD_TAG_STR) so the CMake bundle directory name
+# can never drift from build::kBundleName -- every delivery round's bundle
+# is PitchLab_<Variant>_<RoundTag>.vst3 and never overwrites a previous
+# round's folder.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/octavox_build_config.h" _octavox_bc_hdr)
+string(REGEX MATCH "#define[ \t]+OCTAVOX_BUILD_TAG_STR[ \t]+\"([^\"]+)\""
+    _octavox_tag_match "${_octavox_bc_hdr}")
+if(NOT CMAKE_MATCH_1)
+    message(FATAL_ERROR "octavox_build_config.h: OCTAVOX_BUILD_TAG_STR not "
+        "found -- the R40 round-tag identity law requires it")
+endif()
+set(OCTAVOX_VST3_BUILD_TAG "${CMAKE_MATCH_1}")
 # NOTE: display-case mapping back from the validated uppercase selection.
 string(TOUPPER "${OCTAVOX_VST3_DETECTOR}" _det_upper)
 set(_interp_disp "Lagrange6")
@@ -88,14 +102,14 @@ if(_det_upper STREQUAL "FULLRATE")
 elseif(_det_upper STREQUAL "DECIMATED")
     set(_det_disp "")
 endif()
-set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}_${_det_disp}")
+set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}_${_det_disp}_${OCTAVOX_VST3_BUILD_TAG}")
 if(_det_upper STREQUAL "DECIMATED" AND (OCTAVOX_VST3_INTERPOLATION STREQUAL "LAGRANGE6" OR
                                           OCTAVOX_VST3_INTERPOLATION STREQUAL "OBSKERNEL6"))
     # the two recommended "Balanced" variants use the short suffix
-    set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}_Balanced")
+    set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}_Balanced_${OCTAVOX_VST3_BUILD_TAG}")
 elseif(_det_upper STREQUAL "DECIMATED")
     # LAGRANGE6Q auxiliary keeps its historical short name
-    set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}")
+    set(OCTAVOX_VST3_BUNDLE_NAME "PitchLab_${_interp_disp}_${OCTAVOX_VST3_BUILD_TAG}")
 endif()
 message(STATUS "OCTAVOX VST3 build variant: ${OCTAVOX_VST3_INTERPOLATION} + "
                "${OCTAVOX_VST3_DETECTOR} "
@@ -236,7 +250,8 @@ if(MINGW)
 endif()
 
 # ---------------------------------------------------------------------------
-# The plug-in module (bundle name per VARIANT: PitchLab_<Variant>.vst3)
+# The plug-in module (bundle name per VARIANT + ROUND:
+# PitchLab_<Variant>_<RoundTag>.vst3 -- the R40 versioned-build law)
 # ---------------------------------------------------------------------------
 smtg_add_vst3plugin(octavoxnative
     PACKAGE_NAME "${OCTAVOX_VST3_BUNDLE_NAME}"
@@ -368,6 +383,38 @@ if(NOT MSVC)  # R17-P2: -Wall/-Wextra are GCC/Clang options
     target_compile_options(octavox_dual_nulltest PRIVATE -Wall -Wextra)
 endif()
 add_dependencies(octavox_dual_nulltest octavoxnative)
+
+# ---------------------------------------------------------------------------
+# R40: the ROUND-TAGGED COEXISTENCE PROBE.  Loads the previous delivery
+# round's bundle (the retired lineage identity) and THIS round's bundle
+# (the round-tagged mint) SIMULTANEOUSLY in one process -- the versioned-
+# build law's crown proof: distinct class FUIDs, distinct names, identical
+# 49-parameter surface, BIT-IDENTICAL audio (the round changed identity,
+# not sound) and BYTE-IDENTICAL, cross-restorable state blobs.  Like the
+# dual nulltest it is deliberately NOT variant-compiled (both expected
+# class identities are hardcoded in the source).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r40_coexistence
+    octavox_r40_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r40_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r40_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r40_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r40_coexistence PRIVATE sdk sdk_hosting)
+target_include_directories(octavox_r40_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r40_coexistence PRIVATE -Wall -Wextra)
+endif()
+add_dependencies(octavox_r40_coexistence octavoxnative)
 
 # ---------------------------------------------------------------------------
 # R33: the minimal-editor logic + renderer test suite (platform-free model

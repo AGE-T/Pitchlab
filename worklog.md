@@ -1654,3 +1654,107 @@ run 47406481322 GREEN end-to-end -- linux-core (the 147-case suite, Release +
 ASan/UBSan, 222 s), linux-vst3 (build + wrapper 22 + module 19 + UI 13 +
 validator 47, 97 s), windows-vst3 (the Zig cross-build + the machine-code
 gates, 162 s; the shim verifiably planted on moduleinfotool.exe).
+
+## Round 40 — THE VERSIONED-NAMES ROUND: the round-tagged plugin identity
+(core 16.6.0 UNCHANGED, plugin identity 1.3.0)
+
+**The user request:** „PitchLab_Lagrange6_Balanced.vst3 - szeretném, ha bevezetnénk
+egy vst verziózást a névbe. A probléma az, hogy mindig felül kell írjam a régit és
+a vst sem jelenik meg ugyanazzal a névvel, nem tudom őket összehasonlítani."
+
+**Sandbox state**: ANOTHER reset at round start, the worst yet: the local git was
+UNBORN (HEAD on a branch with no commits), the index stale at an R25-era state, and
+the object store DAMAGED (git reset failed on a missing object; fetch re-downloaded
+refs but not the lost objects). Recovery: a fresh single-branch clone's .git swapped
+in place (worktree untouched), the index reset onto the tip 331fc5b (the R39
+closure) -- the worktree identical in CONTENT (the 681 status entries are the known
+attrib mode-flips of the sandbox restore, all on pre-existing artifacts; the r26
+source tree was already clean). Toolchain: cmake 4.5.1 + ninja via pip, the pinned
+VST3 SDK re-fetched + SHA-verified (the empty leftover vst3sdk/ dir had to be
+removed first; the backgrounded fetch was reaper-killed mid-run once -- rerun in
+the foreground), Xvfb/zip present, g++ 14.2.0 (the verified environment's compiler).
+The Windows PE twin could NOT be rebuilt locally (no Zig toolchain, same as R38) --
+CI builds and machine-code-verifies it on every push.
+
+**The root cause, made precise.** All three named symptoms trace to ONE root: the
+plugin's VST3 identity was round-INDEPENDENT. Every delivery R31..R39 shipped the
+same bundle folder (each new round's install OVERWROTE the previous -- the manual
+copies the user had to keep), the same factory display name (the host's plug-in
+list cannot tell two rounds apart), and the same processor CLASS FUID
+{6F4E6258-9A31-42E1-8F3C-5A971D2B4E60} -- the value hosts actually key a plug-in
+by. Two modules sharing one class FUID can never coexist as two plug-ins (the scan
+conflict silently resolves to one), which is exactly why renaming the old bundle's
+folder never produced a second entry: „a vst sem jelenik meg ugyanazzal a névvel".
+
+**The law (all in the wrapper's identity layer; the DSP core tree untouched).**
+Every delivery round is now part of the identity, stamped from ONE place --
+`#define OCTAVOX_BUILD_TAG_STR "R40"` in vst3/octavox_build_config.h (the single
+identity authority; CMake PARSES the tag out of the header for the bundle
+directory name, so the two can never drift): (1) the display name carries the tag
+("PitchLab Harmonizer Lagrange6 Balanced R40"); (2) the bundle base name carries
+it (PitchLab_Lagrange6_Balanced_R40.vst3 -- no round ever overwrites a previous
+one's folder); (3) the class FUIDs are MINTED PER ROUND -- tools/
+mint_round_fuids.sh deterministically derives the processor + factory FUIDs of
+ALL NINE build variants as the first 16 bytes of sha256 of a round-parameterized
+namespace (the exact R21 Hybrid mint convention, whose namespace was reproduced
+byte-exactly BEFORE the law was written: bd4a5ddf24b12c39dd2b7f74a7a867cb). This
+round's shipped identity: processor {2463B082-0D3A-BAAD-5CB5-B374A4A5F9BE},
+factory {C4577231-FB3D-EB97-118C-9C5C0563CC7C}; kPluginVersion 1.2.0 -> 1.3.0.
+Compatibility record: the R16-R39 lineage FUIDs are RETIRED with the installed
+older builds (their sessions keep loading them by FUID; deleting an old round
+removes only the inserts referencing it -- the intended price of side-by-side);
+the 'OVR1' v5 state blob is round-INDEPENDENT; the LAGRANGE6Q auxiliary stops
+SHARING the Lagrange6-Balanced class FUID (a latent coexistence conflict of its
+own, closed by the same law). The dual-nulltest's hardcoded class constants
+re-minted for R40.
+
+**The proof (vst3/octavox_r40_coexistence.cpp -- the crown evidence).** The two
+REAL shipped bundles -- the delivered R38 zip's PitchLab_Lagrange6_Balanced.vst3
+and this round's R40 build -- loaded SIMULTANEOUSLY into one process (two real
+dlopens; exactly the situation in a host with both rounds installed): both
+factories answer with their OWN class (2463B082... vs 6F4E6258...), the names
+differ EXACTLY by the round tag, the 50-parameter surface is identical, the
+lockstep audio (pitch -5 st, all-wet, 3 s) is BIT-IDENTICAL (144000/144000
+samples -- the round changed the identity, not the sound), the two state blobs
+are BYTE-IDENTICAL ('OVR1' v5, 552 bytes), and the old round's blob restored
+into BOTH engines drives them BIT-IDENTICALLY (old sessions carry into the new
+round). TWO probe-expectation bugs were found and fixed during the round (the
+probe's own, never the plugin's): a wrong hardcoded param count (49 -> the real
+50, ids 0..49) and an apples-to-oranges post-restore comparison (setState while
+ACTIVE is the documented full engine re-prepare -- the fair law restores the
+same blob into BOTH instances).
+
+**The gates.** Wrapper suite 22 -> 23: identity_round_tag_r40 pins the law five
+ways (the tag 'R<digits>'; the display name ends with the space-separated tag and
+keeps the PitchLab Harmonizer identity; the bundle law PitchLab_<Variant>_<Tag>.
+vst3; THE SIDE-BY-SIDE LAW -- both FUIDs differ from the retired lineage values
+pinned by value in the test, so a future round that forgets to re-mint FAILS; the
+version string). UI golden frame re-pinned 0x6ea5817f05d2f2a9 ->
+0x9574cf7dcb479c22 (DELIBERATE identity change, documented): the editor header's
+variant label gained " R40" and the test now takes it from build::
+kPluginDisplayName directly (no hardcoded copy left). The CMake <-> header
+bundle-name parity stays enforced by the module-integration tests (they locate
+the bundle THROUGH the header).
+
+**The full matrix (all green; octavox-work/r40/evidence/):** core **147/147
+Release (26.2 s) AND 147/147 ASan/UBSan (143.3 s)** -- every pinned number
+UNCHANGED (the four r15 hashes, all r35-r38 gates). Wrapper **23/23**; module
+integration **19/19** on the shipped .so (real dlopen + factory + interface
+contract); UI **13/13** under Xvfb; Steinberg validator **47/47**; the
+coexistence probe **ALL LAWS HOLD**; Linux machine-code record ymm=230 vfmadd=11
+cpuid=13 xgetbv=1 X11=1 (identical counts to the R35-R38 twins); moduleinfo.json
+carries the full round-tagged identity (Name/CID/Version 1.3.0).
+
+**Web round bump:** the page header/badges -> 40. kör, the R40 report is the new
+page H1 (the R38 demoted), the R40 delivery card first (with the A/B workflow
+guide), the meta table gained the koegzisztencia entry, layout.tsx metadata.
+Browser-verified (agent-browser, headless): title/header/badge, card order, the
+zip URL serving 200 with 267778 bytes byte-exact, NO horizontal overflow at
+390 px and 1280 px, zero page errors (only the pre-existing R37-documented
+dev-mode key warning), screenshots saved (browser_mobile/desktop.png).
+
+**Delivery:** public/PitchLab_R40_VersionedNames_VST3.zip (267 778 bytes; 24
+files: the Linux PitchLab_Lagrange6_Balanced_R40.vst3 bundle, README, the R40
+report, the full verification logs incl. the coexistence probe's output + source,
+the editor screenshots) + the .sha256 sidecar
+(df702c33998a534bae906666d6dcd1bc58b096a4188b55f6699e39302ff5fb74).
