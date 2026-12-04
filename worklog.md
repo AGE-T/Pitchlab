@@ -1758,3 +1758,12 @@ files: the Linux PitchLab_Lagrange6_Balanced_R40.vst3 bundle, README, the R40
 report, the full verification logs incl. the coexistence probe's output + source,
 the editor screenshots) + the .sha256 sidecar
 (df702c33998a534bae906666d6dcd1bc58b096a4188b55f6699e39302ff5fb74).
+
+**Push**: COMPLETED as 632ef5b (40 files, +3121/-143; the R40 delivery on
+r31-telemetry-demo). CI run 47443300574 GREEN end-to-end: linux-core (the
+147-case suite, Release + ASan/UBSan, 225 s -- the corrected R40 job label
+live), linux-vst3 (build + wrapper 23 + module 19 + UI 13 under Xvfb +
+validator 47 + the machine-code record, 121 s), windows-vst3 (the Zig 0.13.0
+cross-build + the machine-code gates + the moduleinfo twin byte-identity,
+200 s -- the Windows PE32+ twin the sandbox could not rebuild, built AND
+machine-code-verified by CI with the round-tagged identity).
