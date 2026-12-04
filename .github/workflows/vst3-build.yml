@@ -5,7 +5,7 @@
 # (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
-#   linux-core    the DSP core suite (R37: 143 cases), Release AND ASan/UBSan
+#   linux-core    the DSP core suite (R38: 147 cases), Release AND ASan/UBSan
 #                 (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
@@ -74,10 +74,10 @@ env:
 
 jobs:
   # --------------------------------------------------------------------------
-  # The DSP core: the case suite (R37: 143), Release + ASan/UBSan legs
+  # The DSP core: the case suite (R38: 147), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (R37, 143 cases; Release + ASan/UBSan)"
+    name: "Linux DSP core - the case suite (R38, 147 cases; Release + ASan/UBSan)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
