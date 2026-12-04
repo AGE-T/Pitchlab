@@ -1639,3 +1639,18 @@ demo output, the trajectory CSV, the verification record). No core change,
 no wrapper change, no test-suite change -- the 147/147 core suite, the
 22/19/13/47 wrapper/module/UI/validator matrix and every pinned hash are
 untouched (the demo links the same sources).
+
+**Push**: COMPLETED as ebe5bb7 (10 files, 9A+1M: the demo source, the r39
+evidence set, the five public/pitchlab-solo-demo WAVs, the worklog) followed
+by the CI fix dfd6287. The first CI run 47405176196 hit a LATENT FLAKE in the
+windows-vst3 job (not a source regression -- the identical tree was green on
+run 47396940339 three hours earlier): the moduleinfotool host-shim plant used
+`find -name 'moduleinfotool*' | head -1`, a readdir-order lottery that matched
+moduleinfotool.PDB first this time, so the shim landed on the pdb and the real
+PE32+ ran at the bundle link ("Exec format error"; the flake existed since
+R32-W). The fix commits the deterministic plant (the exact path the POST_BUILD
+invokes, <build>/bin/moduleinfotool.exe, with .pdb-excluding fallbacks); its
+run 47406481322 GREEN end-to-end -- linux-core (the 147-case suite, Release +
+ASan/UBSan, 222 s), linux-vst3 (build + wrapper 22 + module 19 + UI 13 +
+validator 47, 97 s), windows-vst3 (the Zig cross-build + the machine-code
+gates, 162 s; the shim verifiably planted on moduleinfotool.exe).
