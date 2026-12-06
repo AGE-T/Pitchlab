@@ -497,6 +497,27 @@ struct Config {
     /// voices entered at full amplitude while the normalisation had not
     /// yet ramped).
     double voice_fade_seconds = 0.012;
+    /// R45: the cold-start read-validity gate (default ON). An ENGAGED
+    /// (shifted, e > 0) voice's dual taps read the ring at delays up to
+    /// base + S (the deepest WEIGHTED tap; the B tap at base + 2S carries
+    /// ~0 weight at that phase extreme). During the first base + S samples
+    /// of a stream the taps sweep through the not-yet-pushed (zero-filled)
+    /// region and the voice's output pops in and out -- measured on the
+    /// R44 choir (the +12 st singer, gain 0.80): silent to 40 ms, a thin
+    /// blip, a 14 ms GAP, then an UNRAMPED 0.06-amplitude restart at
+    /// 88 ms -- the "pattogas" (crackle) burst the user reported at every
+    /// transport start. The gate holds the voice's effective gain target
+    /// at 0 until the stream is deep enough for every weighted read, then
+    /// the standard gain ramp (gain_ramp_seconds) fades the voice in:
+    /// click-free BY CONSTRUCTION. The voice's DSP state (phase, spacing,
+    /// wraps) is untouched -- once the fade completes, the gated engine is
+    /// BIT-IDENTICAL to the ungated one (core-pinned by r45). PARKED
+    /// unity voices (e == 0) are EXEMPT: their integer park read is pure
+    /// latency (the delayed input onset is legitimate, matching the dry
+    /// path), and the default surface (all-unity) is therefore
+    /// bit-unchanged. false = the legacy law (the pre-R45 cold start,
+    /// gap and pop included -- the frozen reference-hash configuration).
+    bool cold_start_gate = true;
     /// Geometric glide multiplier per sample (reference parity: 0.9995).
     static constexpr double kGlideMult = 0.9995;
 };

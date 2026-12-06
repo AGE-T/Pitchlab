@@ -136,6 +136,11 @@ public:
     }
     bool gestureActive() const { return gesture_.active; }
     uint32_t gestureParam() const { return gesture_.param; }
+    /// R45: the live factory-preset index (-1 = "Custom" -- the surface
+    /// matches no factory program). Refreshed by tick() (the matcher
+    /// compares EVERY parameter against each program's default+edits
+    /// surface, so host-side preset loads resolve to the name too).
+    int presetIndex() const { return presetIndex_; }
 
     /// The fixed view size (identical on every platform). R35: the height
     /// grew 416 -> 520 for the Low End panel. R42: the height grew
@@ -143,8 +148,13 @@ public:
     /// for the CHORD panel's second row (the dynamic layer's MOTION /
     /// DRIFT / PAN fields -- the deliberate golden-frame re-pin of R43;
     /// every panel below the CHORD panel shifted down by 32 px).
+    /// R45: the height grew 656 -> 688 for the PRESET strip (the user's
+    /// "Preset kezelést sehol nem látom" -- factory preset handling
+    /// VISIBLE in the editor: prev/next + the live name display; every
+    /// panel below the header shifted down by 32 px -- the golden-frame
+    /// re-pin of the round).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 656;
+    static constexpr int kHeight = 688;
 
 private:
     struct Rect {
@@ -164,12 +174,19 @@ private:
 
     /// Interactive control kinds (hit-test result).
     enum class Ctl { Miss, SliderAbs, ValueRel, StepMinus, StepPlus, Toggle,
-                     ChordRandom };  ///< R42: the R button (seed step +
-                                     ///<  switch-to-Random -- one gesture,
-                                     ///<  two parameter edits)
+                     ChordRandom,   ///< R42: the R button (seed step +
+                                    ///<  switch-to-Random -- one gesture,
+                                    ///<  two parameter edits)
+                     PresetPrev,    ///< R45: the PRESET strip's [<] button
+                     PresetNext };  ///< R45: the PRESET strip's [>] button
 
     void beginGestureAt(uint32_t param, bool relative, const Rect& map, int x,
                         int y);
+    /// R45: apply factory preset `index` (the whole program: one
+    /// host-legal begin/perform/end triplet per parameter it edits).
+    void applyFactoryPresetByIndex(int index);
+    /// R45: the live surface's factory-preset match (-1 = Custom).
+    int matchFactoryPreset() const;
     void applyPlain(uint32_t param, double plain);  ///< set+perform (quantized)
     void discreteEdit(uint32_t param, double plain);
     Ctl hitTest(int x, int y, uint32_t* paramOut, Rect* mapOut) const;
@@ -190,6 +207,8 @@ private:
     int64_t lastClickNs_ = 0;
     int lastClickX_ = 0, lastClickY_ = 0;
     uint32_t lastClickParam_ = 0xFFFFFFFFu;
+    // R45: the live factory-preset index (-1 = Custom)
+    int presetIndex_ = -1;
 };
 
 //==========================================================================

@@ -524,7 +524,17 @@ ChordRecipe chordRecipe(int mode, uint32_t seed) {
     r.nActive = nActive;
     r.windowCenter = 24.0;  // the R43 window law [0, 48)
     for (int i = 0; i < kRecipeVoices; ++i) {
-        r.semi[i] = p->semi[i];
+        // R45 FIX (found by the round's own ASan pass): the inactive
+        // slots carry the identity semitone 0 -- NOT p->semi[i]. The
+        // Bell table is 12 rows (kBellSemi[12]) and reading it to 16
+        // walked 4 doubles past the end (ASan: global-buffer-overflow at
+        // chord.cpp's spectral fill; the garbage landed on gain-0 slots
+        // -- inaudible but NONDETERMINISTIC across builds, a determinism
+        // hazard the R44 evidence missed: its ASan record predated the
+        // spectral-carrier rewrite). The 0-fill matches the R42
+        // no-stale-state doctrine (a switch between presets of different
+        // widths can never leave a carrier behind).
+        r.semi[i] = (i < nActive) ? p->semi[i] : 0.0;
         r.gain[i] = (i < nActive) ? gain[i] : 0.0;
         r.delayMs[i] = 0.0;  // the R42/R43 placement, bit-exact
         // The R43 stage grid: the EXACT expression panGains(v, 16, pan)

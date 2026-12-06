@@ -1,3 +1,52 @@
+// R45 (current round): THE COLD-START GATE + THE PRESET STRIP — the user's
+// two reports of the round answered with measured root causes: (1)
+// "Valami pattogás hallható most a -24 félhangos hangban. Nem a cpu limit
+// okozza, valamit eltörtünk a feldolgozásban." — an A/B probe on the REAL
+// R43/R44 bundles (params pushed ONCE at block 0, DAW-realistic) localized
+// the crackle to the CHOIR presets (Deep Powerchord: R44 17-19 spikes vs
+// R43 0, block-size independent, all in the first 180 ms; the sub/duck
+// exonerated by bisection; the spectral modes bit-identical) — a LATENT
+// engine defect since R15: an engaged voice's dual taps read the ring up
+// to base+2S deep (the B tap at base+frac*S+S is a WEIGHTED read
+// mid-phase) and during the cold window sweep the unpushed zero region:
+// gap, blip, UNRAMPED restart (the +12 st singer: silent to 40 ms, blip,
+// 14 ms gap, a 0.06-amplitude restart at 88 ms; the spikes scale with the
+// shift: +48 st -> 44; the R42/R43 ladders carried them below audibility
+// at 1/n gains — R44's loud high section made them audible). THE FIX:
+// Config::cold_start_gate (default ON) — a per-sample output factor (0 =
+// held, 1 = open; x*1.0 BIT-NEUTRAL) holding an engaged voice silent
+// until stream_pos covers max(base, base_old) + 2*max(S, grain) + 64,
+// then the 15 ms gain ramp opens it; parked unity voices are EXEMPT (the
+// default surface bit-identical, 0/144000 on the real bundles); past the
+// window every render is BIT-IDENTICAL to the ungated law (the gate never
+// touches the voice state); the bound is recomputed PER SAMPLE (block
+// invariance + single-giant-call offline renders both hold — two wrong
+// first designs caught by the suite). (2) "Preset kezelést sehol nem
+// látom." — the PRESET STRIP in the editor (784x656 -> 784x688, every
+// panel +32 px, the golden frame re-pinned 0x8cd815cdec01781e ->
+// 0x01c048f2373dbc2d): [<] NAME [>] stepping the 28 factory programs from
+// ONE shared table (octavox_presets.h — the .vstpreset pack writer and
+// the UI consume the same rows; the 28 payloads byte-identical to the
+// R44 delivery, measured), the live name resolving from the WHOLE
+// parameter surface (a host-side preset load names itself; any hand edit
+// drops to "Custom"). The round's own ASan pass also caught the BellCloud
+// recipe's out-of-bounds read (kBellSemi[12] read to 16 slots — gain-0
+// slots, inaudible but nondeterministic across builds; the R44 ASan
+// evidence predated the spectral-carrier rewrite): the inactive slots now
+// carry the identity semitone 0. Core 16.9.0 -> 16.10.0, identity 1.7.0
+// -> 1.8.0, R45 FUIDs minted ({C83D5D7A-...}); the 4 r15 legacy reference
+// hashes UNCHANGED (the legacy config pins the pre-R45 cold-start law),
+// the 2 r19-default shifted-config hashes re-pinned (the documented
+// cause). Matrix: core 172/172 Release AND ASan/UBSan (the new
+// r45_cold_start_gate case: the crackle law, the steady-state
+// bit-identity, the unity exemption, the mid-stream neutrality, the
+// gate-opens law), wrapper 31/31, module 19/19, UI 14/14 (the new
+// preset_strip case), validator 47/47, dual-nulltest PASS, coexistence
+// R44 vs R45 ALL LAWS HOLD (the crackle 19 -> 2; the spectral modes
+// bit-identical past the window; the default lockstep 0/144000). CPU: the
+// choir tick 28.60x realtime (the gate ~0.7%). Delivery:
+// PitchLab_R45_ColdStartGate_VST3.zip.
+
 // R44 (current round): THE CHOIR VOICING — the chord system re-voiced as a
 // CHOIR on the user's own laws ("Chord rendszerünket finomjtani kellene.
 // Nem lenne szabad hagyni, hogy a hangok -24+24 félhang felé menjenek...
@@ -494,6 +543,9 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R45_REPORT =
+  "/home/z/my-project/OCTAVOX_R45_COLD_START_GATE.md";
+const R45_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R45_COLD_START_GATE.md");
 const R44_REPORT =
   "/home/z/my-project/OCTAVOX_R44_CHOIR_VOICING.md";
 const R44_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R44_CHOIR_VOICING.md");
@@ -572,7 +624,10 @@ const ROUND23_ALT =
   "/home/z/my-project/octavox-work/r23/docs/PITCHLAB_R23_DECISION_RECORD.md";
 const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 
-// R44: the choir-voicing round build (the current delivery: Linux; the
+// R45: the cold-start-gate round build (the current delivery: Linux; the
+// Windows twin built by CI on the push).
+const R45_DEMO_ZIP = "PitchLab_R45_ColdStartGate_VST3.zip";
+// R44: the choir-voicing round build (the previous delivery: Linux; the
 // Windows twin built by CI on the push).
 const R44_DEMO_ZIP = "PitchLab_R44_ChoirVoicing_VST3.zip";
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
@@ -625,6 +680,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r45Report = readFirstExisting([R45_REPORT, R45_REPORT_LOCAL]);
   const r44Report = readFirstExisting([R44_REPORT, R44_REPORT_LOCAL]);
   const r43Report = readFirstExisting([R43_REPORT, R43_REPORT_LOCAL]);
   const r43wReport = readFirstExisting([R43W_REPORT, R43W_REPORT_LOCAL]);
@@ -657,8 +713,15 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r45Report)
+    parts.push(r45Report.trim()); // R45 first (current round) — keeps the page H1
   if (r44Report)
-    parts.push(r44Report.trim()); // R44 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r44Report
+          .replace(/^# /m, "## ") // demote the R44 H1 (the R45 keeps the page H1)
+          .trim(),
+    );
   if (r43Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -827,7 +890,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;
@@ -855,7 +918,7 @@ export default function Home() {
     <ReportViewer
       markdown={markdown}
       delivery={delivery}
-      audition={<LowEndAudition />}
+      audition={<LowEndAudition key="audition" />}
     />
   );
 }

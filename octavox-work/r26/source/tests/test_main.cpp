@@ -568,7 +568,8 @@ static const CaseMeta kAllCases[] = {
     {"r44_choir_engine_delay", "r44", "unit"},
     {"r44_choir_engine_stereo", "r44", "unit"},
     {"r44_choir_application_bitexact", "r44", "unit"},
-// total: 171 cases, long: 25, unit: 146
+    {"r45_cold_start_gate", "r45", "unit"},
+// total: 172 cases, long: 25, unit: 147
 };
 
 static const int kAllCaseCount =
@@ -581,7 +582,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r24",           "r26",       "r34",
                                   "r35",           "r36",       "r37",
                                   "r38",           "r41",      "r42",
-                                  "r43",           "r44"};
+                                  "r43",           "r44",      "r45"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -1576,6 +1577,7 @@ void casesStability(std::vector<CaseResult>& R) {
         CaseResult c{"impulse_latency"};
         Config cfg;
         cfg.ratio = semitoneRatio(400.0);
+        cfg.cold_start_gate = false;  // R45: the legacy contact bounds
         const auto in = gen::impulse(sr);
         const auto out = run(cfg, in);
         int first = -1;
@@ -1588,6 +1590,22 @@ void casesStability(std::vector<CaseResult>& R) {
         addValue(c, "nominal_latency", cfg.base_delay + cfg.grain * 0.5);
         check(c, first >= 250, "responds before base_delay");
         check(c, first <= 256 + 32 + 4400, "responds too late");
+        // R45: with the gate ON (the modern default) the output is exactly
+        // zero before the gate bound -- the read geometry itself is
+        // UNCHANGED (the gate-off pins above prove it).
+        {
+            Config g = cfg;
+            g.cold_start_gate = true;
+            const auto outG = run(g, in);
+            double preG = 0.0;
+            const int bound = (int)(g.base_delay + 2.0 * g.grain + 64.0);
+            for (int k = 0; k < (int)outG.size() && k < bound; ++k)
+                preG = std::max(preG, std::abs((double)outG[k]));
+            addValue(c, "r45_gate_bound", (double)bound);
+            addValue(c, "r45_gate_pre_bound_max_abs", preG);
+            check(c, preG == 0.0,
+                  "R45: non-zero output before the gate bound");
+        }
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
@@ -1804,6 +1822,12 @@ void casesR13(std::vector<CaseResult>& R) {
     // ---- cold start, SHIFTED: first non-zero exactly at the analytic ----
     // contact point, exactly zero before it, the analytic value at k0, and
     // block sizes 1/64/512 agree bit-exactly.
+    // [R45: the analytic-contact pins now run with cold_start_gate = false
+    // -- they pin the READ GEOMETRY (where the taps first touch the
+    // impulse), which the gate does not alter. The DEFAULT config's own
+    // cold-start law is pinned separately below: the gate holds the voice
+    // silent until the taps can read valid history (the R44 choir crackle
+    // fix), so the first non-zero moves to the gate bound.]
     auto coldStartShift = [&](const char* name, int nv, double ratio) {
         if (!harnSelected(name)) return;  // R16-P2 selection (no gate touched)
         CaseResult c{name};
@@ -1811,6 +1835,7 @@ void casesR13(std::vector<CaseResult>& R) {
         cfg.ratio = ratio;
         cfg.voices = nv;
         cfg.spread = false;  // every voice at the same shifted ratio
+        cfg.cold_start_gate = false;  // R45: the read-geometry pins
         const Law law{cfg.base_delay, cfg.grain, ratio, nv};
         const auto in = gen::impulse(8192);
         const int k0 = law.contact(0);
@@ -1881,6 +1906,47 @@ void casesR13(std::vector<CaseResult>& R) {
         check(c, worstVal <= 1e-9,
               "value at k0 differs from the analytic re-derivation");
         check(c, worstCross == 0.0, "block size changed the cold-start output");
+        // -- R45: the DEFAULT config's cold-start gate law -----------------
+        // With the gate ON (the modern default) the voice is held silent
+        // until its taps can read valid history. On an IMPULSE (a single
+        // ring sample) the taps' post-gate sweep may legitimately whiff
+        // past the impulse until their next wrap-around contact -- the
+        // pinned laws here are: EXACTLY zero output before the gate bound
+        // (the old law's contact blip at k0 is GONE -- that blip WAS the
+        // crackle), and block-size invariance (the bound is recomputed
+        // per sample). The gate-off analytic pins above carry the read
+        // geometry; the r45_cold_start_gate case pins the gate's opening
+        // on a CONTINUOUS signal (the choir reproduction).
+        {
+            Config g = cfg;
+            g.cold_start_gate = true;
+            const int blocksG[3] = {1, 64, 512};
+            std::vector<float> refG;
+            double worstCrossG = 0.0;
+            double preG = 0.0;
+            const long bound =
+                (long)(g.base_delay + 2.0 * g.grain + 64.0);
+            for (int b : blocksG) {
+                const auto out = runBlocked(g, in, b);
+                for (int k = 0; k < (int)out.size() && k < bound; ++k)
+                    preG = std::max(preG, std::abs((double)out[k]));
+                if (refG.empty()) {
+                    refG = out;
+                } else {
+                    for (int k = 0; k < (int)out.size(); ++k)
+                        worstCrossG = std::max(
+                            worstCrossG,
+                            std::abs((double)out[k] - (double)refG[k]));
+                }
+            }
+            addValue(c, "r45_gate_bound", (double)bound);
+            addValue(c, "r45_gate_pre_bound_max_abs", preG);
+            check(c, preG == 0.0,
+                  "R45: non-zero output before the gate bound (the cold "
+                  "-start contact blip survived the gate)");
+            check(c, worstCrossG == 0.0,
+                  "R45: block size changed the gated cold-start output");
+        }
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     };
@@ -3028,6 +3094,8 @@ void casesR15P1(std::vector<CaseResult>& R) {
             cfg.commit_crossfade_seconds = 0.0;
             cfg.delay_crossfade_seconds = 0.0;
             cfg.voice_fade_seconds = 0.0;
+            cfg.cold_start_gate = false;  // R45: the frozen 15.0.0 law (the
+                                          // cold-start gap/pop included)
             return cfg;
         };
         const int N = 1 << 18;
@@ -4039,6 +4107,17 @@ void casesR19(std::vector<CaseResult>& R) {
         // never wraps: no detector estimate, commit or crossfade reaches
         // the output); cfg2/3/4 legitimately change (decimated detector
         // estimates + crossfaded spacing commits).
+        // [R45, 2026-12-06: cfg2/3 RE-PINNED. The cold-start read-validity
+        // gate (Config::cold_start_gate, default ON) holds an ENGAGED
+        // voice silent until its taps can read valid history (the R44
+        // choir crackle fix -- the measured gap + unrammed pop-in of every
+        // shifted voice's first base+2S samples). cfg2 (r700c from sample
+        // 0) and cfg3 (rm400c from sample 0) carry shifted voices through
+        // their cold-start window: their first ~base+3*grain samples
+        // legitimately differ (the gated fade-in), the steady state is
+        // bit-identical (the r45_cold_start_gate case pins the identity
+        // law). cfg1 (all-unity) and cfg4 (unity start, the shift begins
+        // mid-stream, past the window) are UNCHANGED -- measured.]
         CaseResult c{"default_neutrality_r19"};
         const int N = 1 << 18;
         auto fnv = [](const float* x, int n,
@@ -4065,8 +4144,8 @@ void casesR19(std::vector<CaseResult>& R) {
             }
             return out;
         };
-        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x9b7217813e519209ULL,
-                                    0xb66549c1dca9d6aeULL, 0x38f625fec56dba45ULL};
+        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x39c8aa180d6dc4ceULL,
+                                    0xbcc9bbf041033911ULL, 0x38f625fec56dba45ULL};
         const char* names[4] = {
             "cfg1_default_unity_lcg_noise_b64_150_512",
             "cfg2_r700c_8v_spread_fb025_sine220",
@@ -10340,6 +10419,272 @@ static void casesR44(std::vector<CaseResult>& R) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R45: the cold-start read-validity gate (the -24 st crackle report's fix)
+// ---------------------------------------------------------------------------
+static void casesR45(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    using chord::ChordRecipe;
+    using chord::chordRecipe;
+
+    // -- 1. r45_cold_start_gate ------------------------------------------------
+    if (harnSelected("r45_cold_start_gate")) {
+        // THE ROUND'S LAW (the user's report: "Valami pattogás hallható
+        // most a -24 félhangos hangban. Nem a cpu limit okozza, valamit
+        // eltörtünk a feldolgozásban."). MEASURED ROOT CAUSE (the r45
+        // A/B probe, the REAL R43/R44 bundles): the R44 choir's LOUD
+        // upward section (+7..+16 st at gains 0.5..0.9 -- the anti-
+        // thinness law) exposed a LATENT engine defect present since
+        // R15: an ENGAGED voice's dual taps read the ring at delays up
+        // to base + 2S; during the first ~base+2*grain samples of a
+        // stream the taps sweep the not-yet-pushed zero region and the
+        // voice's output pops in/out (the +12 st singer: silent to 40 ms,
+        // a blip, a 14 ms GAP, then an UNRAMPED 0.06-amplitude restart
+        // at 88 ms -- 17..25 detected 2nd-difference spikes per
+        // transport start, block-size independent; the R42/R43 ladders
+        // carried the same defect at 1/n gains, below audibility).
+        // THE FIX: Config::cold_start_gate (default ON) -- a per-sample
+        // output factor (0 = held, 1 = open, x*1.0 bit-neutral) that
+        // holds an engaged voice silent until its taps can read valid
+        // history, then slews open over the gain ramp. This case pins:
+        // (a) THE CRACKLE LAW: the choir reproduction (the Powerchord
+        //     through the wrapper's application law, a plucked 110 Hz
+        //     guitar-ish input with a transient) -- the gated render's
+        //     cold-window discontinuity load COLLAPSES vs the ungated
+        //     (the defect pinned by its own removal);
+        // (b) THE STEADY-STATE BIT-IDENTITY: the gate touches ONLY the
+        //     output factor (never the phase/spacing/wrap state), so
+        //     after the bound + the ramp the gated and ungated renders
+        //     are BIT-IDENTICAL; all differences live inside the honest
+        //     window bound (deepest base + 2*1.5*grain + margin + ramp);
+        // (c) THE UNITY EXEMPTION: a parked unity voice's render is
+        //     bit-identical gate-on/off from sample 0 (the default
+        //     surface is untouched -- the master neutrality law);
+        // (d) THE MID-STREAM NEUTRALITY: a recipe switch deep in the
+        //     stream renders bit-identically gate-on/off (the gate
+        //     never re-engages; stream_pos only grows);
+        // (e) THE GATE-OPENS LAW: on a continuous signal the gated
+        //     voice is live (non-silent) after the window (no
+        //     stuck-at-zero).
+        CaseResult c{"r45_cold_start_gate"};
+        // the reproduction stimulus: a plucked guitar-ish A2 (110 Hz,
+        // 10 harmonics at 1/n^1.3, tau 1.8 s decay, an 8 ms noise
+        // burst, +-4 cent vibrato) -- the probe's own generator
+        const int n = SR;  // 1 s
+        std::vector<float> in(n, 0.0f);
+        {
+            uint64_t s = 1234567ULL;
+            auto rng01 = [&s]() {
+                s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+                return (double)((s >> 11) & ((1ULL << 53) - 1ULL)) /
+                       9007199254740992.0;
+            };
+            const double k2pi = 6.283185307179586476925286766559;
+            for (int k = 0; k < n; ++k) {
+                const double t = (double)k / SR;
+                const double env = std::exp(-t / 1.8);
+                const double vib = 1.0 + 0.04 / 12.0 * std::sin(k2pi * 5.2 * t);
+                double x = 0.0;
+                for (int h = 1; h <= 10; ++h)
+                    x += std::pow(1.0 / h, 1.3) * std::sin(k2pi * 110.0 * h * vib * t);
+                const double burst =
+                    (k < 0.008 * SR) ? (2.0 * rng01() - 1.0) * 0.6 : 0.0;
+                in[(size_t)k] = (float)(0.5 * env * x / 1.6 + burst);
+            }
+        }
+        // the choir render (the Powerchord recipe through the wrapper's
+        // application law), gate on/off
+        auto renderChoir = [&](bool gate, std::vector<float>& out) {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            cfg.cold_start_gate = gate;
+            MultichannelShifter eng;
+            if (!eng.prepare(cfg, 1)) return false;
+            eng.setWetDry(1.0);
+            const ChordRecipe r = chordRecipe(chord::PowerchordWall, 0);
+            for (int v = 0; v < 16; ++v)
+                eng.setVoiceRatio(v, std::pow(2.0, r.semi[v] / 12.0));
+            for (int v = 0; v < 16; ++v) eng.setVoiceGain(v, r.gain[v]);
+            for (int v = 0; v < 16; ++v) {
+                double d = cfg.base_delay + 32.0 * v +
+                           r.delayMs[v] * (double)SR / 1000.0;
+                if (d < 1.0) d = 1.0;
+                eng.setVoiceBaseDelay(v, d);
+            }
+            eng.setVoices(r.nActive);
+            out.assign(n, 0.0f);
+            for (int off = 0; off < n; off += 128) {
+                const float* ii[1] = {in.data() + off};
+                float* oo[1] = {out.data() + off};
+                eng.process(ii, oo, 1, std::min(128, n - off));
+            }
+            return true;
+        };
+        std::vector<float> oOn, oOff;
+        check(c, renderChoir(true, oOn) && renderChoir(false, oOff),
+              "the choir renders failed");
+        // (a) the crackle law: 2nd-difference spikes (adaptive gate:
+        // 40x the local median |d2|) in the cold window
+        auto clickCount = [&](const std::vector<float>& x, int from, int to) {
+            int cnt = 0, refr = 0;
+            std::vector<double> d2;
+            for (int k = from + 1; k + 1 < to; ++k) {
+                const int lo = std::max(1, k - 256), hi = std::min(to - 2, k + 256);
+                d2.assign(hi - lo + 1, 0.0);
+                for (int i = lo; i <= hi; ++i)
+                    d2[(size_t)(i - lo)] =
+                        std::fabs((double)x[(size_t)(i + 1)] - 2.0 * x[(size_t)i] +
+                                  (double)x[(size_t)(i - 1)]);
+                double mn = 1e30, mx = 0.0;
+                for (double v : d2) { mn = std::min(mn, v); mx = std::max(mx, v); }
+                if (mx <= mn) continue;
+                constexpr int kBins = 64;
+                int hist[kBins + 1] = {0};
+                const double sc = kBins / (mx - mn);
+                for (double v : d2) ++hist[(int)((v - mn) * sc)];
+                int need = (int)d2.size() / 2, acc = 0;
+                double med = mx;
+                for (int b = 0; b <= kBins; ++b) {
+                    acc += hist[b];
+                    if (acc >= need) { med = mn + (b + 0.5) / sc; break; }
+                }
+                const double dd = std::fabs((double)x[(size_t)(k + 1)] -
+                                            2.0 * x[(size_t)k] +
+                                            (double)x[(size_t)(k - 1)]);
+                if (dd > 40.0 * med && refr <= 0) { ++cnt; refr = 20; }
+                if (refr > 0) --refr;
+            }
+            return cnt;
+        };
+        // the honest window bound: the deepest voice base (slot 11 + its
+        // 20 ms trail) + 2*1.5*grain (S can commit up to 1.5x grain) +
+        // the margin + the 15 ms ramp + one block
+        const int window = (int)(256.0 + 32.0 * 11 + 20.0 * SR / 1000.0 +
+                                 3.0 * 4096.0 + 64.0 + 0.015 * SR + 128.0);
+        const int cntOn = clickCount(oOn, 4096, window + SR / 10);
+        const int cntOff = clickCount(oOff, 4096, window + SR / 10);
+        addValue(c, "cold_window_clicks_gated", (double)cntOn);
+        addValue(c, "cold_window_clicks_ungated", (double)cntOff);
+        addValue(c, "window_bound_samples", (double)window);
+        check(c, cntOff >= 5,
+              "the ungated reproduction lost its crackle (the defect "
+              "evaporated -- the stimulus changed?)");
+        check(c, cntOn < cntOff / 4,
+              "the gate did not collapse the cold-start crackle (gated "
+              "spikes are not < 1/4 of the ungated)");
+        // (b) the steady-state bit-identity
+        long long diff = 0;
+        long long lastDiff = -1;
+        for (int k = 0; k < n; ++k)
+            if (oOn[(size_t)k] != oOff[(size_t)k]) {
+                ++diff;
+                lastDiff = k;
+            }
+        addValue(c, "gate_vs_ungated_diffs", (double)diff);
+        addValue(c, "last_diff_sample", (double)lastDiff);
+        check(c, diff > 0, "the gated render never differed (the gate is "
+                           "inert -- the law is off?)");
+        check(c, lastDiff < window,
+              "the gate-vs-ungated differences escaped the cold-start "
+              "window (the steady state is not bit-identical)");
+        // (c) the unity exemption
+        {
+            auto renderUnity = [&](bool gate, std::vector<float>& out) {
+                Config cfg;
+                cfg.max_voices = 16;
+                cfg.voices = 16;
+                cfg.spread = false;
+                cfg.cold_start_gate = gate;
+                AlignedDelayLine e;
+                if (!e.prepare(cfg)) return false;
+                e.setWetDry(1.0);
+                e.setVoiceRatio(0, 1.0);
+                e.setVoiceGain(0, 1.0);
+                e.setVoices(1);
+                out.assign(n, 0.0f);
+                for (int off = 0; off < n; off += 128)
+                    e.process(in.data() + off, out.data() + off,
+                              std::min(128, n - off));
+                return true;
+            };
+            std::vector<float> uOn, uOff;
+            check(c, renderUnity(true, uOn) && renderUnity(false, uOff),
+                  "the unity renders failed");
+            long long udiff = 0;
+            for (int k = 0; k < n; ++k)
+                if (uOn[(size_t)k] != uOff[(size_t)k]) ++udiff;
+            addValue(c, "unity_gate_vs_ungated_diffs", (double)udiff);
+            check(c, udiff == 0,
+                  "the unity (parked) voice changed under the gate (the "
+                  "exemption broke -- the default surface is NOT "
+                  "bit-neutral)");
+        }
+        // (d) the mid-stream neutrality: a recipe switch deep in the
+        // stream is bit-identical gate-on/off
+        {
+            auto renderSwitch = [&](bool gate, std::vector<float>& out) {
+                Config cfg;
+                cfg.max_voices = 16;
+                cfg.voices = 16;
+                cfg.spread = false;
+                cfg.cold_start_gate = gate;
+                MultichannelShifter eng;
+                if (!eng.prepare(cfg, 1)) return false;
+                eng.setWetDry(1.0);
+                const ChordRecipe a = chordRecipe(chord::PowerchordWall, 0);
+                const ChordRecipe b = chordRecipe(chord::Cathedrals, 0);
+                auto apply = [&](const ChordRecipe& r) {
+                    for (int v = 0; v < 16; ++v)
+                        eng.setVoiceRatio(v, std::pow(2.0, r.semi[v] / 12.0));
+                    for (int v = 0; v < 16; ++v) eng.setVoiceGain(v, r.gain[v]);
+                    eng.setVoices(r.nActive);
+                };
+                apply(a);
+                out.assign(n, 0.0f);
+                for (int off = 0; off < n; off += 128) {
+                    if (off == SR / 2) apply(b);  // the deep switch
+                    const float* ii[1] = {in.data() + off};
+                    float* oo[1] = {out.data() + off};
+                    eng.process(ii, oo, 1, std::min(128, n - off));
+                }
+                return true;
+            };
+            std::vector<float> sOn, sOff;
+            check(c, renderSwitch(true, sOn) && renderSwitch(false, sOff),
+                  "the switch renders failed");
+            long long sdiff = 0;
+            // only PAST the cold window: the window itself legitimately
+            // differs (that is the gate's own law); the mid-stream
+            // neutrality claim is that the switch at SR/2 adds NO new
+            // differences
+            for (int k = window; k < n; ++k)
+                if (sOn[(size_t)k] != sOff[(size_t)k]) ++sdiff;
+            addValue(c, "midstream_switch_gate_diffs", (double)sdiff);
+            check(c, sdiff == 0,
+                  "the gate re-engaged at a mid-stream switch (it must "
+                  "never: stream_pos only grows)");
+        }
+        // (e) the gate-opens law: after the window the gated render is
+        // live (the choir's energy is present, not stuck at zero)
+        {
+            double eOn = 0.0, eOff = 0.0;
+            for (int k = window; k < n; ++k) {
+                eOn += (double)oOn[(size_t)k] * oOn[(size_t)k];
+                eOff += (double)oOff[(size_t)k] * oOff[(size_t)k];
+            }
+            const double denom = std::max(1e-12, eOff);
+            addValue(c, "post_window_energy_ratio", std::sqrt(eOn / denom));
+            check(c, eOn > 0.5 * eOff,
+                  "the gated render stayed silent after the window (the "
+                  "gate never opened)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -10420,6 +10765,7 @@ int main(int argc, char** argv) {
         {"r37", casesR37},                    {"r38", casesR38},
         {"r41", casesR41},                    {"r42", casesR42},
         {"r43", casesR43},                    {"r44", casesR44},
+        {"r45", casesR45},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

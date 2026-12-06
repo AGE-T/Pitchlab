@@ -20,6 +20,8 @@
 //   writes <output-dir>/*.vstpreset (24 files)
 // ---------------------------------------------------------------------------
 #include "octavox_params.h"
+#include "octavox_presets.h"  // R45: the shared factory table (the UI's
+                              // PRESET strip consumes the same rows)
 #include "octavox_ids.h"
 
 #include "pluginterfaces/base/funknown.h"
@@ -34,173 +36,13 @@ using namespace octavox::vst3wrap;
 namespace {
 
 //--------------------------------------------------------------------------
-// one factory program: a name + a surface edit (applied over defaultSurface)
+// R45: one factory program = one row of the SHARED table
+// (octavox_presets.h -- the single source of truth; the editor's PRESET
+// strip and this pack writer can never drift apart). The edits apply over
+// defaultSurface via applyFactoryPreset (the same law the old per-preset
+// edit functions implemented -- the values are VERBATIM).
 //--------------------------------------------------------------------------
-struct PresetDef {
-    const char* name;
-    void (*edit)(Surface& s);
-};
 
-void editPowerchordWall(Surface& s) {
-    s.chordMode = 1.0; s.wetDry = 0.90; s.feedback = 0.0; s.stereoWidth = 1.0;
-}
-void editCathedrals(Surface& s) {
-    s.chordMode = 2.0; s.pitchSemi = -12.0; s.wetDry = 0.85;
-    s.feedback = 0.20; s.stereoWidth = 0.90;
-}
-void editSuspended(Surface& s) {
-    s.chordMode = 3.0; s.wetDry = 0.90; s.stereoWidth = 1.0;
-}
-void editMaj9(Surface& s) {
-    s.chordMode = 4.0; s.wetDry = 0.85; s.stereoWidth = 0.95;
-}
-void editQuartal(Surface& s) {
-    s.chordMode = 5.0; s.wetDry = 0.85; s.stereoWidth = 0.95;
-}
-void editPolychord(Surface& s) {
-    s.chordMode = 6.0; s.wetDry = 0.85; s.stereoWidth = 1.0;
-}
-void editAltered(Surface& s) {
-    s.chordMode = 7.0; s.wetDry = 0.80; s.stereoWidth = 0.95;
-}
-void editCluster(Surface& s) {
-    s.chordMode = 8.0; s.wetDry = 0.75; s.feedback = 0.10;
-}
-void editHarmonicSeries(Surface& s) {
-    s.chordMode = 9.0; s.wetDry = 0.85; s.stereoWidth = 1.0;
-}
-void editSubharmonic(Surface& s) {
-    s.chordMode = 10.0; s.pitchSemi = -12.0; s.wetDry = 0.90;
-}
-void editBellCloud(Surface& s) {
-    s.chordMode = 11.0; s.pitchSemi = 12.0; s.wetDry = 0.80;
-    s.feedback = 0.30;
-}
-void editChordCloud(Surface& s) {
-    s.chordMode = 12.0; s.wetDry = 0.85; s.stereoWidth = 1.0;
-}
-void editNaturalHarmonic(Surface& s) {
-    s.chordMode = 13.0; s.wetDry = 0.90;
-}
-void editRandomCloud(Surface& s) {
-    s.chordMode = 14.0; s.chordSeed = 1977.0; s.wetDry = 0.85;
-}
-void editDeepPowerchord(Surface& s) {
-    // the wall + the R35 sub underneath: the deep-stack combination
-    s.chordMode = 1.0; s.wetDry = 0.90;
-    s.subEnable = 1.0; s.subLevelDb = 6.0; s.subOctaves = 1.0;
-    s.lowDuck = 0.30;
-}
-void editWideCathedrals(Surface& s) {
-    // the organ stack, widened + breathing
-    s.chordMode = 2.0; s.pitchSemi = -12.0; s.wetDry = 0.85;
-    s.stereoWidth = 0.70; s.feedback = 0.30;
-}
-void editSubharmonicBassStack(Surface& s) {
-    // the subharmonic series + the sub octave + the deep harmonics:
-    // the maximum-depth configuration (the R41 doctrine: nothing above E3)
-    s.chordMode = 10.0; s.pitchSemi = -12.0; s.wetDry = 0.95;
-    s.subEnable = 1.0; s.subLevelDb = 3.0; s.subOctaves = 2.0;
-    s.harmEnable = 1.0; s.harmLevelDb = 0.0; s.harmShape = 0.0;
-}
-void editBellShimmer(Surface& s) {
-    // the bell partials, a seventh up, shimmering
-    s.chordMode = 11.0; s.pitchSemi = 7.0; s.wetDry = 0.80;
-    s.feedback = 0.35; s.stereoWidth = 0.85;
-}
-// -- R43: the dynamic-layer programs (the Shepard glide / the seeded
-//    drift / the pan spread as shipped textures) -----------------------
-void editRissetRise(Surface& s) {
-    // the octave-spaced wall gliding up forever (the classic illusion:
-    // the Powerchord Wall is octave-spaced -- the true Risset lattice)
-    s.chordMode = 1.0; s.chordMotion = 0.35; s.wetDry = 0.90;
-}
-void editFallingCathedral(Surface& s) {
-    // the organ stack sinking through the window, one octave below
-    s.chordMode = 2.0; s.chordMotion = -0.30; s.pitchSemi = -12.0;
-    s.wetDry = 0.85; s.feedback = 0.20;
-}
-void editEverRisingCloud(Surface& s) {
-    // the diatonic field on the move, breathing (motion + drift together)
-    s.chordMode = 12.0; s.chordMotion = 0.28; s.chordDrift = 0.35;
-    s.chordSeed = 4242.0; s.wetDry = 0.85;
-}
-void editDriftingCluster(Surface& s) {
-    // the chromatic cluster slowly falling out of tune with itself
-    s.chordMode = 8.0; s.chordDrift = 0.60; s.chordSeed = 77.0;
-    s.wetDry = 0.75; s.feedback = 0.10;
-}
-void editPanoramicWall(Surface& s) {
-    // the wall spread edge-to-edge across the stereo field
-    s.chordMode = 1.0; s.chordPan = 1.0; s.wetDry = 0.90;
-}
-void editShepardBells(Surface& s) {
-    // the bell partials rising + the seeded wander + a touch of field
-    s.chordMode = 11.0; s.chordMotion = 0.22; s.chordDrift = 0.25;
-    s.chordSeed = 991.0; s.chordPan = 0.6; s.pitchSemi = 7.0;
-    s.wetDry = 0.80; s.feedback = 0.30;
-}
-// -- R44: the CHOIR VOICING programs (the sectional doubling with the
-//    singer time/pan offsets as shipped textures -- the register window,
-//    the stage picture, the sections' lateness) ------------------------
-void editSundayChoir(Surface& s) {
-    // the full warm choir: the Maj9 voicing, every section doubled, a
-    // touch of stage and breath (the round's own sound)
-    s.chordMode = 4.0; s.chordPan = 0.65; s.chordDrift = 0.18;
-    s.wetDry = 0.85; s.stereoWidth = 1.0;
-}
-void editChamberChoir(Surface& s) {
-    // the small ensemble: the sus4 choir, intimate, the singers close
-    // together in time and space
-    s.chordMode = 3.0; s.chordPan = 0.40; s.wetDry = 0.75;
-    s.feedback = 0.08;
-}
-void editAntiphonalChoir(Surface& s) {
-    // the two halves of the choir answering each other from the stage's
-    // opposite sides (the polychord's bitonal sections, spread wide)
-    s.chordMode = 6.0; s.chordPan = 1.0; s.wetDry = 0.85;
-}
-void editCathedralChoir(Surface& s) {
-    // the full organ-choir in the nave: the Cathedrals voicing, wide,
-    // slowly breathing, a hint of the building's feedback tail
-    s.chordMode = 2.0; s.chordPan = 0.85; s.chordDrift = 0.25;
-    s.wetDry = 0.85; s.feedback = 0.22; s.stereoWidth = 1.0;
-}
-
-const PresetDef kPresets[] = {
-    {"Powerchord Wall", editPowerchordWall},
-    {"Cathedrals", editCathedrals},
-    {"Suspended", editSuspended},
-    {"Maj9", editMaj9},
-    {"Quartal Stack", editQuartal},
-    {"Polychord", editPolychord},
-    {"Altered", editAltered},
-    {"Cluster", editCluster},
-    {"Harmonic Series", editHarmonicSeries},
-    {"Subharmonic", editSubharmonic},
-    {"Bell Cloud", editBellCloud},
-    {"Chord Cloud", editChordCloud},
-    {"Natural Harmonic", editNaturalHarmonic},
-    {"Random Cloud", editRandomCloud},
-    {"Deep Powerchord", editDeepPowerchord},
-    {"Wide Cathedrals", editWideCathedrals},
-    {"Subharmonic Bass Stack", editSubharmonicBassStack},
-    {"Bell Shimmer", editBellShimmer},
-    // R43: the dynamic-layer programs
-    {"Risset Rise", editRissetRise},
-    {"Falling Cathedral", editFallingCathedral},
-    {"Ever-Rising Cloud", editEverRisingCloud},
-    {"Drifting Cluster", editDriftingCluster},
-    {"Panoramic Wall", editPanoramicWall},
-    {"Shepard Bells", editShepardBells},
-    // R44: the choir programs
-    {"Sunday Choir", editSundayChoir},
-    {"Chamber Choir", editChamberChoir},
-    {"Antiphonal Choir", editAntiphonalChoir},
-    {"Cathedral Choir", editCathedralChoir},
-};
-constexpr int kPresetCount =
-    static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 
 //--------------------------------------------------------------------------
 // the .vstpreset writer (the format: vstpresetfile.h's documented layout)
@@ -248,7 +90,7 @@ struct MemStream : Steinberg::IBStream {
     Steinberg::uint32 PLUGIN_API release() override { return --refs; }
 };
 
-bool writePresetFile(const std::string& path, const PresetDef& def) {
+bool writePresetFile(const std::string& path, const FactoryPreset& def) {
     // (1) the state blob (the component = the controller chunk: the
     // single-component law)
     MemStream ms;
@@ -257,7 +99,7 @@ bool writePresetFile(const std::string& path, const PresetDef& def) {
     st.cfg.sample_rate = 48000.0;
     st.channels = 2;
     st.surface = defaultSurface();
-    def.edit(st.surface);
+    applyFactoryPreset(st.surface, def);  // R45: the shared table
     if (!writeStateData(&ms, st)) {
         std::fprintf(stderr, "writeStateData failed for %s\n", def.name);
         return false;
@@ -334,13 +176,13 @@ int main(int argc, char** argv) {
     // authority: octavox_build_config.h -- the same name the host shows)
     const std::string prefix = std::string(build::kPluginDisplayName) + " - ";
     int ok = 0;
-    for (int i = 0; i < kPresetCount; ++i) {
-        const std::string path = dir + "/" + prefix + kPresets[i].name + ".vstpreset";
-        if (writePresetFile(path, kPresets[i])) {
+    for (int i = 0; i < kFactoryPresetCount; ++i) {
+        const std::string path = dir + "/" + prefix + kFactoryPresets[i].name + ".vstpreset";
+        if (writePresetFile(path, kFactoryPresets[i])) {
             std::printf("wrote %s\n", path.c_str());
             ++ok;
         }
     }
-    std::printf("%d / %d presets written\n", ok, kPresetCount);
-    return ok == kPresetCount ? 0 : 1;
+    std::printf("%d / %d presets written\n", ok, kFactoryPresetCount);
+    return ok == kFactoryPresetCount ? 0 : 1;
 }

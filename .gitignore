@@ -113,3 +113,7 @@ octavox-work/r26/source/dual_nulltest_out/
 # R44: the delivery package staging trees (the shipped artifact is
 # public/PitchLab_R44_ChoirVoicing_VST3.zip)
 octavox-work/r44/pkg/
+octavox-work/r45/pkg/
+octavox-work/r45/suite_rebuild/
+octavox-work/r45/probe_ab/
+tool-results/

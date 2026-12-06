@@ -5,7 +5,7 @@
 # (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
-#   linux-core    the DSP core suite (R44: 171 cases), Release AND ASan/UBSan
+#   linux-core    the DSP core suite (R45: 172 cases), Release AND ASan/UBSan
 #                 (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
@@ -73,14 +73,14 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R44
+  BUNDLE: PitchLab_Lagrange6_Balanced_R45
 
 jobs:
   # --------------------------------------------------------------------------
-  # The DSP core: the case suite (R44: 171), Release + ASan/UBSan legs
+  # The DSP core: the case suite (R45: 172), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (R44, 171 cases; Release + ASan/UBSan)"
+    name: "Linux DSP core - the case suite (R45, 172 cases; Release + ASan/UBSan)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -195,7 +195,7 @@ jobs:
             | tee evidence_ci/module_integration_stdout.txt
           grep -q "passed, 0 failed" evidence_ci/module_integration_stdout.txt
 
-      - name: UI tests (the 13-case suite, real X11 under Xvfb)
+      - name: UI tests (the 14-case suite, real X11 under Xvfb)
         run: |
           set -euo pipefail
           "$BIN_DIR/octavox_ui_tests" 2>&1 | tee evidence_ci/ui_tests.txt

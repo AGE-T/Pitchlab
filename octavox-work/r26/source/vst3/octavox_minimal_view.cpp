@@ -18,6 +18,7 @@
 #include "octavox_build_config.h"
 
 #include "octavox/chord.hpp"  // R42: chordModeName + the recipe (the panel's state line)
+#include "octavox_presets.h"  // R45: the factory table (the PRESET strip)
 
 #include "base/source/fobject.h"
 
@@ -57,23 +58,35 @@ constexpr int kHdrRuleY = 40;
 constexpr int kByTextRight = 768, kByTextY = 21;
 constexpr int kByLedX = 718, kByLedY = 24, kByLedR = 4;
 constexpr int kVarTextY = 6;
-// Global panel: frame(16,48,752,96); two control rows.
-constexpr int kPanelAX = 16, kPanelAY = 48, kPanelAW = 752, kPanelAH = 96;
+// PRESET strip (R45): frame(16,48,752,32) -- the user's "Preset kezelést
+// sehol nem látom": factory preset handling VISIBLE in the editor. The
+// [<] / [>] buttons step the 28-program table (octavox_presets.h -- the
+// same rows the shipped .vstpreset pack carries); the name display shows
+// the LIVE match ("Custom" when the surface equals no factory program).
+// Every panel below the header shifted down by 32 px (the golden-frame
+// re-pin of the round).
+constexpr int kPstStripY = 48, kPstStripH = 32;
+constexpr int kPstLabelY = 57;                    // "PRESET" label
+constexpr int kPstBtnY = 53, kPstBtnW = 22, kPstBtnH = 22;
+constexpr int kPstPrevX = 96, kPstNextX = 600;    // the < > buttons
+constexpr int kPstNameX = 130, kPstNameY = 57;    // the live name text
+constexpr int kPstIdxX = 652, kPstIdxY = 57;      // "12/28" index
+// Global panel: frame(16,80,752,96); two control rows. R45: +32 px.
+constexpr int kPanelAX = 16, kPanelAY = 80, kPanelAW = 752, kPanelAH = 96;
 constexpr int kSliderX = 24, kSliderW = 366;        // pitch + feedback tracks
-constexpr int kRowALabelY = 56, kRowATrackY = 72;   // pitch row
-constexpr int kRowBLabelY = 102, kRowBTrackY = 118; // feedback row
+constexpr int kRowALabelY = 88, kRowATrackY = 104;   // pitch row
+constexpr int kRowBLabelY = 134, kRowBTrackY = 150;  // feedback row
 constexpr int kMixX = 410, kMixW = 150;             // mix track (row B)
 constexpr int kWidthX = 576, kWidthW = 150;         // R34: stereo width (row B)
 constexpr int kVoMinusX = 410, kVoPlusX = 550;      // voices stepper boxes
-constexpr int kVoBoxY = 70, kVoBoxW = 18, kVoBoxH = 14;
+constexpr int kVoBoxY = 102, kVoBoxW = 18, kVoBoxH = 14;
 constexpr int kHmX = 576;                           // harmony-map toggle box
 constexpr int kSliderH = 10;
-// Low End panel (R35): frame(16,152,752,96); two control rows -- C: the
-// SUB section, D: the HARMONICS section. Every panel below the global
-// panel shifted down by 104 px (the deliberate golden-frame re-pin).
-constexpr int kLePanelY = 152, kLePanelH = 96;
-constexpr int kLeRowCLabelY = 160, kLeRowCTrackY = 176, kLeRowCBoxY = 174;
-constexpr int kLeRowDLabelY = 206, kLeRowDTrackY = 222, kLeRowDBoxY = 220;
+// Low End panel (R35): frame(16,184,752,96); two control rows -- C: the
+// SUB section, D: the HARMONICS section. R45: +32 px.
+constexpr int kLePanelY = 184, kLePanelH = 96;
+constexpr int kLeRowCLabelY = 192, kLeRowCTrackY = 208, kLeRowCBoxY = 206;
+constexpr int kLeRowDLabelY = 238, kLeRowDTrackY = 254, kLeRowDBoxY = 252;
 constexpr int kLeTglX = 24;                          // section enable boxes
 constexpr int kLeLvlX = 120, kLeLvlW = 170;          // level tracks
 constexpr int kLeOctX = 320;                         // sub octaves (1|2)
@@ -83,42 +96,42 @@ constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
 constexpr int kLeXoverX = 580;                       // crossover field
 constexpr int kLeSoloX = 652;                        // R38: solo cycler
 constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
-// Voice panel: frame(16,392,752,116) -- R43: shifted down by 32 px for
-// the CHORD panel's second row (the golden-frame re-pin of the round).
-constexpr int kVoicePanelY = 392, kVoicePanelH = 116;
+// Voice panel: frame(16,424,752,116) -- R43: shifted down by 32 px for
+// the CHORD panel's second row; R45: +32 px more for the PRESET strip.
+constexpr int kVoicePanelY = 424, kVoicePanelH = 116;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 398;
-constexpr int kVoOffY = 416;   // transpose value field (h 13)
-constexpr int kVoGainY = 438;  // gain bar (h 10)
-constexpr int kVoDelayY = 454; // delay value field (h 13)
-constexpr int kVoMuteY = 476;  // mute button (h 14)
+constexpr int kVoHdrY = 430;
+constexpr int kVoOffY = 448;   // transpose value field (h 13)
+constexpr int kVoGainY = 470;  // gain bar (h 10)
+constexpr int kVoDelayY = 486; // delay value field (h 13)
+constexpr int kVoMuteY = 508;  // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,516,752,112) -- R43: +32 px.
-constexpr int kTelPanelY = 516, kTelPanelH = 112;
-constexpr int kTelTitleY = 522, kTelRuleY = 536;
-constexpr int kTelHzY = 546, kTelCentsY = 562, kTelConfY = 578,
-              kTelRatioY = 592;
-// Footer: rule at 636 + one faint line (R43: +32 px).
-constexpr int kFtrRuleY = 636, kFtrTextY = 642;
+// Telemetry panel: frame(16,548,752,112) -- R43: +32 px; R45: +32 px more.
+constexpr int kTelPanelY = 548, kTelPanelH = 112;
+constexpr int kTelTitleY = 554, kTelRuleY = 568;
+constexpr int kTelHzY = 578, kTelCentsY = 594, kTelConfY = 610,
+              kTelRatioY = 624;
+// Footer: rule at 668 + one faint line (R43: +32 px; R45: +32 px more).
+constexpr int kFtrRuleY = 668, kFtrTextY = 674;
 
 // CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
-// layer): frame(16,256,752,128) -- sits between the Low End panel and
+// layer): frame(16,288,752,128) -- sits between the Low End panel and
 // the Voice panel (the chord layer is the VOICE layer's macro -- visually
 // above the per-voice columns). Row 1: the mode cycler (box + the mode
 // name) left, the seed value field middle, the R button right. Row 2
 // (R43): the MOTION / DRIFT / PAN value fields (the dynamic layer's
-// three controls).
-constexpr int kChPanelY = 256, kChPanelH = 128;
-constexpr int kChRowLabelY = 264, kChRowBoxY = 278, kChRowFieldY = 280;
+// three controls). R45: +32 px for the PRESET strip.
+constexpr int kChPanelY = 288, kChPanelH = 128;
+constexpr int kChRowLabelY = 296, kChRowBoxY = 310, kChRowFieldY = 312;
 constexpr int kChModeX = 24;                       // the cycler box
 constexpr int kChModeNameX = 50;                    // the mode name text
 constexpr int kChSeedX = 400, kChSeedW = 60;        // the seed value field
 constexpr int kChRndX = 640, kChRndW = 64, kChRndH = 22;  // the R button
 // R43 row 2: the dynamic layer's value fields.
-constexpr int kChRow2LabelY = 308, kChRow2FieldY = 322;
+constexpr int kChRow2LabelY = 340, kChRow2FieldY = 354;
 constexpr int kChMotionX = 24, kChDriftX = 260, kChPanX = 500;
 constexpr int kChDynFieldW = 56;                    // the value-field width
-constexpr int kChStateY = 256 + 110;                // the state line
+constexpr int kChStateY = 288 + 110;                // the state line
 // The seed drag sensitivity: 2 seeds per pixel (a full 0..4095 sweep in
 // ~40 px of vertical drag -- the range-field convention).
 constexpr double kSeedPerPx = 2.0;
@@ -206,6 +219,17 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
     // Header: the bypass LED + label (generous zone).
     if (contains(R{636, 4, 132, 32}, x, y))
         return set(Ctl::Toggle, kBypass, R{kByLedX - 6, kByLedY - 6, 24, 24});
+
+    // R45: the PRESET strip's [<] / [>] buttons (generous zones around
+    // the 22x22 boxes; the name display itself is not interactive).
+    if (contains(R{kPstPrevX - 4, kPstBtnY - 4, kPstBtnW + 8, kPstBtnH + 8},
+                 x, y))
+        return set(Ctl::PresetPrev, 0xFFFFFFFFu,
+                   R{kPstPrevX, kPstBtnY, kPstBtnW, kPstBtnH});
+    if (contains(R{kPstNextX - 4, kPstBtnY - 4, kPstBtnW + 8, kPstBtnH + 8},
+                 x, y))
+        return set(Ctl::PresetNext, 0xFFFFFFFFu,
+                   R{kPstNextX, kPstBtnY, kPstBtnW, kPstBtnH});
 
     // Global panel, row A.
     if (contains(R{kSliderX - 4, kRowATrackY - 4, kSliderW + 8, kSliderH + 8},
@@ -348,6 +372,40 @@ void MinimalUiModel::discreteEdit(uint32_t param, double plain) {
     owner_->endEdit(param);
 }
 
+void MinimalUiModel::applyFactoryPresetByIndex(int index) {
+    // R45: apply the whole factory program through the SAME host-legal
+    // gesture path every other UI edit uses (one begin/perform/end
+    // triplet per parameter, in table order -- the mode lands first, the
+    // voicing values on top; the processor's own handlers do the
+    // layering). The values ride the exact quantized grid (applyPlain).
+    if (index < 0 || index >= kFactoryPresetCount) return;
+    const FactoryPreset& p = kFactoryPresets[index];
+    for (int i = 0; i < p.nEdits; ++i)
+        discreteEdit(p.edits[i].id, p.edits[i].plain);
+    presetIndex_ = index;  // the immediate display (tick() re-verifies)
+}
+
+int MinimalUiModel::matchFactoryPreset() const {
+    // R45: the live surface's factory match. A program matches when EVERY
+    // parameter equals the program's surface (defaults + its edits) -- a
+    // hand tweak on any control drops to "Custom" immediately. Exact
+    // double comparison is the law here: both sides live on the same
+    // quantized param grid (plainFromNormalized at every entry point).
+    Surface expected = defaultSurface();
+    for (int p = 0; p < kFactoryPresetCount; ++p) {
+        applyFactoryPreset(expected, kFactoryPresets[p]);
+        bool match = true;
+        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id) {
+            if (plain_[id] != surfaceFieldPlain(expected, id)) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return p;
+    }
+    return -1;
+}
+
 void MinimalUiModel::beginGestureAt(uint32_t param, bool relative,
                                     const Rect& map, int x, int y) {
     gesture_.active = true;
@@ -453,6 +511,24 @@ void MinimalUiModel::press(int x, int y) {
                 discreteEdit(kChordMode, 14.0);
             }
             break;
+        case Ctl::PresetPrev:
+        case Ctl::PresetNext: {
+            // R45: the PRESET strip. [>] from Custom enters at program 0;
+            // [<] from Custom enters at the LAST program; both wrap. The
+            // application is the whole program (one host-legal gesture
+            // triplet per edited parameter -- see
+            // applyFactoryPresetByIndex).
+            const int dir = (c == Ctl::PresetNext) ? 1 : -1;
+            int idx = presetIndex_;
+            if (idx < 0) idx = (dir > 0) ? 0 : kFactoryPresetCount - 1;
+            else {
+                idx += dir;
+                if (idx < 0) idx = kFactoryPresetCount - 1;
+                if (idx >= kFactoryPresetCount) idx = 0;
+            }
+            applyFactoryPresetByIndex(idx);
+            break;
+        }
         case Ctl::StepMinus:
             discreteEdit(param, plain_[param] - 1.0);
             break;
@@ -513,6 +589,16 @@ bool MinimalUiModel::tick() {
             changed = true;
         }
     }
+    // R45: the live factory-preset match (the PRESET strip's name). The
+    // matcher sees HOST-side changes too (an external preset load via the
+    // host's browser resolves to the name); a hand edit drops to Custom.
+    {
+        const int pi = matchFactoryPreset();
+        if (pi != presetIndex_) {
+            presetIndex_ = pi;
+            changed = true;
+        }
+    }
     if (telemetry_) {
         const uint64_t dirty = telemetry_->consumeDirtyBits();
         if (dirty != 0) changed = true;
@@ -540,6 +626,38 @@ void MinimalUiModel::render(UiRenderer& r) const {
     r.disc(kByLedX, kByLedY, kByLedR, bypass ? C::kColRed : C::kColGreen);
     r.textRight(kByTextRight, kByTextY, "BYPASS", bypass ? C::kColRed : C::kColDim);
     r.hline(16, kHdrRuleY, 752, C::kColLine);
+
+    // ---- preset strip (R45) -----------------------------------------------
+    // The user's "Preset kezelést sehol nem látom" answered IN the editor:
+    // [<] PRESET NAME [>] -- the 28 factory programs (the same table the
+    // shipped .vstpreset pack carries), the live name ("Custom" when the
+    // surface matches no program), and the program index.
+    r.rect(16, kPstStripY, 752, kPstStripH, C::kColPanel);
+    r.frame(16, kPstStripY, 752, kPstStripH, C::kColLine);
+    r.text(24, kPstLabelY, "PRESET", C::kColDim);
+    {
+        // the [<] button: a 22x22 box with a left chevron
+        r.rect(kPstPrevX, kPstBtnY, kPstBtnW, kPstBtnH, C::kColPanelHi);
+        r.frame(kPstPrevX, kPstBtnY, kPstBtnW, kPstBtnH, C::kColLine);
+        r.text(kPstPrevX + 7, kPstBtnY + 6, "<", C::kColText, 1);
+        // the [>] button: the right chevron
+        r.rect(kPstNextX, kPstBtnY, kPstBtnW, kPstBtnH, C::kColPanelHi);
+        r.frame(kPstNextX, kPstBtnY, kPstBtnW, kPstBtnH, C::kColLine);
+        r.text(kPstNextX + 6, kPstBtnY + 6, ">", C::kColText, 1);
+        // the live name (accent when a factory program is active, dim
+        // "Custom" otherwise) + the index
+        if (presetIndex_ >= 0) {
+            r.text(kPstNameX, kPstNameY, kFactoryPresets[presetIndex_].name,
+                   C::kColAccent);
+            char idx[24];
+            std::snprintf(idx, sizeof(idx), "%d/%d", presetIndex_ + 1,
+                          kFactoryPresetCount);
+            r.text(kPstIdxX, kPstIdxY, idx, C::kColDim);
+        } else {
+            r.text(kPstNameX, kPstNameY, "Custom", C::kColDim);
+            r.text(kPstIdxX, kPstIdxY, "--", C::kColFaint);
+        }
+    }
 
     // ---- global panel ----------------------------------------------------
     r.rect(kPanelAX, kPanelAY, kPanelAW, kPanelAH, C::kColPanel);
@@ -682,7 +800,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // indicator is the window law; those need the section ON and audio
     // flowing). Fixed x-advances keep the layout deterministic.
     {
-        constexpr int kLeStatusY = 236;
+        constexpr int kLeStatusY = 268;  // R45: +32 px (the PRESET strip)
         int x = kLeTglX;
         r.text(x, kLeStatusY, "STATUS", C::kColFaint);
         x += r.textWidth("STATUS") + 10;
@@ -910,7 +1028,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R44 - FIXED 784x656", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R45 - FIXED 784x688", C::kColFaint);
 }
 
 //==========================================================================

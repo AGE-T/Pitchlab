@@ -839,6 +839,11 @@ struct VoiceState {
     double bxf_c = 1.0;           // R19-d: base-delay crossfade weight (1=off)
     double bxf_step = 0.0;        // per-sample weight advance (0 = off)
     double base_old = 0.0;        // R19-d: the old base delay while bxf runs
+    // R45: the cold-start read-validity gate. cold_ is the voice's
+    // per-sample output factor (0 = held silent, 1 = fully open; the
+    // settled 1.0 is bit-neutral: x*1.0 == x); the bound is recomputed
+    // from the live state every sample (block-size invariance).
+    double cold_ = 1.0;
     // diagnostics
     long wraps = 0;
     long commits = 0;
@@ -888,6 +893,10 @@ struct AlignedDelayLine::Impl {
     double bypass_b = 0.0;           // bypass blend (0 = normal, 1 = bypassed)
     double b_step = 1.0;             // bypass blend step per sample
     double gain_ramp_n = 0.0;        // gain ramp length in samples (0 = snap)
+    // R45: the cold-start gate factor's per-sample slew step (the gain
+    // ramp's length; 1.0 = snap) and the config-derived switch.
+    double cold_step_ = 1.0;
+    bool cold_gate_on_ = false;
     int dry_delay = 0;               // dry tap delay == latencySamples()
     // -- R19 state --------------------------------------------------------------
     int proc_hi = 1;                 // R19-c: processing prefix (active +
@@ -1433,6 +1442,29 @@ struct AlignedDelayLine::Impl {
     // restarts from the current gain whenever the target changes (armed in
     // applyPendingSurface()). gain_rate <= 0 = snap (ramp length 0).
     inline void slewGain(VoiceState& v) {
+        // R45: the cold-start gate factor FIRST (per sample: a host may
+        // call process() with one giant buffer -- the gate must open
+        // MID-CALL, never at a block boundary only; the R44-era
+        // block-boundary-only design went fully silent under a
+        // single-call offline render). The factor slews between 0 (the
+        // taps cannot read valid history yet) and 1 (the bound is
+        // covered), over the gain ramp's length. At 1.0 it is
+        // BIT-NEUTRAL (x*1.0 == x): the settled engine is bit-identical
+        // to the ungated law. The bound is recomputed from the LIVE
+        // per-sample state (never block-frozen: a frozen bound would
+        // open the gate at different sample positions under different
+        // host block sizes -- the block-size invariance contract).
+        if (cold_gate_on_) {
+            const double g_tgt =
+                (static_cast<double>(stream_pos) < coldGateBound(v)) ? 0.0
+                                                                     : 1.0;
+            if (v.cold_ < g_tgt)
+                v.cold_ = std::min(g_tgt, v.cold_ + cold_step_);
+            else if (v.cold_ > g_tgt)
+                v.cold_ = std::max(g_tgt, v.cold_ - cold_step_);
+        } else if (v.cold_ != 1.0) {
+            v.cold_ = 1.0;  // the law is off: always fully open
+        }
         const double tgt = v.ramp_tgt;
         if (v.gain == tgt) return;
         if (!(v.gain_rate > 0.0)) {
@@ -1452,6 +1484,40 @@ struct AlignedDelayLine::Impl {
             // Unity exit: refresh the spacing (read point preserved).
             exitCommitSpacing(v);
         }
+    }
+
+    // R45: the cold-start read-validity gate (Config::cold_start_gate).
+    // An ENGAGED voice's dual taps read the ring at delays up to base + 2S
+    // (the B tap at base + frac*S + S; mid-phase its crossfade weight is
+    // ~0.5, so this is a WEIGHTED read, not a zero-weight corner).
+    // Before the stream is that deep the taps sweep the not-yet-pushed
+    // zero region and the output pops in/out -- the measured R44 choir
+    // crackle burst (the +12 st singer: silent to 40 ms, a blip, a 14 ms
+    // GAP, then an UNRAMPED 0.06-amplitude restart at 88 ms; 19 clicks in
+    // the first 180 ms of every transport start, block-size independent).
+    // The gate computes the voice's validity bound (block-frozen in
+    // applyPendingSurface); the per-sample factor in slewGain holds the
+    // voice silent until the bound is covered, then slews it open over
+    // the gain-ramp length. A voice PARKED and STAYING at unity is exempt
+    // (its integer park read is pure latency -- the delayed input onset,
+    // like the dry path; the default all-unity surface is bit-unchanged).
+    // The commit-shadow's spacing is bounded by the grain (it never
+    // commits), hence the max(); the bxf's old-base reads are covered by
+    // baseEff; the +64 margin covers the interpolation kernel's tap
+    // spread.
+    double coldGateBound(const VoiceState& v) const {
+        if (!cfg.cold_start_gate) return 0.0;  // the law is off
+        // A voice PARKED and STAYING (target unity) is exempt. A voice
+        // whose TARGET is shifted is gated even while its engagement slew
+        // has not opened yet (a block boundary runs before any per-sample
+        // slew: e is still 0 while ratio_t already carries the shift --
+        // the wrapper's block-0 chord application).
+        if (v.e <= 0.0 && v.ratio_t == 1.0) return 0.0;
+        const double sEff = std::max(v.S, cfg.grain);
+        const double baseEff = (v.bxf_c < 1.0)
+                                   ? std::max(v.base_delay, v.base_old)
+                                   : v.base_delay;
+        return baseEff + 2.0 * sEff + 64.0;
     }
 
     // -- R15-P1: process() block-start stage ----------------------------------
@@ -1650,6 +1716,8 @@ bool AlignedDelayLine::prepare(const Config& cfg) {
                          ? 1.0 / (cfg.delay_crossfade_seconds * cfg.sample_rate)
                          : 0.0;
         m.voice_fade_n = cfg.voice_fade_seconds * cfg.sample_rate;
+        m.cold_gate_on_ = cfg.cold_start_gate;  // R45
+        m.cold_step_ = (m.gain_ramp_n > 0.0) ? 1.0 / m.gain_ramp_n : 1.0;
         m.decimated = (cfg.detector_mode != DetectorMode::FullRate);
         // (R20-P2: Hybrid rides the SAME filtered+decimated push path as
         // Decimated -- pushDecimated additionally feeds its fine-stage raw
@@ -1724,6 +1792,9 @@ bool AlignedDelayLine::prepare(const Config& cfg) {
                               ? 1.0 / (cfg.delay_crossfade_seconds * cfg.sample_rate)
                               : 0.0;
         impl_->voice_fade_n = cfg.voice_fade_seconds * cfg.sample_rate;
+        impl_->cold_gate_on_ = cfg.cold_start_gate;  // R45
+        impl_->cold_step_ =
+            (impl_->gain_ramp_n > 0.0) ? 1.0 / impl_->gain_ramp_n : 1.0;
         impl_->decimated = (cfg.detector_mode != DetectorMode::FullRate);
     } catch (...) {
         delete impl_;
@@ -1786,6 +1857,12 @@ void AlignedDelayLine::reset() {
             v.a = 0.0;
             v.d_park = -1;
         }
+        // R45: the cold-start gate factor. With the law ON a fresh SHIFTED
+        // voice starts HELD (cold_ 0: its taps cannot read valid history
+        // yet -- the reads are zeros anyway); a fresh UNITY voice starts
+        // OPEN (the parked read is pure latency). With the law OFF every
+        // voice is fully open (the frozen pre-R45 law).
+        v.cold_ = (!m.cfg.cold_start_gate || v.ratio_t == 1.0) ? 1.0 : 0.0;
         // Gain surface: preserved, RAMP SNAPPED to the effective target
         // (active && !mute ? user gain : 0) -- reset() is allocation-free.
         const double tgt = (v.active && !v.mute) ? v.gain_t : 0.0;
@@ -2040,10 +2117,12 @@ void AlignedDelayLine::process(const float* in, float* out, int n) {
                     // normalisation; a gain of exactly 0 contributes
                     // nothing -- but the voice's state (and crossfades)
                     // keeps running (identical branch semantics to the
-                    // verbatim path).
-                    if (v.gain != 0.0) {
+                    // verbatim path). R45: the cold-start gate factor rides
+                    // the SAME multiply (x*1.0 is bit-neutral; at 0 the
+                    // voice contributes nothing at all).
+                    if (v.gain != 0.0 && v.cold_ != 0.0) {
                         acc += m.combineVoiceBatched(v, i, rds[i], srds[i]) *
-                               v.gain;
+                               v.gain * v.cold_;
                     } else {
                         (void)m.combineVoiceBatched(v, i, rds[i], srds[i]);
                     }
@@ -2059,8 +2138,12 @@ void AlignedDelayLine::process(const float* in, float* out, int n) {
                     // exactly 0 contributes exactly nothing -- its sample is not
                     // even added -- while its DSP state keeps running (the
                     // processVoiceSample call below advances phase/glide/spacing).
-                    if (v.gain != 0.0) {
-                        acc += m.processVoiceSample(v, i) * v.gain;
+                    // R45: the cold-start gate factor rides the SAME multiply
+                    // (settled 1.0 is bit-neutral; at 0 the voice contributes
+                    // nothing at all -- identical branch semantics in BOTH
+                    // engine paths).
+                    if (v.gain != 0.0 && v.cold_ != 0.0) {
+                        acc += m.processVoiceSample(v, i) * v.gain * v.cold_;
                     } else {
                         (void)m.processVoiceSample(v, i);
                     }
@@ -2431,11 +2514,15 @@ double AlignedDelayLine::trackedHz() const {
     return impl_ ? impl_->control.diagnostics().tracked_hz : 0.0;
 }
 
-// R44 (16.9.0, the Choir Voicing): the version bump is the chord/dynamics
-// modules' own (the recipe carries delayMs/pan/windowCenter; the position
-// pan law; the centered Shepard window) -- the DSP engine's own processing
-// paths are UNCHANGED (all four r15 reference hashes and every pre-R44
-// engine pin hold).
-const char* versionString() { return "octavox-native 16.9.0"; }
+// R45 (16.10.0, the Cold-Start Gate): the engine's cold-start
+// read-validity gate (Config::cold_start_gate -- the R44 choir crackle
+// fix: an engaged voice is held silent until its taps can read valid
+// history, then ramped in; the settled state is bit-identical, the
+// default all-unity surface is bit-unchanged) + the chord module's
+// BellCloud out-of-bounds read fixed (the inactive slots carry the
+// identity semitone 0). The four r15 legacy reference hashes hold (the
+// legacy config pins the pre-R45 cold-start law); the two r19-default
+// shifted-config hashes were re-pinned (the documented cause).
+const char* versionString() { return "octavox-native 16.10.0"; }
 
 }  // namespace octavox

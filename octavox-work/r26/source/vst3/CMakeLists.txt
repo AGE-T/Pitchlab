@@ -270,6 +270,8 @@ smtg_add_vst3plugin(octavoxnative
         octavox_native_processor.h
         octavox_params.cpp
         octavox_params.h
+        octavox_presets.cpp       # R45: the shared factory preset table
+        octavox_presets.h
         octavox_build_config.h
         octavox_ids.h
         factory.cpp
@@ -297,6 +299,7 @@ endif()
 add_executable(octavox_vst3_wrapper_tests
     octavox_vst3_tests.cpp
     octavox_params.cpp
+    octavox_presets.cpp       # R45: the model's factory table
     octavox_native_processor.cpp
     factory.cpp
     ${OCTAVOX_UI_SOURCES}   # R33: createView references MinimalView
@@ -542,7 +545,8 @@ add_dependencies(octavox_r44_coexistence octavoxnative)
 # ---------------------------------------------------------------------------
 add_executable(octavox_preset_pack
     octavox_preset_pack.cpp
-    octavox_params.cpp)
+    octavox_params.cpp
+    octavox_presets.cpp)   # R45: the shared factory table
 target_compile_definitions(octavox_preset_pack PRIVATE ${OCTAVOX_VST3_VARIANT_DEF})
 target_link_libraries(octavox_preset_pack PRIVATE octavox_core_vst3 sdk)
 target_include_directories(octavox_preset_pack PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -557,6 +561,7 @@ endif()
 add_executable(octavox_ui_tests
     octavox_ui_tests.cpp
     octavox_params.cpp
+    octavox_presets.cpp       # R45: the model's factory table
     octavox_native_processor.cpp
     factory.cpp
     ${OCTAVOX_UI_SOURCES}
@@ -581,6 +586,7 @@ endif()
 add_executable(octavox_ui_screenshot
     octavox_ui_screenshot.cpp
     octavox_params.cpp
+    octavox_presets.cpp       # R45: the model's factory table
     octavox_native_processor.cpp
     factory.cpp
     ${OCTAVOX_UI_SOURCES}

@@ -1191,7 +1191,13 @@ static void caseEventsBlockPositions(CaseResult& c) {
     using octavox::vst3wrap::normalizedFromPlain;
 
     const int HOST_BLOCK = 1024;
-    const int N = 6 * HOST_BLOCK;
+    // R45: the stream runs PAST the cold-start gate window (the deepest
+    // voice bound is base + 2*grain + 64 ~= 8.6k samples + the 15 ms
+    // ramp): the block-end GAIN event's effect must be OBSERVABLE, and
+    // under the R45 gate an engaged voice is held silent until its taps
+    // can read valid history -- a 6-block stream never opened voice 1
+    // and the event had no audible effect at all).
+    const int N = 12 * HOST_BLOCK;
     Lcg rng(1122334455);
     std::vector<float> in(N), wrapOut(N);
     rng.fill(in);
@@ -3268,10 +3274,12 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     the R42 Chord Architecture law; the 'OVR1' v6 blob is round-INDEPENDENT
     //     -- the v6/v5/v4/v3/v2 restore chain elsewhere in this suite already
     //     proves blobs never carried the class identity).
+    //     R44: 1.7.0 (the Choir Voicing). R45: 1.8.0 (the Cold-Start Gate
+    //     + the PRESET strip; 55-param surface unchanged, 16.10.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.7.0") == 0,
-              "the plugin version must be 1.6.0 (the R43 Chord Dynamics "
-              "round; 55-param surface, 16.8.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.8.0") == 0,
+              "the plugin version must be 1.8.0 (the R45 Cold-Start Gate "
+              "round; 55-param surface, 16.10.0 core)");
     }
 }
 

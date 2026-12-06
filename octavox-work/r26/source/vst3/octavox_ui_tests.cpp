@@ -33,6 +33,7 @@
 // ---------------------------------------------------------------------------
 #include "octavox_minimal_view.h"
 #include "octavox_ui_font.h"
+#include "octavox_presets.h"  // R45: the factory table
 #include "octavox_ui_renderer.h"
 
 #include "octavox_native_processor.h"
@@ -372,36 +373,42 @@ static void caseHitMapCoverage(CaseResult& c) {
         uint32_t id;
     } pts[] = {
         {720, 16, kBypass},       // header bypass LED zone
-        {200, 77, kPitch},        // pitch track
-        {419, 77, kVoices},       // voices minus
-        {559, 77, kVoices},       // voices plus
-        {600, 77, kSpread},       // harmony map
-        {200, 123, kFeedback},    // feedback track
-        {485, 123, kWetDry},      // mix track
-        {651, 123, kStereoWidth}, // R34: stereo width track
+        {200, 109, kPitch},        // pitch track
+        {419, 109, kVoices},       // voices minus
+        {559, 109, kVoices},       // voices plus
+        {600, 109, kSpread},       // harmony map
+        {200, 155, kFeedback},    // feedback track
+        {485, 155, kWetDry},      // mix track
+        {651, 155, kStereoWidth}, // R34: stereo width track
         // R35: the Low End panel (row C = SUB, row D = HARMONICS).
-        {33, 181, kSubEnable},    // sub toggle box
-        {150, 181, kSubLevel},    // sub level track
-        {329, 181, kSubOctaves},  // sub octaves toggle (1|2)
-        {410, 182, kSubRangeLo},  // range LO field
-        {490, 182, kSubRangeHi},  // range HI field
-        {33, 227, kHarmEnable},   // harmonics toggle box
-        {150, 227, kHarmLevel},   // harmonics level track
-        {350, 227, kHarmShape},   // shape track
-        {490, 227, kLowDuck},     // duck track
-        {600, 228, kLowXover},    // crossover field
-        {660, 227, kLowSolo},     // R38: the solo cycler
+        {33, 213, kSubEnable},    // sub toggle box
+        {150, 213, kSubLevel},    // sub level track
+        {329, 213, kSubOctaves},  // sub octaves toggle (1|2)
+        {410, 214, kSubRangeLo},  // range LO field
+        {490, 214, kSubRangeHi},  // range HI field
+        {33, 259, kHarmEnable},   // harmonics toggle box
+        {150, 259, kHarmLevel},   // harmonics level track
+        {350, 259, kHarmShape},   // shape track
+        {490, 259, kLowDuck},     // duck track
+        {600, 260, kLowXover},    // crossover field
+        {660, 259, kLowSolo},     // R38: the solo cycler
         // R42: the CHORD panel (the mode cycler, the seed field, the R
         // button -- the R hit carries param kChordSeed and the gesture
         // ALSO edits kChordMode; both are in this list).
-        {33, 284, octavox::vst3wrap::kChordMode},    // the mode cycler box
-        {430, 286, octavox::vst3wrap::kChordSeed},   // the seed value field
-        {672, 289, octavox::vst3wrap::kChordSeed},   // the R button
+        {33, 316, octavox::vst3wrap::kChordMode},    // the mode cycler box
+        {430, 318, octavox::vst3wrap::kChordSeed},   // the seed value field
+        {672, 321, octavox::vst3wrap::kChordSeed},   // the R button
         // R43: the dynamic layer's row 2 (the MOTION / DRIFT / PAN value
         // fields -- the range-field pattern).
-        {52, 328, octavox::vst3wrap::kChordMotion},  // the motion field
-        {288, 328, octavox::vst3wrap::kChordDrift},   // the drift field
-        {528, 328, octavox::vst3wrap::kChordPan},     // the pan field
+        {52, 360, octavox::vst3wrap::kChordMotion},  // the motion field
+        {288, 360, octavox::vst3wrap::kChordDrift},   // the drift field
+        {528, 360, octavox::vst3wrap::kChordPan},     // the pan field
+        // R45: the PRESET strip's buttons. The press applies the whole
+        // factory program (one gesture triplet per edited parameter --
+        // preset 0's ids are all in this table; the casePresetStrip case
+        // below pins the full semantics).
+        {107, 64, octavox::vst3wrap::kChordMode},  // [<] (applies a program)
+        {611, 64, octavox::vst3wrap::kChordMode},  // [>] (applies a program)
     };
     for (const auto& t : pts) {
         m.press(t.x, t.y);
@@ -432,7 +439,7 @@ static void caseHitMapCoverage(CaseResult& c) {
         const int cx = 24 + v * 93;
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
                                    voiceDelayId(v), voiceMuteId(v)};
-        const int ys[] = {422, 441, 458, 481};
+        const int ys[] = {454, 473, 490, 513};  // R45: +32 px
         for (int k = 0; k < 4; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
@@ -444,8 +451,8 @@ static void caseHitMapCoverage(CaseResult& c) {
     check(c, allVoices, "all 32 per-voice controls hit their param");
     // A blank spot starts nothing.
     const size_t before = mh2.ev.size();
-    m2.press(400, 46);
-    m2.release(400, 46);
+    m2.press(8, 300);   // R45: the left background margin (definitely blank)
+    m2.release(8, 300);
     check(c, mh2.ev.size() == before, "blank area is inert");
 }
 
@@ -457,7 +464,7 @@ static void caseSliderDragProtocol(CaseResult& c) {
     m.tick();
 
     // Press at 25 % of the pitch track, drag to 60 %, release.
-    const int trackX = 24, trackW = 366, trackY = 77;
+    const int trackX = 24, trackW = 366, trackY = 109;  // R45: +32
     const int x0 = trackX + trackW / 4, x1 = trackX + (trackW * 3) / 5;
     m.press(x0, trackY);
     check(c, mh.ev.size() >= 2 && mh.ev[0].kind == 0 && mh.ev[0].id == kPitch,
@@ -522,7 +529,7 @@ static void caseSliderDragProtocol(CaseResult& c) {
         p->setComponentHandler(&mhW);
         MinimalUiModel mw(p, p, "V");
         mw.tick();
-        const int wx = 576, ww = 150, wy = 123;
+        const int wx = 576, ww = 150, wy = 155;  // R45: +32
         mw.press(wx + ww / 4, wy);
         mw.dragTo(wx + (ww * 4) / 5, wy);
         mw.release(wx + (ww * 4) / 5, wy);
@@ -570,7 +577,7 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // V1 transpose field: drag UP by 50 px == +1.00 st (0.02/px).
     // (Consecutive gestures on the same control are spaced > 4 px apart so
     // the model's double-click detector does not fire between them.)
-    const int cx = 24 + 42, cy = 422;  // R43: +32
+    const int cx = 24 + 42, cy = 454;  // R43: +32, R45: +32
     m.press(cx, cy);
     m.dragTo(cx, cy - 50);
     m.release(cx, cy - 50);
@@ -591,9 +598,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 460);
-    m.dragTo(cx, 460 - 25);
-    m.release(cx, 460 - 25);
+    m.press(cx, 492);   // R45: +32
+    m.dragTo(cx, 492 - 25);
+    m.release(cx, 492 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -615,8 +622,8 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 483);
-    m.release(24 + 42, 483);
+    m.press(24 + 42, 515);
+    m.release(24 + 42, 515);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
                  mh.ev[b0 + 2].kind == 2,
@@ -626,21 +633,21 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Voices stepper: +,+,+ from 1 -> 4 (clicks spaced > 4 px so the
     // double-click detector stays quiet); - takes it back to 3.
-    m.press(559, 77);
-    m.release(559, 77);
-    m.press(565, 77);
-    m.release(565, 77);
-    m.press(570, 77);
-    m.release(570, 77);
+    m.press(559, 109);
+    m.release(559, 109);
+    m.press(565, 109);
+    m.release(565, 109);
+    m.press(570, 109);
+    m.release(570, 109);
     check(c, m.cachedPlain(kVoices) == 4.0, "voices 1 -> 4 via three +");
-    m.press(419, 77);
-    m.release(419, 77);
+    m.press(419, 109);
+    m.release(419, 109);
     check(c, m.cachedPlain(kVoices) == 3.0, "voices 4 -> 3 via -");
     // Clamp at the domain edges.
     MinimalUiModel m2(p, p, "V");
     p->setParamNormalized(kVoices, normalizedFromPlain(kVoices, 1.0));
-    m2.press(419, 77);
-    m2.release(419, 77);
+    m2.press(419, 109);
+    m2.release(419, 109);
     check(c, m2.cachedPlain(kVoices) == 1.0, "voices - clamps at 1");
 
     // R34.1 regression pin (the reported bug): rapid SAME-SPOT clicks on
@@ -653,19 +660,19 @@ static void caseToggleAndStepper(CaseResult& c) {
     m5.tick();
     check(c, m5.cachedPlain(kVoices) == 1.0, "hotfix baseline voices = 1");
     const size_t bh = mh.ev.size();
-    m5.press(559, 77);   // the exact same pixel, three times, each within
-    m5.release(559, 77); // the 400 ms window and the 4 px radius of the
-    m5.press(559, 77);   // previous click -- under the old code click 2
-    m5.release(559, 77); // reset to the default 1 and click 3 stepped to 2
-    m5.press(559, 77);
-    m5.release(559, 77);
+    m5.press(559, 109);   // the exact same pixel, three times, each within
+    m5.release(559, 109); // the 400 ms window and the 4 px radius of the
+    m5.press(559, 109);   // previous click -- under the old code click 2
+    m5.release(559, 109); // reset to the default 1 and click 3 stepped to 2
+    m5.press(559, 109);
+    m5.release(559, 109);
     check(c, m5.cachedPlain(kVoices) == 4.0,
           "same-spot rapid + clicks step 1 -> 4 (no reset)");
     // And the rapid pair on "-" steps back down, never resets to default.
-    m5.press(419, 77);
-    m5.release(419, 77);
-    m5.press(419, 77);
-    m5.release(419, 77);
+    m5.press(419, 109);
+    m5.release(419, 109);
+    m5.press(419, 109);
+    m5.release(419, 109);
     check(c, m5.cachedPlain(kVoices) == 2.0,
           "same-spot rapid - clicks step 4 -> 2 (no reset)");
     // Each click performed exactly one begin/perform/end triple (3 clicks
@@ -678,10 +685,10 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m6(p, p, "V");
     m6.tick();
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
-    m6.press(24 + 42, 483);
-    m6.release(24 + 42, 483);
-    m6.press(24 + 42, 483);
-    m6.release(24 + 42, 483);
+    m6.press(24 + 42, 515);
+    m6.release(24 + 42, 515);
+    m6.press(24 + 42, 515);
+    m6.release(24 + 42, 515);
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
           "rapid mute pair flips twice, back to 1 (no reset stick)");
 
@@ -689,8 +696,8 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m3(p, p, "V");
     m3.tick();
     check(c, m3.cachedPlain(kSpread) == 1.0, "harmony map default ON");
-    m3.press(600, 77);
-    m3.release(600, 77);
+    m3.press(600, 109);
+    m3.release(600, 109);
     check(c, m3.cachedPlain(kSpread) == 0.0, "harmony map toggles OFF");
 
     // Bypass LED zone toggles bypass.
@@ -713,11 +720,11 @@ static void caseDoubleClickDefault(CaseResult& c) {
     m.tick();
     check(c, m.cachedPlain(kPitch) == -13.37, "pitch preset -13.37");
     const size_t b0 = mh.ev.size();
-    m.press(200, 77);
-    m.release(200, 77);
+    m.press(200, 109);
+    m.release(200, 109);
     const size_t b1 = mh.ev.size();
-    m.press(201, 77);  // within the 4 px radius: a double-click
-    m.release(201, 77);
+    m.press(201, 109);  // within the 4 px radius: a double-click
+    m.release(201, 109);
     check(c, m.cachedPlain(kPitch) == 0.0, "double-click resets to default 0");
     // The second click produced exactly one begin/perform/end triple.
     check(c, mh.ev.size() - b1 == 3, "double-click = one discrete triple");
@@ -730,10 +737,10 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 460);
-    m.release(cx5, 460);
-    m.press(cx5, 460);
-    m.release(cx5, 460);
+    m.press(cx5, 492);   // R45: +32
+    m.release(cx5, 492);
+    m.press(cx5, 492);
+    m.release(cx5, 492);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
 }
@@ -747,12 +754,12 @@ static void caseLowEndControls(CaseResult& c) {
 
     // The section toggles: bool flips, one protocol triple each.
     const size_t b0 = mh.ev.size();
-    m.press(33, 181);  // SUB enable box (row C)
-    m.release(33, 181);
+    m.press(33, 213);  // SUB enable box (row C)
+    m.release(33, 213);
     check(c, m.cachedPlain(kSubEnable) == 1.0, "sub toggle flips ON");
     check(c, mh.ev.size() - b0 == 3, "sub toggle = one begin/perform/end");
-    m.press(33, 227);  // HARMONICS enable box (row D)
-    m.release(33, 227);
+    m.press(33, 259);  // HARMONICS enable box (row D)
+    m.release(33, 259);
     check(c, m.cachedPlain(kHarmEnable) == 1.0, "harm toggle flips ON");
 
     // The Sub Octaves control is a TWO-VALUE discrete control (1 | 2):
@@ -761,13 +768,13 @@ static void caseLowEndControls(CaseResult& c) {
     MinimalUiModel m2(p, p, "V");
     m2.tick();
     check(c, m2.cachedPlain(kSubOctaves) == 1.0, "octaves default 1");
-    m2.press(329, 181);
-    m2.release(329, 181);
+    m2.press(329, 213);
+    m2.release(329, 213);
     check(c, m2.cachedPlain(kSubOctaves) == 2.0, "octaves click -> 2");
-    m2.press(329, 181);
-    m2.release(329, 181);
-    m2.press(329, 181);
-    m2.release(329, 181);
+    m2.press(329, 213);
+    m2.release(329, 213);
+    m2.press(329, 213);
+    m2.release(329, 213);
     check(c, m2.cachedPlain(kSubOctaves) == 2.0,
           "rapid octaves pair flips twice (no default reset)");
 
@@ -776,7 +783,7 @@ static void caseLowEndControls(CaseResult& c) {
     // symmetric, so 75% of the track is +3.0 dB, not +6). Double-click =
     // the default 0 dB.
     {
-        const int lx = 120, lw = 170, ly = 181;
+        const int lx = 120, lw = 170, ly = 213;  // R45: +32
         MockHandler mhL;
         p->setComponentHandler(&mhL);
         MinimalUiModel ml(p, p, "V");
@@ -807,31 +814,31 @@ static void caseLowEndControls(CaseResult& c) {
         p->setComponentHandler(&mhR);
         MinimalUiModel mr(p, p, "V");
         mr.tick();
-        mr.press(410, 182);
-        mr.dragTo(410, 182 - 40);
-        mr.release(410, 182 - 40);
+        mr.press(410, 214);
+        mr.dragTo(410, 214 - 40);
+        mr.release(410, 214 - 40);
         check(c, mr.cachedPlain(kSubRangeLo) == 30.0,
               "40px up = LO 20 -> 30 Hz");
         // (>=5 px from the previous press so the double-click detector
         // stays quiet -- the clamp gesture must be a real drag.)
-        mr.press(416, 182);
-        mr.dragTo(416, 182 + 5000);
-        mr.release(416, 182 + 5000);
+        mr.press(416, 214);
+        mr.dragTo(416, 214 + 5000);
+        mr.release(416, 214 + 5000);
         check(c, mr.cachedPlain(kSubRangeLo) == 10.0, "LO clamps at 10 Hz");
-        mr.press(422, 182);  // 6 px from the clamp press: no stray dbl
-        mr.release(422, 182);
-        mr.press(422, 182);  // same spot, rapid: the double-click
-        mr.release(422, 182);
+        mr.press(422, 214);  // 6 px from the clamp press: no stray dbl
+        mr.release(422, 214);
+        mr.press(422, 214);  // same spot, rapid: the double-click
+        mr.release(422, 214);
         check(c, mr.cachedPlain(kSubRangeLo) == 20.0,
               "LO double-click resets to 20 Hz");
-        mr.press(490, 182);
-        mr.dragTo(490, 182 - 20);
-        mr.release(490, 182 - 20);
+        mr.press(490, 214);
+        mr.dragTo(490, 214 - 20);
+        mr.release(490, 214 - 20);
         check(c, mr.cachedPlain(kSubRangeHi) == 65.0,
               "20px up = HI 60 -> 65 Hz");
-        mr.press(600, 228);
-        mr.dragTo(600, 228 - 25);
-        mr.release(600, 228 - 25);
+        mr.press(600, 260);
+        mr.dragTo(600, 260 - 25);
+        mr.release(600, 260 - 25);
         check(c, mr.cachedPlain(kLowXover) == 125.0,
               "25px up = XOVER 100 -> 125 Hz");
         p->setComponentHandler(nullptr);
@@ -843,12 +850,12 @@ static void caseLowEndControls(CaseResult& c) {
         p->setComponentHandler(&mhS);
         MinimalUiModel ms(p, p, "V");
         ms.tick();
-        ms.press(320 + 120 / 2, 227);
-        ms.release(320 + 120 / 2, 227);
+        ms.press(320 + 120 / 2, 259);
+        ms.release(320 + 120 / 2, 259);
         const double sh = ms.cachedPlain(kHarmShape);
         check(c, sh > 0.49 && sh < 0.52, "shape centre press ~= 0.5");
-        ms.press(460 + 100 - 1, 227);
-        ms.release(460 + 100 - 1, 227);
+        ms.press(460 + 100 - 1, 259);
+        ms.release(460 + 100 - 1, 259);
         check(c, ms.cachedPlain(kLowDuck) == 1.0, "duck right end = 100%");
         p->setComponentHandler(nullptr);
     }
@@ -896,7 +903,7 @@ static void caseLowEndStatus(CaseResult& c) {
     check(c, locked, "110 Hz tracks (id 7 ~= -1500.2 cents)");
     if (!locked) return;
     // The status band scanner (the row renders at y=236 inside the panel).
-    constexpr int kBandY0 = 232, kBandY1 = 248;
+    constexpr int kBandY0 = 264, kBandY1 = 280;  // R45: +32
     auto bandCount = [&](const std::vector<uint32_t>& buf, uint32_t col) {
         size_t n = 0;
         for (int y = kBandY0; y < kBandY1; ++y)
@@ -1065,7 +1072,15 @@ static void caseGoldenRender(CaseResult& c) {
     // tag rolled R43 -> R44, and the CHORD panel's recipe census line
     // grew from "N voices" to "N voices - M tones" (the choir's sectional
     // doubling, made visible). The layout itself is UNCHANGED (784x656).
-    const uint64_t kGolden = 0x8cd815cdec01781eULL;  // the R44 pin (tag + census line)
+    // R45 re-pin (DELIBERATE layout change, documented -- the PRESET
+    // strip round): the PRESET strip joined between the header and the
+    // global panel (frame (16,48,752,32): the PRESET label + the [<] /
+    // [>] buttons + the live name display "Custom" + the index), the view
+    // grew 784x656 -> 784x688, every panel below the header shifted down
+    // by 32 px, the footer identity line reads "R45 - FIXED 784x688", and
+    // the header's round tag rolled R44 -> R45 -- the frame hash changed
+    // consciously from the R44 pin 0x8cd815cdec01781e.
+    const uint64_t kGolden = 0x01c048f2373dbc2dULL;  // the R45 pin (the PRESET strip)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1102,6 +1117,117 @@ static void caseGoldenRender(CaseResult& c) {
 }
 
 //==========================================================================
+// B7. R45: the PRESET strip (the factory programs in the editor)
+//==========================================================================
+static void casePresetStrip(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    MinimalUiModel m(p, p, "V");
+    m.tick();
+    check(c, m.presetIndex() == -1,
+          "the default surface is Custom (no factory program matches)");
+
+    // [>] from Custom applies program 0 (Powerchord Wall), with ONE
+    // host-legal begin/perform/end triplet per edited parameter (4 edits
+    // -> 12 protocol events).
+    const size_t b0 = mh.ev.size();
+    m.press(611, 64);   // the [>] button
+    m.release(611, 64);
+    check(c, m.presetIndex() == 0, "[>] from Custom -> program 0");
+    check(c, mh.ev.size() - b0 == kFactoryPresets[0].nEdits * 3,
+          "one gesture triplet per edited parameter");
+    for (int i = 0; i < kFactoryPresets[0].nEdits; ++i) {
+        const auto& e0 = mh.ev[b0 + 3 * i];
+        const auto& e1 = mh.ev[b0 + 3 * i + 1];
+        const auto& e2 = mh.ev[b0 + 3 * i + 2];
+        check(c, e0.kind == 0 && e1.kind == 1 && e2.kind == 2,
+              "the triplet order (edit " + std::to_string(i) + ")");
+        check(c, e1.id == kFactoryPresets[0].edits[i].id,
+              "the edit id order (edit " + std::to_string(i) + ")");
+    }
+    // Every edited parameter landed on the table's plain value.
+    for (int i = 0; i < kFactoryPresets[0].nEdits; ++i)
+        check(c, m.cachedPlain(kFactoryPresets[0].edits[i].id) ==
+                      kFactoryPresets[0].edits[i].plain,
+              "the program value (param " +
+                  std::to_string(kFactoryPresets[0].edits[i].id) + ")");
+    // tick() keeps the match (the matcher re-derives it from the surface).
+    m.tick();
+    check(c, m.presetIndex() == 0, "tick() holds the program match");
+
+    // A hand edit drops to Custom (the matcher sees EVERY parameter).
+    p->setParamNormalized(kPitch, normalizedFromPlain(kPitch, 7.0));
+    m.tick();
+    check(c, m.presetIndex() == -1,
+          "a hand edit drops the name to Custom");
+    // Restoring the value brings the program name back (the matcher is
+    // stateless -- it resolves the SURFACE, not the edit history).
+    p->setParamNormalized(kPitch, normalizedFromPlain(kPitch, 0.0));
+    m.tick();
+    check(c, m.presetIndex() == 0,
+          "restoring the value resolves the program name again");
+
+    // [<] steps back (0 -> 27 wraps), [>] wraps forward (27 -> 0).
+    m.press(107, 64);   // the [<] button
+    m.release(107, 64);
+    check(c, m.presetIndex() == kFactoryPresetCount - 1,
+          "[<] from program 0 wraps to the last program");
+    m.press(611, 64);
+    m.release(611, 64);
+    check(c, m.presetIndex() == 0, "[>] from the last program wraps to 0");
+
+    // [<] from Custom enters at the LAST program.
+    p->setParamNormalized(kPitch, normalizedFromPlain(kPitch, 7.0));
+    m.tick();
+    check(c, m.presetIndex() == -1, "hand edit -> Custom again");
+    m.press(107, 64);
+    m.release(107, 64);
+    check(c, m.presetIndex() == kFactoryPresetCount - 1,
+          "[<] from Custom -> the last program");
+
+    // The host-side load path: a HOST applying a factory program's
+    // parameters (setParamNormalized, the host browser's preset load)
+    // resolves to the name through tick()'s matcher -- the strip and the
+    // host's own preset list can never disagree.
+    {
+        Steinberg::IPtr<OctavoxNativeProcessor> p2(makeProcessor(), false);
+        MinimalUiModel m2(p2, p2, "V");
+        m2.tick();
+        check(c, m2.presetIndex() == -1, "fresh instance starts Custom");
+        Surface expect = defaultSurface();
+        const FactoryPreset& prog = kFactoryPresets[16];  // Bass Stack
+        applyFactoryPreset(expect, prog);
+        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id)
+            p2->setParamNormalized(
+                id, normalizedFromPlain(id, surfaceFieldPlain(expect, id)));
+        m2.tick();
+        check(c, m2.presetIndex() == 16,
+              "a host-side program load resolves to the name");
+        // and a one-parameter difference breaks the match
+        p2->setParamNormalized(kFeedback, normalizedFromPlain(kFeedback, 0.5));
+        m2.tick();
+        check(c, m2.presetIndex() == -1,
+              "a one-parameter difference -> Custom");
+    }
+
+    // The strip renders: the name text exists in the frame at the preset
+    // name position (accent pixels in the strip's row) -- a light probe
+    // (the golden frame pins the full bitmap).
+    {
+        auto buf = renderModel(m);
+        int accentInStrip = 0;
+        for (int y = 57 - 4; y < 57 + 12; ++y)   // the name row (R45 strip)
+            for (int x = 130; x < 590; ++x)
+                if (buf[(size_t)(y * 784 + x)] ==
+                    octavox::vst3wrap::ui::UiRenderer::kColAccent)
+                    ++accentInStrip;
+        check(c, accentInStrip > 20, "the program name renders (accent)");
+    }
+}
+
+//==========================================================================
 // C. View lifecycle + X11 pixel identity
 //==========================================================================
 
@@ -1133,7 +1259,7 @@ static void caseViewLifecycle(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize");
     check(c, vr.right - vr.left == MinimalUiModel::kWidth &&
                  vr.bottom - vr.top == MinimalUiModel::kHeight,
-          "size 784x656 (the R43 re-pin)");
+          "size 784x688 (the R45 re-pin: the PRESET strip)");
     // attached without a frame / with a bogus type must fail cleanly.
     check(c, view->attached((void*)0x1234, "Bogus") == kResultFalse,
           "bogus platform type refused");
@@ -1316,6 +1442,7 @@ int main() {
         {"low_end_controls", caseLowEndControls},
         {"low_end_status", caseLowEndStatus},
         {"telemetry_display_values", caseTelemetryDisplayValues},
+        {"preset_strip", casePresetStrip},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},
 #if defined(__linux__)
