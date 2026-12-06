@@ -2008,3 +2008,15 @@ Stage Summary:
 - The deepest finding: the engine's setVoiceBaseDelay is NOT idempotent at an unchanged value (a pending apply re-computes the parking voices' park targets) -- the wrapper now change-gates the chord delay pushes; the R43 spectral neutrality is probe-proven bit-exact.
 - Delivery: PitchLab_R44_ChoirVoicing_VST3.zip (Linux bundle + the 28-preset pack + report + findings + probe + logs + screenshots); core 16.9.0, identity 1.7.0, FUIDs re-minted per round; blob v7 UNCHANGED (55 params -- the choir is the recipe's law, never the surface's).
 - Next: R45 (the recorded decision points) -- the morphing layer (A/B/C recipe matrices + a continuous Morph parameter; the recipe's new axes are exactly what a morph interpolates), the manual-layer position pan, or the section-wandering stage.
+---
+Task ID: R44-PUSH
+Agent: Z.ai Code (main agent)
+Task: The R44 push closure (the R41-R43W lesson: PUSH AT THE END)
+
+Work Log:
+- Staged the R44 delivery precisely (45 files, +4225/-336): the cumulative r26 source line (chord/dynamics/dsp + the wrapper + the tests + the bench + the probe), the R44 docs (round + findings), the octavox-work/r44 evidence tree, the delivery zip + the sha256 sidecar + the editor screenshots, the web round bump (page/layout/report-viewer), the CI workflow's round roll (the BUNDLE env R43 -> R44 -- the exact class the R40 versioned-build law makes every round's duty -- + the 171-case labels + the 31-case wrapper step), and the .gitignore additions (the dual_nulltest_out outputs, the r44 staging trees). Excluded the sandbox reset's mode-only flips (the r24 trees), .zscripts/dev.pid, the r32/r33/r41/r43 package_README staging copies, the r40 stray, tool-results.
+- Pushed: 2bcb35a7..3cfd5f70 -> origin/r31-telemetry-demo. CI run 47654044523 GREEN end-to-end: linux-vst3 SUCCESS (build + wrapper 31 + module 19 + UI 13 under Xvfb + validator 47 + the machine-code record), linux-core SUCCESS (the 171-case suite, Release + ASan/UBSan), windows-vst3 SUCCESS (the Zig 0.13.0 cross-build of the R44 PE32+ twin + the machine-code gates) -- the R44 choir voicing builds and verifies clean on GitHub Actions on both platforms.
+
+Stage Summary:
+- The R44 delivery CLOSED on origin (tip 3cfd5f70) with CI green on all three legs; the Windows R44 twin is CI-built and machine-code-verified.
+- Next: R45 -- the recorded decision points: the morphing layer (A/B/C recipe matrices + a continuous Morph parameter; the recipe's new axes are exactly what a morph interpolates), the manual-layer position pan, or the section-wandering stage.
