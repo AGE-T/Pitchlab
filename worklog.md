@@ -2058,3 +2058,51 @@ Work Log:
 Stage Summary:
 - The R45 close-out CLOSED: the stale 16.9.0 suite evidence replaced with the final-build 16.10.0 capture (172/172 Release + ASan/UBSan, sanitizers:true, zero reports), the delivery zip re-pinned (sha256 74ce5230...), the web page's stale R44 badge + R41 metadata rolled to R45, the React 19 key warning fixed at its root (the RSC prop element), everything browser-verified with a clean console and lint.
 - Next: R46 (the recorded decision points) -- the morphing layer (A/B/C recipe matrices + a continuous Morph parameter), the manual-layer position pan, or the section-wandering stage; the push of the R41..R45 line when the origin remote is restored.
+
+---
+
+## R45 PUSH CLOSURE (2026-12-06, ~21:45 UTC) — the remote restored, the R45 line pushed (user-directed: "ott" + the fresh token upload)
+
+**Sandbox state**: the origin remote + credentials were lost to the reset (the R45 work
+sat LOCAL on the R24-base branch). The user re-uploaded upload/token.txt; the documented
+reset pattern re-applied verbatim: token secured to ~/.secrets/pitchlab_token (600) +
+~/.git-credentials (600, https://AGE-T:<token>@github.com), upload/token.txt deleted from
+the worktree, remote re-added de-tokenized as https://github.com/AGE-T/Pitchlab.git
+(the API confirmed the identity: AGE-T, the repo line = r31-telemetry-demo, main
+untouched).
+
+**The reconciliation** (the local branch had been reset to the R24 base ac6612c, so the
+local R45 commits could not fast-forward over the remote's R25-R44 line): the
+temp-index method, exactly as R41-R44 — a fresh index seeded from origin/r31-telemetry-demo
+(tip 89484620, the R44 push closure), then the R45 CONTENT delta applied from the local
+tree: 36 paths (15 new — OCTAVOX_R45_COLD_START_GATE.md, PITCHLAB_ROUND45_FINDINGS.md,
+TODO, octavox_presets.{h,cpp}, the five r32/r33/r41/r43 package_READMEs,
+r40_browser_verification.txt, r45/close_suite.sh, the delivery zip + sidecar, the two
+close-out screenshots; 21 modified — the 16-file r26/source R45 engine line, the web
+surface layout/page/report-viewer, the CI workflow labels, .gitignore, dev.pid,
+worklog) + the 44 tool-results scratch files untracked (the 80ba2a2 cleanup finally
+delivered). The 507 sandbox chmod-wave MODE-ONLY flips (r24 trees 491 + evidence 15 +
+PITCHLAB_ROUND24_FINDINGS.md) EXCLUDED per the R41 reconciliation law. Verified before
+push: the new tree vs the remote tip = exactly 15A+21M+44D and nothing else; the new
+tree vs the local R45 tree = 507 mode flips, 0 insertions/0 deletions (content
+bit-identical); the zip hash re-verified against the sidecar (74ce5230...).
+
+**Push**: COMPLETED as cbea6c27 (parent 89484620, tree b89d8c7a;
+r31-telemetry-demo: 89484620..cbea6c27, 36 files changed net + 44 untracked). Local
+main reset onto cbea6c27 — the local branch line now carries the full R25-R44 history
+again (HEAD == origin/r31-telemetry-demo, worktree clean except the vst3sdk gitlink's
+internal build state, unchanged).
+
+**CI run 47705174784 GREEN end-to-end** (~6.5 min total): linux-core (the R45 172-case
+suite, Release + ASan/UBSan) 245 s, linux-vst3 (build + 30/19/13/47 verification under
+Xvfb + the machine-code record) 100 s, windows-vst3 (the Zig 0.13.0 cross-build, the
+PE32+ twin machine-code verified) 186 s — the R45 fixes build and verify clean on
+GitHub Actions. main untouched (42757e7), the audit-fixes-world-signalsmith-pixel-ui
+parallel line untouched.
+
+**The line state after the push**: origin/r31-telemetry-demo = the full R31..R45
+delivery line, every round CI-green at its own push; the R45 delivery
+(PitchLab_R45_ColdStartGate_VST3.zip, sha256 74ce5230...) downloadable from the app's
+/ page. Next: R46 (the recorded decision points) — the morphing layer (A/B/C recipe
+matrices + a continuous Morph parameter), the manual-layer position pan, or the
+section-wandering stage.
