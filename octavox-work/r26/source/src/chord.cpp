@@ -1,24 +1,34 @@
 // ---------------------------------------------------------------------------
-// PITCHLAB HARMONIZER -- the chord recipe module: implementation (R42)
+// PITCHLAB HARMONIZER -- the chord recipe module: implementation (R42 + R44)
 // ============================================================================
-// The 13 fixed presets are compile-time 16-slot tables {semi, gain}. The
-// semitone constants of the inharmonic families are precomputed to 6
-// decimals from their exact laws (the core test re-derives the laws and
-// pins the tables to them at 0.001 st -- the constants ARE the determinism,
-// the laws are the provenance):
+// TWO FAMILIES, ONE TABLE SHAPE (the R44 Choir Voicing):
 //
-//   HarmonicSeries / NaturalHarmonic :  semi_n = 12*log2(n)
-//   Subharmonic                      :  semi_n = -12*log2(n)
-//   BellCloud                        :  semi_n = 12*log2(((2n+1)/3)^2)
-//                                       (the uniform-beam / tubular-bell
-//                                       stretched-partial law: partial 2 at
-//                                       2.78x, partial 3 at 5.44x -- the
-//                                       measured 2.76x/5.4x family)
+//   THE CHORDAL FAMILY (9 presets + Random) is a CHOIR on a stage: every
+//   semitone inside the register window [-14, +16] (deep / middle / high
+//   sections AROUND the input -- never the R42 [0, +47] upward ladder),
+//   chord tones DOUBLED in the same register by section singers (the leader
+//   at 0 ms near center, the doublers trailing 8..40 ms on the stage sides
+//   -- the user's own law: "Pl. -3 félhangból szól egyszerre három. Egy
+//   30 ms-el eltolva, egy 0ban egy pedig pannolva jobbra vagy balra, vagy
+//   akár mind a két irányba"), and nActive is the music's singer count,
+//   not always 16.
 //
-// The gain profiles are the three precomputed 16-entry families:
-//   FLAT 1.0 | DECAY 1/sqrt(i+1) | ARCH sin(pi*(i+1)/17)
-// (the random generator draws the FAMILY as an integer and copies the
-// table -- no floating-point control flow, bit-exact everywhere).
+//   THE SPECTRAL FAMILY (Harmonic Series, Subharmonic, Bell Cloud, Natural
+//   Harmonic) keeps its exact R42 physical-partial tables (the constants
+//   ARE the determinism, the laws are the provenance):
+//     HarmonicSeries / NaturalHarmonic :  semi_n = 12*log2(n)
+//     Subharmonic                      :  semi_n = -12*log2(n)
+//     BellCloud                        :  semi_n = 12*log2(((2n+1)/3)^2)
+//   with delayMs = 0 (the R42/R43 placement, bit-exact), pan = the R43
+//   even-index stage grid (double(2i-15)/15.0 -- the EXACT division
+//   panGains() performs, so the R44 position law reproduces the R43 pan
+//   field bit for bit on these modes), and windowCenter = 24 (the R43
+//   Shepard window [0, 48)).
+//
+// The gain profiles are precomputed constant families; the choir tables
+// carry their own per-singer gains (the leader forward, the doublers
+// supporting -- a section is somewhat louder than a solo voice, never 3x:
+// the engine's 1/nActive normalisation applies on top of every gain).
 // ---------------------------------------------------------------------------
 #include "octavox/chord.hpp"
 
@@ -64,97 +74,209 @@ constexpr double kBellSemi[12] = {
     55.726274, 60.060008, 63.911160, 67.376518, 70.526387, 73.413449,
 };
 
-// -- the 13 fixed presets ----------------------------------------------------
-// 1. POWERCHORD WALL -- the wall of unisons: 5x unison, 5x octave, 3x fifth,
-//    3x octave+fifth. Flat gain: the wall's density IS the design.
-constexpr double kPowerchordSemi[kRecipeVoices] = {
-    0, 0, 0, 0, 0, 12, 12, 12, 12, 12, 7, 7, 7, 19, 19, 19,
-};
-// 2. CATHEDRALS -- the organ registration: a full major-add9 tablature over
-//    two octaves with the 16' octave below (C,, through c'''); the lows
-//    carry (a gentle decay), the mixture ranks shimmer on top.
-constexpr double kCathedralsSemi[kRecipeVoices] = {
-    -12, 0, 4, 7, 11, 12, 14, 16, 19, 23, 24, 26, 28, 31, 35, 36,
-};
-// 3. SUSPENDED -- the quartal-sus ladder: 5ths/2nds stacked three octaves
-//    (C-F-G-C-D-F-G-C...); an arch gain (the middle rungs speak).
-constexpr double kSuspendedSemi[kRecipeVoices] = {
-    0, 5, 7, 12, 14, 17, 19, 24, 26, 29, 31, 36, 38, 41, 0, 0,
-};
-// 4. MAJ9 -- the wide major-9th voicing doubled over two octaves; flat.
-constexpr double kMaj9Semi[kRecipeVoices] = {
-    0, 4, 7, 11, 12, 14, 16, 19, 23, 24, 26, 28, 0, 0, 0, 0,
-};
-// 5. QUARTAL -- the quartal stack sixteens deep (0,5,10,... both down and
-//    up from the root); decay gain (the deep stack thins as it climbs).
-constexpr double kQuartalSemi[kRecipeVoices] = {
-    -20, -15, -10, -5, 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55,
-};
-// 6. POLYCHORD -- bitonality: C major below (two octaves), F# minor a
-//    sixth above (+18 st); arch gain (both keys speak as equals).
-constexpr double kPolychordSemi[kRecipeVoices] = {
-    0, 4, 7, 12, 16, 19, 18, 21, 25, 30, 33, 37, 0, 0, 0, 0,
-};
-// 7. ALTERED -- the altered-dominant tension stack (b9, #9, b5, #5 over the
-//    root and octave); flat gain: the tensions sit forward.
-constexpr double kAlteredSemi[kRecipeVoices] = {
-    0, 1, 4, 6, 8, 10, 12, 13, 16, 18, 20, 22, 0, 0, 0, 0,
-};
-// 8. CLUSTER -- the chromatic cluster over two octaves; decay gain (the
-//    cluster focuses toward its low edge instead of mud).
-constexpr double kClusterSemi[kRecipeVoices] = {
-    0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19,
-};
-// 11. BELL CLOUD -- the stretched-partial law, 12 partials; decay gain.
-// 12. CHORD CLOUD -- the major scale over two octaves, 16 voices; arch.
-constexpr double kChordCloudSemi[kRecipeVoices] = {
-    0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26,
-};
-
-struct PresetDef {
-    const double* semi;         // kRecipeVoices entries
-    const double* gain;         // kRecipeVoices entries
-    int nActive;
-};
-
-constexpr PresetDef kPresets[kNumPresets] = {
-    // 1 PowerchordWall
-    {kPowerchordSemi, kGainFlat, 16},
-    // 2 Cathedrals
-    {kCathedralsSemi, kGainDecay, 16},
-    // 3 Suspended
-    {kSuspendedSemi, kGainArch, 14},
-    // 4 Maj9
-    {kMaj9Semi, kGainFlat, 12},
-    // 5 Quartal
-    {kQuartalSemi, kGainDecay, 16},
-    // 6 Polychord
-    {kPolychordSemi, kGainArch, 12},
-    // 7 Altered
-    {kAlteredSemi, kGainFlat, 12},
-    // 8 Cluster
-    {kClusterSemi, kGainDecay, 16},
-    // 9 HarmonicSeries: semi = 12*log2(n), gain = 1/n (the natural
-    // partial roll-off; the DECAY table IS 1/sqrt -- see kHarmonicGain).
-    {kHarmonicSemi, nullptr, 16},  // gain wired at build (1/n -- below)
-    // 10 Subharmonic: semi = -12*log2(n), gain = 1/sqrt(n) (the acoustic
-    // recede law: deep partials fall off -- the R41 Low End doctrine).
-    {kSubharmonicSemi, kGainDecay, 16},
-    // 11 BellCloud: the stretched partials, 12 voices, decay gain.
-    {kBellSemi, kGainDecay, 12},
-    // 12 ChordCloud: the diatonic two-octave field, arch gain.
-    {kChordCloudSemi, kGainArch, 16},
-    // 13 NaturalHarmonic: the user's original 8-voice +36 st table
-    // (n = 1..8; beyond the manual +-24 surface by design), gain 1/n.
-    {kHarmonicSemi, nullptr, 8},   // gain wired at build (1/n -- below)
-};
-
 // The natural partial roll-off 1/n (i = 0..15 -> n = i+1).
 constexpr double kGainHarmonic[kRecipeVoices] = {
     1.000000, 0.500000, 0.333333, 0.250000, 0.200000, 0.166667, 0.142857,
     0.125000, 0.111111, 0.100000, 0.090909, 0.083333, 0.076923, 0.071429,
     0.066667, 0.062500,
 };
+
+// -- R44: the choir tables ----------------------------------------------------
+// One singer: {semitone, gain, lateness ms, stage position}. The layout law:
+//   * sections ordered bass -> middle -> high (ascending semitone);
+//   * a repeated semitone = one SECTION: exactly ONE leader (delayMs 0, the
+//     stage's center lane, |pan| <= 0.55) + 1..2 doublers (delayMs in
+//     [8, 40] -- the Haas trail region, distinct per doubler; |pan| >= 0.4,
+//     the stage sides, either direction);
+//   * a lone singer is always a leader (delayMs 0);
+//   * every semitone inside the choir window [-14, +16].
+constexpr int kChPowerchordN = 12;
+constexpr double kChPowerchord[kChPowerchordN][4] = {
+    // BASS: the root an octave down + the fifth below
+    {-12.0, 1.00, 0.0,  0.00},   // bass root leader
+    {-12.0, 0.62, 22.0, -0.70},  //   doubler: 22 ms, left
+    { -5.0, 0.90, 0.0, +0.45},   // bass fifth leader (right lane)
+    { -5.0, 0.58, 28.0, -0.50},  //   doubler: 28 ms, left
+    // MIDDLE: the root section -- the user's own example shape (three
+    // singers on ONE pitch: at 0, at +30 ms left, at +16 ms right)
+    {  0.0, 1.00, 0.0,  0.00},   // middle root leader
+    {  0.0, 0.62, 30.0, -0.70},  //   doubler: 30 ms, hard left
+    {  0.0, 0.58, 16.0, +0.70},  //   doubler: 16 ms, hard right
+    {  7.0, 0.90, 0.0,  0.00},   // middle fifth leader
+    {  7.0, 0.60, 26.0, +0.70},  //   doubler: 26 ms, right
+    {  7.0, 0.55, 12.0, -0.55},  //   doubler: 12 ms, left
+    // HIGH: the octave
+    { 12.0, 0.80, 0.0,  0.00},   // high octave leader
+    { 12.0, 0.50, 20.0, +0.60},  //   doubler: 20 ms, right
+};
+constexpr int kChCathedralsN = 12;
+constexpr double kChCathedrals[kChCathedralsN][4] = {
+    // the organ-choir: bass-heavy, the mixture ranks shimmering above
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 26.0, -0.70},
+    { -5.0, 0.85, 0.0, +0.50},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 18.0, +0.65},
+    {  4.0, 0.90, 0.0, -0.35},
+    {  4.0, 0.55, 24.0, -0.70},
+    {  7.0, 0.90, 0.0, +0.35},
+    {  7.0, 0.55, 30.0, +0.70},
+    { 12.0, 0.80, 0.0,  0.00},
+    { 12.0, 0.50, 22.0, -0.55},
+    { 16.0, 0.50, 0.0, +0.55},
+};
+constexpr int kChSuspendedN = 10;
+constexpr double kChSuspended[kChSuspendedN][4] = {
+    // the sus4 choir: root / fourth / fifth, the quartal openness
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 24.0, -0.65},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 30.0, +0.70},
+    {  5.0, 0.90, 0.0, -0.40},
+    {  5.0, 0.55, 16.0, -0.70},
+    {  7.0, 0.90, 0.0, +0.40},
+    {  7.0, 0.55, 28.0, +0.70},
+    { 12.0, 0.80, 0.0,  0.00},
+    { 12.0, 0.50, 20.0, -0.60},
+};
+constexpr int kChMaj9N = 11;
+constexpr double kChMaj9[kChMaj9N][4] = {
+    // the warm choir: the wide major-9th voicing
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 28.0, -0.70},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 15.0, +0.65},
+    {  4.0, 0.90, 0.0, -0.35},
+    {  4.0, 0.55, 30.0, -0.70},
+    {  7.0, 0.90, 0.0, +0.35},
+    {  7.0, 0.55, 22.0, +0.70},
+    { 14.0, 0.75, 0.0,  0.00},
+    { 14.0, 0.50, 18.0, -0.55},
+    { 16.0, 0.45, 0.0, +0.55},
+};
+constexpr int kChQuartalN = 11;
+constexpr double kChQuartal[kChQuartalN][4] = {
+    // the quartal stack, choir-centered: perfect fourths through the window
+    {-10.0, 0.85, 0.0, -0.45},
+    { -5.0, 1.00, 0.0,  0.00},
+    { -5.0, 0.60, 26.0, +0.65},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 30.0, -0.70},
+    {  0.0, 0.55, 14.0, +0.70},
+    {  5.0, 0.90, 0.0,  0.00},
+    {  5.0, 0.55, 20.0, -0.65},
+    { 10.0, 0.75, 0.0, +0.45},
+    { 10.0, 0.50, 24.0, +0.70},
+    { 15.0, 0.45, 0.0, -0.55},
+};
+constexpr int kChPolychordN = 12;
+constexpr double kChPolychord[kChPolychordN][4] = {
+    // bitonality, choir-sized: C below (bass + middle), F# above (the
+    // right-hand choir) -- the two keys stand on opposite stage sides
+    {-12.0, 0.90, 0.0,  0.00},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 28.0, -0.65},
+    {  4.0, 0.90, 0.0, -0.35},
+    {  4.0, 0.55, 18.0, +0.65},
+    {  7.0, 0.90, 0.0, +0.35},
+    {  7.0, 0.55, 30.0, -0.70},
+    {  6.0, 0.85, 0.0, +0.55},   // F# major above -- the second key
+    {  6.0, 0.50, 22.0, -0.55},
+    { 10.0, 0.80, 0.0, -0.55},
+    { 10.0, 0.50, 26.0, +0.65},
+    { 13.0, 0.50, 0.0, +0.55},
+};
+constexpr int kChAlteredN = 12;
+constexpr double kChAltered[kChAlteredN][4] = {
+    // the altered-dominant tensions, held inside the choir window
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 24.0, +0.65},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.60, 30.0, -0.70},
+    {  1.0, 0.60, 0.0, -0.55},   // b9
+    {  4.0, 0.85, 0.0,  0.00},   // 3
+    {  4.0, 0.50, 20.0, +0.65},
+    {  6.0, 0.75, 0.0, +0.55},   // b5
+    {  6.0, 0.50, 26.0, -0.60},
+    {  8.0, 0.60, 0.0, -0.45},   // #5
+    { 10.0, 0.75, 0.0,  0.00},   // b7
+    { 10.0, 0.50, 16.0, +0.70},
+};
+constexpr int kChClusterN = 12;
+constexpr double kChCluster[kChClusterN][4] = {
+    // the close cluster, bounded to ONE octave of the middle section + the
+    // octave bass below (the R42 two-octave chromatic smear, folded home)
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 22.0, -0.65},
+    { -1.0, 0.70, 0.0, -0.45},
+    { -1.0, 0.45, 18.0, +0.60},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.50, 30.0, +0.70},
+    {  1.0, 0.70, 0.0, +0.45},
+    {  1.0, 0.45, 24.0, -0.60},
+    {  2.0, 0.65, 0.0,  0.00},
+    {  2.0, 0.40, 15.0, -0.70},
+    {  3.0, 0.60, 0.0, -0.40},
+    {  3.0, 0.40, 28.0, +0.65},
+};
+constexpr int kChChordCloudN = 14;
+constexpr double kChChordCloud[kChChordCloudN][4] = {
+    // the diatonic wash, sectioned: the scale degrees as a full choir
+    {-12.0, 1.00, 0.0,  0.00},
+    {-12.0, 0.60, 26.0, -0.70},
+    { -5.0, 0.85, 0.0, +0.50},
+    {  0.0, 1.00, 0.0,  0.00},
+    {  0.0, 0.55, 30.0, +0.70},
+    {  2.0, 0.60, 0.0, -0.45},
+    {  4.0, 0.85, 0.0,  0.00},
+    {  4.0, 0.50, 18.0, -0.70},
+    {  5.0, 0.60, 0.0, +0.45},
+    {  7.0, 0.85, 0.0,  0.00},
+    {  7.0, 0.50, 24.0, +0.70},
+    {  9.0, 0.55, 0.0, -0.50},
+    { 12.0, 0.70, 0.0,  0.00},
+    { 14.0, 0.55, 0.0, +0.55},
+};
+
+/// The chordal family's preset descriptor (R44): a choir table.
+struct ChoirDef {
+    const double (*rows)[4];  ///< nActive rows of {semi, gain, delayMs, pan}
+    int nActive;
+};
+
+// Indexed by (mode - 1) for the CHORDAL modes only; the spectral modes
+// (9 HarmonicSeries, 10 Subharmonic, 11 BellCloud, 13 NaturalHarmonic)
+// keep the R42 PresetDef path below.
+constexpr int kChordalModeCount = 9;  // modes 1..8 + 12 (ChordCloud)
+constexpr ChoirDef kChordalPresets[kChordalModeCount] = {
+    {kChPowerchord, kChPowerchordN},  // 1 PowerchordWall
+    {kChCathedrals, kChCathedralsN},  // 2 Cathedrals
+    {kChSuspended, kChSuspendedN},    // 3 Suspended
+    {kChMaj9, kChMaj9N},              // 4 Maj9
+    {kChQuartal, kChQuartalN},        // 5 Quartal
+    {kChPolychord, kChPolychordN},    // 6 Polychord
+    {kChAltered, kChAlteredN},        // 7 Altered
+    {kChCluster, kChClusterN},        // 8 Cluster
+    {kChChordCloud, kChChordCloudN},  // 12 ChordCloud (index 8)
+};
+
+/// Is this mode a CHOIR mode (the R44 voicing)? Modes 1..8 + 12.
+constexpr bool isChoirMode(int mode) {
+    return (mode >= 1 && mode <= 8) || mode == 12;
+}
+
+// -- the spectral family (the R42 tables, unchanged) --------------------------
+struct PresetDef {
+    const double* semi;         // kRecipeVoices entries
+    const double* gain;         // kRecipeVoices entries
+    int nActive;
+};
+
+// The spectral modes only (indexed by their own mode ids in the switch
+// below -- kept as plain constants, the R42 values VERBATIM).
+constexpr PresetDef kSpectralHarmonic{kHarmonicSemi, nullptr, 16};
+constexpr PresetDef kSpectralSub{kSubharmonicSemi, kGainDecay, 16};
+constexpr PresetDef kSpectralBell{kBellSemi, kGainDecay, 12};
 
 const char* const kModeNames[15] = {
     "Off",
@@ -174,10 +296,36 @@ const char* const kModeNames[15] = {
     "Random",
 };
 
-// -- the random generator's musical vocabulary (integer semitone tables) -----
-constexpr int kScaleIonian[7] = {0, 2, 4, 5, 7, 9, 11};
-constexpr int kScaleAeolian[7] = {0, 2, 3, 5, 7, 8, 10};
-constexpr int kScaleDorian[7] = {0, 2, 3, 5, 7, 9, 10};
+// -- R44: the choir random generator's musical vocabulary ---------------------
+// The qualities (pitch classes, root first, ascending; the last entry of a
+// four-note quality is the color tone -- a 7th or a 9th).
+constexpr int kQualMaj[3] = {0, 4, 7};
+constexpr int kQualMin[3] = {0, 3, 7};
+constexpr int kQualSus[3] = {0, 5, 7};
+constexpr int kQualDim[3] = {0, 3, 6};
+constexpr int kQualAug[3] = {0, 4, 8};
+constexpr int kQualMaj7[4] = {0, 4, 7, 11};
+constexpr int kQualMin7[4] = {0, 3, 7, 10};
+constexpr int kQualDom7[4] = {0, 4, 7, 10};
+constexpr int kQualMaj9[4] = {0, 4, 7, 14};
+constexpr int kQualMin9[4] = {0, 3, 7, 14};
+
+// The section gain lanes (bass / middle / high): leaders forward, the
+// doublers supporting (a doubled section is somewhat louder than a solo
+// voice, never 3x -- the engine's 1/nActive normalisation rides on top).
+constexpr double kLeadGain[3] = {1.00, 0.90, 0.75};
+constexpr double kDoubleGain[3] = {0.62, 0.55, 0.50};
+
+// The doublers' stage sides (either direction, off the center lane).
+constexpr double kPanLeft[3] = {-0.70, -0.55, -0.45};
+constexpr double kPanRight[3] = {+0.45, +0.55, +0.70};
+
+// The section of a middle-mapped semitone (0 = bass, 1 = middle, 2 = high).
+constexpr int sectionOf(double semi) {
+    if (semi <= kChoirBassTop) return 0;
+    if (semi < kChoirHighBottom) return 1;
+    return 2;
+}
 
 }  // namespace
 
@@ -190,57 +338,143 @@ uint64_t splitmix64(uint64_t& state) {
 
 namespace {
 
-// The seeded random recipe: an INTEGER-ONLY decision tree (see the header).
-// Every musical choice is an integer draw; every output semitone is an
-// integer; the gain family is a constant-table copy. Bit-exact everywhere.
+// The seeded CHOIR generator (R44): an INTEGER-ONLY decision tree. Every
+// musical choice is an integer draw; the semitones are integers inside the
+// choir window; the delays/pans are constant-table copies; the gains are
+// the section lanes. Bit-exact reproducible everywhere (the R42 doctrine).
+//
+// THE LAYOUT LAW (the SATB stage picture):
+//   BASS   : the root an octave down (2..3 singers) + the quality's own
+//            fifth below (1 singer, drawn)
+//   MIDDLE : the quality's tones around the input (pc <= 7 at pc, pc > 7
+//            folded down an octave to pc-12 -- the close-position lane
+//            [-4, +7]); the root doubled (2..3 singers), the color tones
+//            1..2 singers each
+//   HIGH   : the root's octave up (1..2 singers) + the color top (the 9th
+//            at +14, or the tenth +16/+15 drawn on the non-9th qualities)
+// The singers are stacked ascending (bass first -- the stage's depth
+// order), trimmed to the 16-slot capacity from the top if a wide quality
+// draws wide everywhere (the high doublers drop first -- deterministic).
 ChordRecipe randomRecipe(uint32_t seed) {
     ChordRecipe r;
+    r.windowCenter = 0.0;  // the choir's centered Shepard window
     uint64_t s = 0x9E3779B97F4A7C15ULL * (static_cast<uint64_t>(seed) + 1ULL);
-    const int nActive =
-        6 + static_cast<int>(splitmix64(s) % 11ULL);   // 6..16
-    const int structure = static_cast<int>(splitmix64(s) % 4ULL);   // 0..3
-    const int scaleSel = static_cast<int>(splitmix64(s) % 3ULL);    // 0..2
-    const int disp = static_cast<int>(splitmix64(s) % 3ULL);        // 0..2
-    const int gsel = static_cast<int>(splitmix64(s) % 3ULL);        // 0..2
 
-    const int* scale = (scaleSel == 0) ? kScaleIonian
-                      : (scaleSel == 1) ? kScaleAeolian
-                                        : kScaleDorian;
-    // The octave-dispersion law: how far above the root the stack may
-    // spread (0: <= 1 octave, 1: <= 2, 2: <= 3) -- the per-voice octave
-    // lift is drawn from the range the family allows. The TOTAL spread is
-    // bounded by this law alone (the structure walk moves PITCH CLASSES,
-    // never octaves: a quartal stack's 15th voice is the (15*3 mod 7)th
-    // degree in a drawn octave, NOT +90 semitones up -- the anti-aliasing
-    // domain law: with fmax = 1200 Hz input, the widest recipe's top voice
-    // is +47 st = 14.3x -> 17.2 kHz < Nyquist at every supported rate).
-    const int maxLift = (disp == 0) ? 1 : (disp == 1) ? 2 : 3;
-
-    // The structure walk: voice i's DEGREE (pitch class) on the 7-step
-    // scale.
-    //   0 scale-run : consecutive degrees (the diatonic stack)
-    //   1 quartal   : every 3rd degree (the 5th steps -- a quartal stack)
-    //   2 third-run : every 2nd degree (a third stack)
-    //   3 scatter   : a fresh degree draw per voice (a scattered field)
-    int degree = 0;
-    for (int i = 0; i < nActive; ++i) {
-        int step;
-        if (structure == 3) {
-            step = static_cast<int>(splitmix64(s) % 7ULL);
-        } else {
-            step = degree % 7;  // a pitch class on the scale
-            degree += (structure == 1) ? 3 : (structure == 2) ? 2 : 1;
-        }
-        const int oct = static_cast<int>(splitmix64(s) %
-                                         static_cast<uint64_t>(maxLift + 1));
-        const int semi = scale[step] + 12 * oct;
-        r.semi[i] = static_cast<double>(semi);
-        const double* g = (gsel == 0) ? kGainFlat
-                          : (gsel == 1) ? kGainDecay
-                                        : kGainArch;
-        r.gain[i] = g[i];
+    // 1. the quality
+    const int q = static_cast<int>(splitmix64(s) % 10ULL);
+    const int* tones = kQualMaj;
+    int nTones = 3;
+    switch (q) {
+    case 0: tones = kQualMaj; nTones = 3; break;
+    case 1: tones = kQualMin; nTones = 3; break;
+    case 2: tones = kQualSus; nTones = 3; break;
+    case 3: tones = kQualDim; nTones = 3; break;
+    case 4: tones = kQualAug; nTones = 3; break;
+    case 5: tones = kQualMaj7; nTones = 4; break;
+    case 6: tones = kQualMin7; nTones = 4; break;
+    case 7: tones = kQualDom7; nTones = 4; break;
+    case 8: tones = kQualMaj9; nTones = 4; break;
+    default: tones = kQualMin9; nTones = 4; break;
     }
-    r.nActive = nActive;
+    const int fifthPc = tones[2];            // 7 / 6 / 8 -- the quality's own
+    const int colorPc = tones[nTones - 1];   // the 3rd, or the 7th/9th color
+
+    // 2. the singers (accumulated, then stacked ascending)
+    struct Singer {
+        int semi;
+        double gain, delayMs, pan;
+    };
+    Singer sg[kRecipeVoices + 8];
+    int count = 0;
+    auto addLeader = [&](double semi) {
+        sg[count].semi = static_cast<int>(semi);
+        sg[count].gain = kLeadGain[sectionOf(semi)];
+        sg[count].delayMs = 0.0;
+        sg[count].pan = 0.0;
+        ++count;
+    };
+    auto addDoubler = [&](double semi) {
+        // The two doubler lanes: the LEFT singer trails 12..30 ms (even),
+        // the RIGHT singer 18..34 ms (even) -- both inside the Haas trail
+        // region [8, 40] ms, both off the center lane (either direction).
+        const uint64_t d = splitmix64(s);
+        const uint64_t d2 = splitmix64(s);
+        const int side = static_cast<int>(d % 2ULL);
+        const double delay = (side == 0)
+                                 ? 12.0 + 2.0 * static_cast<double>(d2 % 10ULL)
+                                 : 18.0 + 2.0 * static_cast<double>(d2 % 9ULL);
+        const double pan = (side == 0)
+                               ? kPanLeft[d % 3ULL]
+                               : kPanRight[d % 3ULL];
+        sg[count].semi = static_cast<int>(semi);
+        sg[count].gain = kDoubleGain[sectionOf(semi)];
+        sg[count].delayMs = delay;
+        sg[count].pan = pan;
+        ++count;
+    };
+
+    // BASS: the root an octave down (2..3 singers)
+    addLeader(-12.0);
+    addDoubler(-12.0);
+    if (splitmix64(s) % 2ULL == 0ULL) addDoubler(-12.0);
+    // BASS: the quality's own fifth below (drawn) -- the PERFECT fifth
+    // only (maj/min/sus/sevenths/ninths carry 7; the dim/aug fifths fold
+    // into the middle lane as their own tones below, so the bass keeps
+    // the consonant foundation and no semi ever collides with the middle
+    // mapping)
+    if (fifthPc == 7 && splitmix64(s) % 2ULL == 0ULL)
+        addLeader(-5.0);
+
+    // MIDDLE: the quality's tones in the close-position lane
+    for (int i = 0; i < nTones; ++i) {
+        const int pc = tones[i];
+        const double semi = (pc <= 7) ? static_cast<double>(pc)
+                                      : static_cast<double>(pc - 12);
+        addLeader(semi);
+        if (i == 0) {                      // the root carries the section
+            addDoubler(semi);
+            if (splitmix64(s) % 2ULL == 0ULL) addDoubler(semi);
+        } else if (splitmix64(s) % 2ULL == 0ULL) {
+            addDoubler(semi);
+        }
+    }
+
+    // HIGH: the root's octave (1..2 singers) + the color top
+    addLeader(12.0);
+    if (splitmix64(s) % 2ULL == 0ULL) addDoubler(12.0);
+    if (colorPc >= 14) {
+        addLeader(14.0);                   // the 9th -- the classic top
+        if (splitmix64(s) % 2ULL == 0ULL) addDoubler(14.0);
+    } else if (tones[1] <= 4 &&
+               splitmix64(s) % 2ULL == 0ULL) {
+        // the tenth (15/16 -- the min/maj third over the octave; the sus's
+        // own fourth would sit at +17, OUTSIDE the choir window -> the sus
+        // keeps its open top instead)
+        addLeader(static_cast<double>(12 + tones[1]));
+    }
+
+    // 3. stack the singers ascending (a stable insertion sort on the
+    // INTEGER semitone -- comparisons exact, order deterministic).
+    for (int i = 1; i < count; ++i) {
+        const Singer key = sg[i];
+        int j = i - 1;
+        while (j >= 0 && sg[j].semi > key.semi) {
+            sg[j + 1] = sg[j];
+            --j;
+        }
+        sg[j + 1] = key;
+    }
+    // 4. the capacity trim: never more than 16 (the high doublers drop
+    // first -- the sort puts the highest tones last).
+    if (count > kRecipeVoices) count = kRecipeVoices;
+
+    for (int i = 0; i < count; ++i) {
+        r.semi[i] = static_cast<double>(sg[i].semi);
+        r.gain[i] = sg[i].gain;
+        r.delayMs[i] = sg[i].delayMs;
+        r.pan[i] = sg[i].pan;
+    }
+    r.nActive = count;
     return r;
 }
 
@@ -251,13 +485,59 @@ ChordRecipe chordRecipe(int mode, uint32_t seed) {
     if (mode <= Off || mode > kRandomMode) return r;
     if (mode == kRandomMode) return randomRecipe(seed);
 
-    const PresetDef& p = kPresets[mode - 1];
-    r.nActive = p.nActive;
-    const double* gain =
-        (p.gain != nullptr) ? p.gain : kGainHarmonic;  // the 1/n family
+    if (isChoirMode(mode)) {
+        // R44: the choir family -- the register window, the sectional
+        // doubling, the singer time/pan offsets, the centered window.
+        const ChoirDef& p =
+            kChordalPresets[(mode <= 8) ? (mode - 1) : 8];  // 12 -> index 8
+        r.nActive = p.nActive;
+        r.windowCenter = 0.0;  // the centered Shepard window [-24, +24)
+        for (int i = 0; i < kRecipeVoices; ++i) {
+            if (i < p.nActive) {
+                r.semi[i] = p.rows[i][0];
+                r.gain[i] = p.rows[i][1];
+                r.delayMs[i] = p.rows[i][2];
+                r.pan[i] = p.rows[i][3];
+            } else {
+                r.semi[i] = 0.0;
+                r.gain[i] = 0.0;
+                r.delayMs[i] = 0.0;
+                r.pan[i] = 0.0;
+            }
+        }
+        return r;
+    }
+
+    // The spectral family: the exact R42 tables, with the R44 carrier
+    // fields at their BIT-COMPATIBLE values (delay 0 = the R42/R43
+    // placement; pan = the R43 even-index stage grid, the exact division
+    // panGains() performs; windowCenter 24 = the R43 Shepard window).
+    const PresetDef* p = nullptr;
+    switch (mode) {
+    case HarmonicSeries: p = &kSpectralHarmonic; break;
+    case Subharmonic: p = &kSpectralSub; break;
+    case BellCloud: p = &kSpectralBell; break;
+    default: p = &kSpectralHarmonic; break;  // NaturalHarmonic (8 rows)
+    }
+    const int nActive = (mode == NaturalHarmonic) ? 8 : p->nActive;
+    const double* gain = (p->gain != nullptr) ? p->gain : kGainHarmonic;
+    r.nActive = nActive;
+    r.windowCenter = 24.0;  // the R43 window law [0, 48)
     for (int i = 0; i < kRecipeVoices; ++i) {
-        r.semi[i] = p.semi[i];
-        r.gain[i] = (i < p.nActive) ? gain[i] : 0.0;
+        r.semi[i] = p->semi[i];
+        r.gain[i] = (i < nActive) ? gain[i] : 0.0;
+        r.delayMs[i] = 0.0;  // the R42/R43 placement, bit-exact
+        // The R43 stage grid: the EXACT expression panGains(v, 16, pan)
+        // derives its position from -- the R44 position law reproduces the
+        // R43 pan field on the spectral modes BIT FOR BIT (core-pinned).
+        // The INACTIVE slots carry 0 (the R42 no-stale-state doctrine: a
+        // switch between presets of different widths can never leave a
+        // carrier behind -- their gains are 0 anyway, but the recipe's own
+        // table stays clean).
+        r.pan[i] = (i < nActive)
+                       ? static_cast<double>(2 * i - (kRecipeVoices - 1)) /
+                             static_cast<double>(kRecipeVoices - 1)
+                       : 0.0;
     }
     return r;
 }
@@ -265,6 +545,23 @@ ChordRecipe chordRecipe(int mode, uint32_t seed) {
 const char* chordModeName(int mode) {
     if (mode < 0 || mode > kRandomMode) return "Off";
     return kModeNames[mode];
+}
+
+int recipeToneCount(const ChordRecipe& r) {
+    // The distinct semitones among the active slots (a section's doublers
+    // count once) -- the UI's "N voices - M tones" line.
+    if (r.nActive <= 0) return 0;
+    int tones = 0;
+    for (int i = 0; i < r.nActive && i < kRecipeVoices; ++i) {
+        bool seen = false;
+        for (int j = 0; j < i; ++j)
+            if (r.semi[j] == r.semi[i]) {
+                seen = true;
+                break;
+            }
+        if (!seen) ++tones;
+    }
+    return tones;
 }
 
 }  // namespace chord

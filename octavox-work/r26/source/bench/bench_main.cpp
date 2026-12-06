@@ -222,7 +222,7 @@ static bool parseSimdMode(const std::string& s, simd::Mode& out) {
 void runCase(const std::string& name, int voices, int channels, int block,
              int detection_interval, int audio_seconds, int repeats,
              std::vector<BenchRow>& rows, int sample_rate = 48000,
-             bool surface = false, bool dyn = false) {
+             bool surface = false, bool dyn = false, bool choir = false) {
     const int sr = sample_rate;
     const int n = audio_seconds * sr;
     // identical input for every channel (deterministic LCG, seed 2025)
@@ -296,27 +296,42 @@ void runCase(const std::string& name, int voices, int channels, int block,
         while (done < n) {
             const int k = std::min(block, n - done);
             if (dyn) {
-                // R43: the dynamic layer's block tick -- the wrapper's
-                // EXACT per-block application (the recipe + the motion
-                // window + the drift + the pan, pushed between process()
+                // R43/R44: the dynamic layer's block tick -- the wrapper's
+                // EXACT per-block application pushed between process()
                 // calls; measured as part of the RT path, like the R15-P2
-                // surface retargets).
+                // surface retargets. The R43 rows ride the SPECTRAL
+                // recipe (the Harmonic Series, the index pan law); the
+                // R44 rows ride the CHOIR recipe (the Cathedrals table:
+                // its own window center, its stage positions, its
+                // singers' lateness).
                 const double t = static_cast<double>(dynPhase) / sample_rate;
-                const chord::ChordRecipe rec =
-                    chord::chordRecipe(chord::HarmonicSeries, 0);
+                const chord::ChordRecipe rec = choir
+                    ? chord::chordRecipe(chord::Cathedrals, 0)
+                    : chord::chordRecipe(chord::HarmonicSeries, 0);
                 for (int v = 0; v < 16; ++v) {
                     const dynamics::ShepardVoice sv =
-                        dynamics::shepardVoice(rec.semi[v], 0.5, t);
+                        dynamics::shepardVoice(rec.semi[v], 0.5, t,
+                                               rec.windowCenter);
                     const double driftC =
                         dynamics::driftCents(v, 77u, 0.5, t);
                     m.setVoiceRatio(v, std::pow(2.0,
                         (sv.semi + driftC / 100.0) / 12.0));
-                    const dynamics::PanGains pg =
-                        dynamics::panGains(v, 16, 1.0);
+                    const dynamics::PanGains pg = choir
+                        ? dynamics::panGainsPos(rec.pan[v], 1.0)
+                        : dynamics::panGains(v, 16, 1.0);
                     const double g = rec.gain[v] * sv.env;
                     m.setVoiceGainChannel(0, v, g * pg.gainL);
                     if (channels > 1)
                         m.setVoiceGainChannel(1, v, g * pg.gainR);
+                    if (choir) {
+                        // the R44 delay law (mirrors the wrapper's
+                        // choirBaseDelaySamples: the engine default
+                        // spacing + the singer's lateness)
+                        double d = 256.0 + 32.0 * v +
+                                   rec.delayMs[v] * sample_rate / 1000.0;
+                        if (!(d > 1.0)) d = 1.0;
+                        m.setVoiceBaseDelay(v, d);
+                    }
                 }
                 m.setVoices(rec.nActive);
                 dynPhase += static_cast<uint64_t>(k);
@@ -375,6 +390,12 @@ struct CaseSpec {
     bool dyn = false;  // R43: the dynamic layer's per-block tick (the
                        // wrapper's exact application: 16 ratios + gains
                        // re-pushed between process() calls, every block)
+    bool choir = false;  // R44: the CHOIR tick -- the same per-block
+                         // schedule on a CHOIR recipe (the Cathedrals
+                         // 12-singer table): the recipe's own window
+                         // center, its stage positions (panGainsPos) and
+                         // its singers' lateness (the 16 delay pushes) --
+                         // the heaviest legal R44 application
 };
 
 static const CaseSpec kBenchCases[] = {
@@ -413,6 +434,16 @@ static const CaseSpec kBenchCases[] = {
     {"mono_16v_b128_dyn", 16, 1, 128, 64, 5, 3, 48000, false, true},
     {"stereo_16v_b128_dyn", 16, 2, 128, 64, 5, 3, 48000, false, true},
     {"mono_16v_b128_dyn_96k", 16, 1, 128, 64, 5, 3, 96000, false, true},
+    // R44 (the Choir Voicing): the CHOIR tick rows -- the Cathedrals
+    // choir (12 singers on 7 tones, the section doublers trailing
+    // 18..30 ms) with the full R44 per-block application: 16 ratios +
+    // 16 stage-position gains + 16 delay pushes + setVoices, every
+    // block (the heaviest legal R44 schedule; the expectation: the 48
+    // setter calls per 128-sample block stay noise against the voice
+    // loop's 12*128 reads).
+    {"mono_12v_choir_dyn", 12, 1, 128, 64, 5, 3, 48000, false, true, true},
+    {"stereo_12v_choir_dyn", 12, 2, 128, 64, 5, 3, 48000, false, true, true},
+    {"mono_12v_choir_dyn_96k", 12, 1, 128, 64, 5, 3, 96000, false, true, true},
 };
 static const int kBenchCaseCount =
     static_cast<int>(sizeof(kBenchCases) / sizeof(kBenchCases[0]));
@@ -1062,7 +1093,7 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         runCase(s.name, s.voices, s.channels, s.block, s.detection_interval,
                 s.audio_seconds, s.repeats, rows, s.sample_rate, s.surface,
-                s.dyn);
+                s.dyn, s.choir);
     }
 
     std::printf("%-26s %5s %3s %5s %5s %6s %3s %12s %10s %10s %8s\n",

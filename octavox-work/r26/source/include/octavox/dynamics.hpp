@@ -83,12 +83,18 @@ constexpr double kDriftMaxCents = 50.0;
 constexpr double kDriftPeriodLo = 21.0;
 constexpr double kDriftPeriodSpan = 13.0;
 
-/// One Shepard-law voice target: the windowed semitone (in [0, 48)) and
-/// the tent envelope (in [0, 1]).
+/// One Shepard-law voice target: the windowed semitone (in [lo, lo+48) for
+/// the window's own lo edge = windowCenter - 24) and the tent envelope
+/// (in [0, 1]).
 struct ShepardVoice {
-    double semi;  ///< the windowed semitone position, [0, kWindowSt)
+    double semi;  ///< the windowed semitone position, [center-24, center+24)
     double env;   ///< the tent envelope, [0, 1] (0 at the window edges)
 };
+
+/// The Shepard window's DEFAULT center: 24 st -- the R43 law's window
+/// [0, 48), full envelope at +24 (the spectral family's glide window,
+/// bit-exact the R43 arithmetic at this value).
+constexpr double kWindowCenterDefault = kWindowSt * 0.5;
 
 /// The Shepard glide of ONE recipe voice.
 ///
@@ -97,20 +103,32 @@ struct ShepardVoice {
 ///   tSec    the dynamic phase in SECONDS since the cycle's home position
 ///           (the wrapper's scheduler clock; 0 = the recipe's own
 ///           semitones)
+///   windowCenter  the window's center in st (R44): kWindowCenterDefault
+///           (24) = the R43 law [0, 48) -- the call is BIT-EXACT the R43
+///           arithmetic (the lo edge 24-24 = 0 exactly, so the wrap
+///           expression degenerates to R43's own x - 48*floor(x/48));
+///           0.0 = the CHOIR family's CENTERED window [-24, +24), full
+///           envelope AT THE INPUT's pitch -- the choir's mass sits around
+///           the melody, so the glide must fade the window's edges (the
+///           deep and high sections), never the sections themselves
+///           (R43's [0, 48) window would fold a -3 st voice to +45 st at
+///           a near-zero edge envelope -- the exact thinness the R44
+///           round exists to remove).
 ///
-/// Law: x = recipeSemi + kMotionTopRate*m^2*t; w = x - 48*floor(x/48)
-/// (the wrap; for negative motion the same expression descends -- floor
-/// keeps w in [0, 48) in BOTH directions); env = 1 - |w - 24|/24 (the
-/// tent: full at the window center, silent at both edges).
+/// Law: x = recipeSemi + kMotionTopRate*m*|m|*t; lo = center - 24;
+/// w = x - 48*floor((x - lo)/48) (the wrap into [lo, lo+48), both
+/// directions); env = 1 - |w - center|/24 (the tent: full at the center,
+/// silent at both edges).
 ///
 /// BIT-NEUTRALITY: motion == 0.0 returns {recipeSemi, 1.0} EXACTLY (no
 /// arithmetic touches the value -- the R42 static path is reproduced bit
-/// for bit). tSec == 0 (or negative, clamped) with motion != 0 is the
-/// cycle's HOME position: w = the recipe semitone wrapped into the window
-/// (mod 48) with its honest tent envelope -- a voice whose recipe semitone
-/// sits at a window edge legitimately starts faded (the Shepard energy
-/// distribution is the law from the first sample of motion).
-ShepardVoice shepardVoice(double recipeSemi, double motion, double tSec);
+/// for bit, at every window center). tSec == 0 (or negative, clamped) with
+/// motion != 0 is the cycle's HOME position: w = the recipe semitone
+/// wrapped into the window with its honest tent envelope -- a voice whose
+/// recipe semitone sits at a window edge legitimately starts faded (the
+/// Shepard energy distribution is the law from the first sample of motion).
+ShepardVoice shepardVoice(double recipeSemi, double motion, double tSec,
+                          double windowCenter = kWindowCenterDefault);
 
 /// The seeded per-voice drift, in CENTS (added to the -- possibly
 /// Shepard-windowed -- semitone by the caller: the composition law
@@ -148,15 +166,35 @@ struct PanGains {
 ///           UNITY gain -- the bit-neutrality gate; 1 = the full spread)
 ///
 /// Law: position a_v = 2*v/(nSlots-1) - 1 (voice 0 full left, the last
-/// voice full right); deviation dev = |a_v| * pan; the two pinned tables
-/// carry  nearGain(dev) = cos(pi/4 - dev*pi/4)/cos(pi/4)  and
-///        farGain(dev)  = cos(pi/4 + dev*pi/4)/cos(pi/4)
+///           voice full right); deviation dev = |a_v| * pan; the two pinned
+///           tables carry  nearGain(dev) = cos(pi/4 - dev*pi/4)/cos(pi/4)
+///           and farGain(dev) = cos(pi/4 + dev*pi/4)/cos(pi/4)
 /// (linear interpolation over the 129-entry, 6-decimal constants). The
 /// law satisfies gainL^2 + gainR^2 == 2 (constant power x2: a panned
 /// voice keeps its energy; center = unity 1.0/1.0, hard over = 1.414/0).
 ///
 /// BIT-NEUTRALITY: pan <= 0 (or nSlots < 2) returns {1.0, 1.0} EXACTLY.
 PanGains panGains(int voice, int nSlots, double pan);
+
+/// The POSITION-based pan law (R44): the same equal-power-x2 law, with
+/// the position given EXPLICITLY instead of derived from the voice index
+/// -- the chord recipes carry their own STAGE POSITIONS (the choir's
+/// standing picture: bass/middle/high sections spread across the stage).
+///
+///   pos     the voice's stage position in [-1, +1] (negative = the left
+///           side); values outside the domain are clamped
+///   spread  the Pan parameter in [0, 1] (the SPREAD scaler: 0 = everyone
+///           dead center at UNITY gain -- the bit-neutral R43 law; 1 = the
+///           recipe's full stage picture)
+///
+/// Law: dev = |pos| * spread (the SAME floating-point path as panGains'
+/// dev = |a_v| * pan -- a spectral recipe carrying pos = a_v reproduces
+/// the R43 pan field BIT FOR BIT, core-pinned); the pinned tables and the
+/// L/R mirror are the shared law.
+///
+/// BIT-NEUTRALITY: spread <= 0 returns {1.0, 1.0} EXACTLY; pos == 0.0
+/// returns {1.0, 1.0} EXACTLY (the table's unity row 0).
+PanGains panGainsPos(double pos, double spread);
 
 /// The pan tables' resolution (the interpolated grid: 128 steps over the
 /// quarter-arc [0, pi/4]; the interpolation error is <= 7e-6, pinned by

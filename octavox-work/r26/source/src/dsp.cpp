@@ -2431,6 +2431,11 @@ double AlignedDelayLine::trackedHz() const {
     return impl_ ? impl_->control.diagnostics().tracked_hz : 0.0;
 }
 
-const char* versionString() { return "octavox-native 16.8.0"; }
+// R44 (16.9.0, the Choir Voicing): the version bump is the chord/dynamics
+// modules' own (the recipe carries delayMs/pan/windowCenter; the position
+// pan law; the centered Shepard window) -- the DSP engine's own processing
+// paths are UNCHANGED (all four r15 reference hashes and every pre-R44
+// engine pin hold).
+const char* versionString() { return "octavox-native 16.9.0"; }
 
 }  // namespace octavox

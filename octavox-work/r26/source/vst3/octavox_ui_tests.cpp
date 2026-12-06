@@ -1055,11 +1055,17 @@ static void caseGoldenRender(CaseResult& c) {
     // / PAN value fields; the panel grew (16,256,752,96) ->
     // (16,256,752,128)), the view grew 784x624 -> 784x656, the voice /
     // telemetry panels + the footer shifted down by 32 px, the footer
-    // identity line reads "R43 - FIXED 784x656", and the header's round
+    // identity line reads "R44 - FIXED 784x656", and the header's round
     // tag rolled R42 -> R43 (the Chord Dynamics round) -- the frame hash
-    // changed consciously from the R42 pin 0x0a28770ffe17a931 to the new
-    // pin below.
-    const uint64_t kGolden = 0x963dd137d244d82aULL;  // the R43 pin (tag + panel)
+    // changed consciously from the R42 pin 0x0a28770ffe17a931 to
+    // 0x963dd137d244d82a.
+    // R44 re-pin (DELIBERATE identity + recipe-line change, documented --
+    // the Choir Voicing round): the footer identity line reads
+    // "R44 - FIXED 784x656" (the round tag rolled), the header's round
+    // tag rolled R43 -> R44, and the CHORD panel's recipe census line
+    // grew from "N voices" to "N voices - M tones" (the choir's sectional
+    // doubling, made visible). The layout itself is UNCHANGED (784x656).
+    const uint64_t kGolden = 0x8cd815cdec01781eULL;  // the R44 pin (tag + census line)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

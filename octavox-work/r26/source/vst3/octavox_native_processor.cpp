@@ -50,6 +50,9 @@ OctavoxNativeProcessor::OctavoxNativeProcessor() {
     cfg_ = defaultConfig();
     processSetup.sampleRate = 0;
     processSetup.maxSamplesPerBlock = 0;
+    // R44: the chord delay-push cache starts NEVER-PUSHED (all NaN).
+    for (int v = 0; v < kEngineVoiceCapacity; ++v)
+        chordDelayCache_[v] = std::numeric_limits<double>::quiet_NaN();
 }
 
 OctavoxNativeProcessor::~OctavoxNativeProcessor() = default;
@@ -281,14 +284,16 @@ double OctavoxNativeProcessor::globalRatio() const {
 }
 
 void OctavoxNativeProcessor::applyChordToEngine() {
-    // R42 (Chord Architecture I) + R43 (II, the dynamic layer): the
-    // recipe application. All 16 slots get ratio + gain (a switch between
-    // presets of different widths can never leave stale state in the
-    // voice bank -- the wider recipe re-writes every slot it deactivates),
-    // LAST setVoices(nActive) (one normalisation step; the motor's
-    // activation/deactivation gain ramps + the per-voice ratio glide make
-    // the switch click-free by construction -- gated by the
-    // r42_chord_switch_clickfree core case).
+    // R42 (Chord Architecture I) + R43 (II, the dynamic layer) + R44 (the
+    // Choir Voicing): the recipe application. All 16 slots get ratio +
+    // gain + base delay (a switch between presets of different widths can
+    // never leave stale state in the voice bank -- the wider recipe
+    // re-writes every slot it deactivates), LAST setVoices(nActive) (one
+    // normalisation step; the motor's activation/deactivation gain ramps +
+    // the per-voice ratio glide + the 12 ms delay crossfade make the
+    // switch click-free by construction -- gated by the
+    // r42_chord_switch_clickfree + r44_choir_application_bitexact core
+    // cases).
     // The Off gate: this function is never called at mode 0 (the callers
     // short-circuit; the default surface's chord layer touches the engine
     // ZERO times -- the pre-R42 matrices are untouched by construction).
@@ -298,8 +303,20 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     // the per-voice drift adds its seeded cents -- all through the SAME
     // one-bit-exact ratio path. When the dynamic layer is INERT the
     // composed targets are the recipe's own values BIT FOR BIT (the
-    // r43_dynamic_layer_bitexact core gate) and the gain push takes the
-    // broadcast path at pan 0 (the R42 call sequence, bit-identical).
+    // r43_dynamic_layer_bitexact + r44_choir_application_bitexact core
+    // gates) and the gain push takes the broadcast path at pan 0 (the
+    // R42 call sequence, bit-identical).
+    //
+    // R44: (a) the Shepard window is the RECIPE's own -- 24 st (the R43
+    // law [0,48)) for the spectral family, 0 st (the CENTERED window
+    // [-24,+24), full envelope at the input's pitch) for the choir
+    // family; (b) the pan is the RECIPE's own STAGE POSITION
+    // (panGainsPos(pos, chordPan) -- the spectral recipes carry the R43
+    // even-index grid, so their pan field is bit-identical to R43; the
+    // choir recipes carry their standing picture); (c) the delays are
+    // the CHOIR BASE-DELAY LAW (choirBaseDelaySamples: the engine's own
+    // default spacing + the singer's lateness -- 0 ms reproduces the
+    // R42/R43 placement exactly).
     const int mode = static_cast<int>(std::lround(surface_.chordMode));
     if (mode <= 0) return;
     const uint32_t seed =
@@ -307,7 +324,7 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     const chord::ChordRecipe r = chord::chordRecipe(mode, seed);
     if (r.nActive <= 0) return;  // defensive: the inert recipe
     const double g = globalRatio();
-    // The R43 composition: semi_eff = shepard.semi + drift/100,
+    // The R43/R44 composition: semi_eff = shepard.semi + drift/100,
     // gain_eff = recipe.gain * shepard.env (the dynamics module's own
     // bit-neutrality gates make every term the identity at 0).
     double semiEff[kEngineVoiceCapacity];
@@ -319,7 +336,8 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     for (int v = 0; v < kEngineVoiceCapacity; ++v) {
         if (dyn) {
             const dynamics::ShepardVoice sv =
-                dynamics::shepardVoice(r.semi[v], motion, tSec);
+                dynamics::shepardVoice(r.semi[v], motion, tSec,
+                                       r.windowCenter);
             semiEff[v] = sv.semi +
                          dynamics::driftCents(v, seed, drift, tSec) / 100.0;
             gainEff[v] = r.gain[v] * sv.env;
@@ -333,7 +351,40 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     // surface (the 16th harmonic is +48 st, the 16th subharmonic is -48).
     for (int v = 0; v < kEngineVoiceCapacity; ++v)
         engine_.setVoiceRatio(v, g * std::pow(2.0, semiEff[v] / 12.0));
-    pushVoiceGains(gainEff, kEngineVoiceCapacity, kEngineVoiceCapacity);
+    // R44: the gain push through the recipe's stage positions. Pan
+    // inactive (or mono): the BROADCAST setVoiceGain -- the exact R42
+    // call, bit-identical. Pan active: the per-channel carrier with
+    // layer_gain * pan_gain (the equal-power-x2 law at the recipe's own
+    // position -- the spectral grid reproduces the R43 field bit for
+    // bit; the choir carries its standing picture).
+    if (!panActive()) {
+        for (int v = 0; v < kEngineVoiceCapacity; ++v)
+            engine_.setVoiceGain(v, gainEff[v]);
+    } else {
+        for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+            const dynamics::PanGains pg =
+                dynamics::panGainsPos(r.pan[v], surface_.chordPan);
+            engine_.setVoiceGainChannel(0, v, gainEff[v] * pg.gainL);
+            engine_.setVoiceGainChannel(1, v, gainEff[v] * pg.gainR);
+        }
+    }
+    // R44: the singers' lateness (the CHOIR BASE-DELAY LAW). The recipe's
+    // delayMs rides ON TOP of the engine's own per-voice default spacing
+    // -- at 0 ms (the spectral family, the leaders) the pushed value is
+    // the engine's own default, bit-neutral (the R42/R43 placement). The
+    // push is CHANGE-GATED (the chordDelayCache_): the engine's
+    // setVoiceBaseDelay is NOT a no-op at an unchanged value (a pending
+    // apply re-computes the parking voices' park targets from their
+    // current fractional phase), so the every-block dynamic tick skips
+    // unchanged delays -- the R43 spectral neutrality holds bit-exactly
+    // (probe-measured).
+    for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+        const double d =
+            choirBaseDelaySamples(v, r.delayMs[v], sampleRate(), cfg_);
+        if (d == chordDelayCache_[v]) continue;  // unchanged: skip
+        chordDelayCache_[v] = d;
+        engine_.setVoiceBaseDelay(v, d);
+    }
     engine_.setVoices(r.nActive);
     lastChordVoices_ = r.nActive;
 }
@@ -367,6 +418,10 @@ void OctavoxNativeProcessor::applyManualVoices() {
     // re-applied in the canonical order (the same sequence as
     // applyFullSurface's voice part; the manual values were mirroring in
     // the surface all along, so nothing stale can return).
+    // R44: the manual layer takes the delays back -- the chord delay-push
+    // cache is INVALIDATED (the next chord-on re-pushes every value).
+    for (int v = 0; v < kEngineVoiceCapacity; ++v)
+        chordDelayCache_[v] = std::numeric_limits<double>::quiet_NaN();
     engine_.setSpread(surface_.spread >= 0.5);
     retargetRatios();
     // R43: the gains ride the pan-aware push (the broadcast path at pan 0
@@ -608,6 +663,11 @@ void OctavoxNativeProcessor::applyFullSurface() {
     // recipe ON TOP (the chord layer owns the voice layer; the manual
     // application above is the mode-Off branch of the same canonical
     // order).
+    // R44: a full-surface application (a re-prepare or a state restore)
+    // resets the delay plumbing -- invalidate the chord delay cache (the
+    // final chord re-apply below re-pushes every value it owns).
+    for (int v = 0; v < kEngineVoiceCapacity; ++v)
+        chordDelayCache_[v] = std::numeric_limits<double>::quiet_NaN();
     engine_.setSpread(surface_.spread >= 0.5);
     retargetRatios();
     // R43: the gains ride the pan-aware push (the broadcast path at pan 0

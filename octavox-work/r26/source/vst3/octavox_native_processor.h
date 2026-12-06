@@ -167,6 +167,20 @@ private:
     /// position). Audio thread.
     uint64_t dynSamplePos_ = 0;
 
+    /// R44: the last chord-pushed per-voice base delay, in SAMPLES (all
+    /// NaN = never pushed; initialised in the constructor). The engine's
+    /// setVoiceBaseDelay is NOT a no-op at an unchanged value: the pending
+    /// apply re-computes the park target of every parking voice from its
+    /// CURRENT fractional phase (applyPendingSurface -> parkVoice), so
+    /// re-pushing an unchanged delay every block would perturb the parked
+    /// reads and break the R43 neutrality on the spectral modes
+    /// (probe-measured: 144000/144000 samples differ without the cache).
+    /// The chord layer therefore pushes ONLY on change; the cache is
+    /// invalidated whenever the manual layer takes the delays back
+    /// (applyManualVoices) or the whole surface is re-applied
+    /// (applyFullSurface -- a re-prepare or a state restore).
+    double chordDelayCache_[kEngineVoiceCapacity] = {};
+
     // -- R31: m02-style telemetry (poller + dirty bits; see telemetry.hpp) --
     TelemetryPoller telemetry_;
     /// The latency value last handed to the host via

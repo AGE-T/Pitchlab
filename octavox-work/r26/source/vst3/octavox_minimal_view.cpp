@@ -756,13 +756,16 @@ void MinimalUiModel::render(UiRenderer& r) const {
         r.frame(kChModeX, kChRowBoxY, kVoBoxW, kVoBoxH, C::kColLine);
         r.text(kChModeNameX, kChRowBoxY + 4, chord::chordModeName(mode),
                chordOn ? C::kColAccent : C::kColDim);
-        // The recipe's voice count (the recipe is deterministic and pure;
-        // the render may consult the module directly).
+        // The recipe's singer/tone census (R44: the choir layout -- "12
+        // voices - 7 tones" teaches the sectional doubling; the recipe is
+        // deterministic and pure; the render may consult the module
+        // directly).
         if (chordOn) {
             const chord::ChordRecipe rec = chord::chordRecipe(
                 mode, static_cast<uint32_t>(plain_[kChordSeed] + 0.5) %
                           chord::kSeedRange);
-            std::snprintf(buf, sizeof(buf), "%d voices", rec.nActive);
+            std::snprintf(buf, sizeof(buf), "%d voices - %d tones",
+                          rec.nActive, chord::recipeToneCount(rec));
             r.text(kChModeNameX + 200, kChRowBoxY + 4, buf, C::kColText);
         }
         // The seed value field (the range-field pattern; dimmed unless in
@@ -907,7 +910,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R43 - FIXED 784x656", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R44 - FIXED 784x656", C::kColFaint);
 }
 
 //==========================================================================

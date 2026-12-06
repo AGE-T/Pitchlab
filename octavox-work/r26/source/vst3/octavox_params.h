@@ -239,6 +239,30 @@ inline double maxBaseDelaySamples(double grain) {
 ///     (<= 1e6 Hz => <= 200000 samples), so the clamp is a pure safety net.
 double msToBaseDelaySamples(double ms, double sampleRate, double grain);
 
+/// R44 (the Choir Voicing): the CHOIR BASE-DELAY LAW -- a recipe singer's
+/// lateness in MILLISECONDS lands on top of the engine's OWN per-voice
+/// default spacing (cfg.base_delay + 32*voice samples -- the core's init
+/// law at prepare), never replacing it:
+///   * delayMs == 0 (the spectral family, the section leaders, every
+///     inactive slot) reproduces the default placement EXACTLY -- the same
+///     value the engine already carries, so the push is bit-neutral (the
+///     R42/R43 matrices untouched, core-pinned);
+///   * delayMs in [8, 40] (a section doubler -- the Haas trail region the
+///     user asked for: "Egy 30 ms-el eltolva, egy 0ban egy pedig pannolva
+///     jobbra vagy balra") ADDS real audio delay to that voice only.
+/// The sum is clamped into the core's ring-range validity domain (a pure
+/// safety net: the widest lawful recipe delay at the highest supported
+/// rate stays far below the cap).
+inline double choirBaseDelaySamples(int voice, double delayMs,
+                                    double sampleRate, const Config& cfg) {
+    double d = cfg.base_delay + 32.0 * static_cast<double>(voice) +
+               delayMs * sampleRate / 1000.0;
+    if (!(d > 1.0)) d = 1.0;
+    const double cap = maxBaseDelaySamples(cfg.grain);
+    if (d > cap) d = cap;
+    return d;
+}
+
 //--------------------------------------------------------------------------
 // The live parameter surface (39 plain values; the audio-thread mirror)
 //--------------------------------------------------------------------------

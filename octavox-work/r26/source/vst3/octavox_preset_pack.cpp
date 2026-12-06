@@ -140,6 +140,32 @@ void editShepardBells(Surface& s) {
     s.chordSeed = 991.0; s.chordPan = 0.6; s.pitchSemi = 7.0;
     s.wetDry = 0.80; s.feedback = 0.30;
 }
+// -- R44: the CHOIR VOICING programs (the sectional doubling with the
+//    singer time/pan offsets as shipped textures -- the register window,
+//    the stage picture, the sections' lateness) ------------------------
+void editSundayChoir(Surface& s) {
+    // the full warm choir: the Maj9 voicing, every section doubled, a
+    // touch of stage and breath (the round's own sound)
+    s.chordMode = 4.0; s.chordPan = 0.65; s.chordDrift = 0.18;
+    s.wetDry = 0.85; s.stereoWidth = 1.0;
+}
+void editChamberChoir(Surface& s) {
+    // the small ensemble: the sus4 choir, intimate, the singers close
+    // together in time and space
+    s.chordMode = 3.0; s.chordPan = 0.40; s.wetDry = 0.75;
+    s.feedback = 0.08;
+}
+void editAntiphonalChoir(Surface& s) {
+    // the two halves of the choir answering each other from the stage's
+    // opposite sides (the polychord's bitonal sections, spread wide)
+    s.chordMode = 6.0; s.chordPan = 1.0; s.wetDry = 0.85;
+}
+void editCathedralChoir(Surface& s) {
+    // the full organ-choir in the nave: the Cathedrals voicing, wide,
+    // slowly breathing, a hint of the building's feedback tail
+    s.chordMode = 2.0; s.chordPan = 0.85; s.chordDrift = 0.25;
+    s.wetDry = 0.85; s.feedback = 0.22; s.stereoWidth = 1.0;
+}
 
 const PresetDef kPresets[] = {
     {"Powerchord Wall", editPowerchordWall},
@@ -167,6 +193,11 @@ const PresetDef kPresets[] = {
     {"Drifting Cluster", editDriftingCluster},
     {"Panoramic Wall", editPanoramicWall},
     {"Shepard Bells", editShepardBells},
+    // R44: the choir programs
+    {"Sunday Choir", editSundayChoir},
+    {"Chamber Choir", editChamberChoir},
+    {"Antiphonal Choir", editAntiphonalChoir},
+    {"Cathedral Choir", editCathedralChoir},
 };
 constexpr int kPresetCount =
     static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));

@@ -106,3 +106,10 @@ octavox-work/r38/PitchLab_Lagrange6_Balanced.vst3/
 # public/PitchLab_R43_ChordDynamics_VST3.zip and _Windows_x64.zip)
 octavox-work/r43/pkg/
 octavox-work/r43/pkg_win/
+# R44: the dual-nulltest output (the evidence copy lives in
+# octavox-work/r44/evidence/dual_nulltest.txt)
+dual_nulltest_out/
+octavox-work/r26/source/dual_nulltest_out/
+# R44: the delivery package staging trees (the shipped artifact is
+# public/PitchLab_R44_ChoirVoicing_VST3.zip)
+octavox-work/r44/pkg/

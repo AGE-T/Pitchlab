@@ -1,3 +1,54 @@
+// R44 (current round): THE CHOIR VOICING — the chord system re-voiced as a
+// CHOIR on the user's own laws ("Chord rendszerünket finomjtani kellene.
+// Nem lenne szabad hagyni, hogy a hangok -24+24 félhang felé menjenek...
+// A 16 hang lehet úgy is, hogy egy adott hang ugyanabban a tartományban
+// szól, csak vagy időben kissé el van tolva, vagy a pan-ja el van tolva
+// kissé. Pl. -3 félhangból szól egyszerre három. Egy 30 ms-el eltolva, egy
+// 0ban egy pedig pannolva jobbra vagy balra... Képzeld azt, mintha egy
+// énekes kar lenne előtted. Mély hangok, közép, magas hangok a szinpadon.
+// Adj magadnak erre időt kérlek, nem egyszerű feladat ez!"): (1) THE
+// REGISTER WINDOW [-14, +16] st — the 9 chordal presets + the Random
+// generator live inside a 2.5-octave SATB spread around the input (deep
+// [-14,-5] / middle [-4,+7] / high [+8,+16] sections) — never the full
+// +-24 scale, never the R42 [0,+47] upward ladder (the reported thinness);
+// the 4 SPECTRAL modes keep their physical partial series BIT-COMPATIBLE
+// (delay 0, the R43 pan grid, the R43 Shepard window — probe-measured
+// 0/144000 samples differ on ALL FOUR). (2) THE SECTIONAL DOUBLING: a
+// chord tone sung by SEVERAL voices in the SAME register — the section
+// LEADER at 0 ms near center (|pan| <= 0.55), the DOUBLERS trailing 8..40
+// ms (the Haas region) on the stage sides (|pan| >= 0.4, either
+// direction) — the user's example VERBATIM in the Powerchord's middle
+// root: 3 singers on ONE pitch, one at 0, one at 30 ms panned left, one
+// at 16 ms panned right (core-pinned: the 30 ms lands as 1440+-8 samples
+// of REAL audio delay). (3) nActive IS THE MUSIC'S COUNT: the presets
+// carry 10..14 singers, the random generator draws 7..16 with the mass at
+// 9..12 and only 0.5% full-16 (measured over 4096 seeds). THE RECIPE grew
+// into the full stage picture {semi, gain, delayMs, pan, windowCenter};
+// the position pan law panGainsPos(pos, spread) rides the SAME IEEE path
+// as the R43 index law (the spectral grid reproduces the R43 field
+// BIT-EXACTLY, core-pinned); the Shepard window is the RECIPE's own (24 =
+// the R43 law bit-exact at the default; 0 = the choir's CENTERED [-24,+24)
+// window, full envelope AT the input's pitch — the -3 st voice keeps
+// 0.875 env where the R43 window would have folded it to 0.125, measured
+// and pinned). NO host parameter changed (kNumParams 55, blob v7 592
+// bytes — the choir is the recipe's law, never the surface's). THE
+// ROUND'S DEEPEST FINDING: the engine's setVoiceBaseDelay is NOT a no-op
+// at an unchanged value (a pending apply re-computes the parking voices'
+// park targets from their current fractional phase) — the wrapper now
+// CHANGE-GATES the chord delay pushes (chordDelayCache_); the spectral
+// neutrality is probe-proven bit-exact. Preset pack 24 -> 28 (Sunday
+// Choir, Chamber Choir, Antiphonal Choir, Cathedral Choir). Core 16.8.0
+// -> 16.9.0, identity 1.6.0 -> 1.7.0, R44 FUIDs minted ({7AD6AE2F-...}).
+// Editor: the recipe census line "N voices - M tones"; the footer identity
+// "R44 - FIXED 784x656"; golden re-pin 0x963dd137d244d82a ->
+// 0x8cd815cdec01781e (the layout 784x656 unchanged). Matrix: core
+// 171/171 Release AND ASan/UBSan (8 new r44 gates), wrapper 31/31 (the
+// crown: the processor's choir application BIT-IDENTICAL to the
+// hand-driven law, 0/48000), module 19/19, UI 13/13, validator 47/47,
+// dual-nulltest PASS, coexistence probe R43 vs R44 ALL LAWS HOLD; CPU:
+// the 12-singer choir tick 28.79x realtime. Delivery:
+// PitchLab_R44_ChoirVoicing_VST3.zip.
+
 // R43 (current round): CHORD ARCHITECTURE II — the dynamic layer, delivered
 // on the accepted plan's second stage (R42 = static, R43 = THIS, R44 =
 // morphing): the SHEPARD GLIDE (Chord Motion, id 52, [-1,+1], default 0 =
@@ -443,6 +494,9 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R44_REPORT =
+  "/home/z/my-project/OCTAVOX_R44_CHOIR_VOICING.md";
+const R44_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R44_CHOIR_VOICING.md");
 const R43_REPORT =
   "/home/z/my-project/OCTAVOX_R43_CHORD_DYNAMICS.md";
 const R43_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R43_CHORD_DYNAMICS.md");
@@ -518,6 +572,9 @@ const ROUND23_ALT =
   "/home/z/my-project/octavox-work/r23/docs/PITCHLAB_R23_DECISION_RECORD.md";
 const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 
+// R44: the choir-voicing round build (the current delivery: Linux; the
+// Windows twin built by CI on the push).
+const R44_DEMO_ZIP = "PitchLab_R44_ChoirVoicing_VST3.zip";
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
@@ -568,6 +625,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r44Report = readFirstExisting([R44_REPORT, R44_REPORT_LOCAL]);
   const r43Report = readFirstExisting([R43_REPORT, R43_REPORT_LOCAL]);
   const r43wReport = readFirstExisting([R43W_REPORT, R43W_REPORT_LOCAL]);
   const r42Report = readFirstExisting([R42_REPORT, R42_REPORT_LOCAL]);
@@ -599,13 +657,20 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r44Report)
+    parts.push(r44Report.trim()); // R44 first (current round) — keeps the page H1
   if (r43Report)
-    parts.push(r43Report.trim()); // R43 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r43Report
+          .replace(/^# /m, "## ") // demote the R43 H1 (the R44 keeps the page H1)
+          .trim(),
+    );
   if (r43wReport)
     parts.push(
       "\n\n---\n\n" +
         r43wReport
-          .replace(/^# /m, "## ") // demote the R43-W H1 (the R43 report keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R43-W H1 (the R44 keeps the page H1)
           .trim(),
     );
   if (r42Report)
@@ -762,7 +827,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

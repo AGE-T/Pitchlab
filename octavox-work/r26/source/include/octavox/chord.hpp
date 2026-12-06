@@ -1,38 +1,64 @@
 // ---------------------------------------------------------------------------
-// PITCHLAB HARMONIZER -- the chord recipe module (R42, Chord Architecture I)
+// PITCHLAB HARMONIZER -- the chord recipe module (R42, Chord Architecture I
+// + R44, the Choir Voicing)
 // ============================================================================
 // PROVENANCE: our own independent chord-voicing layer for the octavox native
 // DSP core. This module is NOT part of the original Eventide Octavox design
 // and contains no target code; it is the PitchLab Chord Architecture's static
 // layer (round 42: the 13 chord presets + the seeded random generator + the
-// 16-voice capacity law). See PITCHLAB_ROUND42_FINDINGS.md for the design
-// record.
+// 16-voice capacity law; round 44: the CHOIR VOICING -- the register window,
+// the sectional doubling, the singer time/pan offsets). See
+// PITCHLAB_ROUND42_FINDINGS.md and PITCHLAB_ROUND44_FINDINGS.md for the
+// design records.
 //
 // WHAT THIS MODULE IS:
 //   * a RECIPE provider: `chordRecipe(mode, seed)` returns a 16-voice table
-//     {nActive, semi[16], gain[16]} -- per-voice semitone offsets vs the
-//     GLOBAL pitch (the engine application law is
-//     `setVoiceRatio(v, globalRatio * pow(2.0, semi/12.0))`, the SAME
+//     {nActive, semi[16], gain[16], delayMs[16], pan[16], windowCenter} --
+//     per-voice semitone offsets vs the GLOBAL pitch (the engine application
+//     law is `setVoiceRatio(v, globalRatio * pow(2.0, semi/12.0))`, the SAME
 //     formula as the manual voice-offset path: ONE bit-exact ratio path
-//     through the whole plugin) plus a per-voice linear gain profile (the
-//     engine's own 1/nActive normalisation still applies on top).
-//   * the SEMITONES may exceed the manual surface's +-24 st bound (the 16th
-//     harmonic is +48 st = ratio 16, the 16th subharmonic is -48 st): the
-//     recipe rides the DIRECT motor API (setVoiceRatio accepts any positive
-//     ratio -- dsp.cpp:1853), not the manual parameter surface.
-//   * the RANDOM mode (14) is a SEEDED, INTEGER-ONLY decision tree: the
+//     through the whole plugin), a per-voice linear gain profile (the
+//     engine's own 1/nActive normalisation still applies on top), the
+//     R44 SINGER LATENESS in milliseconds (the per-voice micro time offset
+//     a section's doublers carry -- ADDED to the engine's own per-voice
+//     default base-delay spacing by the wrapper, never replacing it), and
+//     the R44 STAGE POSITION in [-1, +1] (where the singer stands: the
+//     pan law's per-voice position, scaled by the host's Chord Pan
+//     parameter).
+//   * the SEMITONES of the SPECTRAL family (Harmonic Series, Subharmonic,
+//     Bell Cloud, Natural Harmonic) may exceed the manual surface's +-24 st
+//     bound (the 16th harmonic is +48 st = ratio 16, the 16th subharmonic
+//     is -48): the recipe rides the DIRECT motor API (setVoiceRatio accepts
+//     any positive ratio -- dsp.cpp:1853), not the manual parameter surface.
+//     Their identity is the physical partial series; they are NOT choirs.
+//   * the CHORDAL family (the other 9 presets + Random) is R44-VOICED as a
+//     CHOIR: every semitone lives inside the CHOIR REGISTER WINDOW
+//     [kChoirSemiLo, kChoirSemiHi] = [-14, +16] st (2.5 octaves AROUND the
+//     input -- deep voices below, middle voices around, high voices above;
+//     never the full +-24 spread, never the whole [0, +48] ladder), a chord
+//     tone may be sung by SEVERAL voices IN THE SAME REGISTER (the SECTION
+//     DOUBLING law: one section leader at 0 ms near center + doublers at
+//     +8..40 ms on the stage sides -- the user's own example: "Pl. -3
+//     félhangból szól egyszerre három. Egy 30 ms-el eltolva, egy 0ban egy
+//     pedig pannolva jobbra vagy balra"), and nActive is the music's own
+//     singer count (NOT always 16).
+//   * the RANDOM mode (14) is a SEEDED, INTEGER-ONLY CHOIR GENERATOR: the
 //     PRNG is splitmix64 (integer arithmetic, no floats); every musical
-//     decision (voice count, structure family, scale, octave dispersion,
-//     gain family) is an integer draw, and the resulting semitones are
-//     integers. A seed therefore produces a BIT-EXACT reproducible chord on
-//     every platform (the gain tables are precomputed constants).
+//     decision (chord quality, section plan, singer counts, doubler
+//     delays/pans) is an integer draw, and the resulting semitones are
+//     integers. A seed therefore produces a BIT-EXACT reproducible choir
+//     on every platform (the gain/delay/pan values are precomputed
+//     constants or constant-table copies).
 //
 // DETERMINISM LAW: same (mode, seed) -> bitwise-identical ChordRecipe. No
 // floating-point control flow anywhere in this module; the only non-integer
-// values are the precomputed semitone/gain CONSTANTS of the fixed presets.
+// values are the precomputed semitone/gain/delay/pan CONSTANTS of the fixed
+// presets (and the one spectral pan-grid division, an exact IEEE operation
+// re-derived identically at every call).
 //
 // NOT a host-surface module: this header defines no parameter ids; the R42
-// wrapper surface (ids 50/51) maps onto these entry points.
+// wrapper surface (ids 50/51) maps onto these entry points. R44 adds NO
+// host parameters -- the choir voicing is the recipe's own law.
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -66,16 +92,67 @@ enum Mode : int {
     Random = 14,
 };
 
+// -- R44: the choir voicing constants ----------------------------------------
+
+/// The CHOIR REGISTER WINDOW's floor: the deepest bass voice sits 14 st
+/// (a bit over an octave) below the input. The whole chordal family lives
+/// in [kChoirSemiLo, kChoirSemiHi] -- 2.5 octaves around the melody, the
+/// SATB spread of a choir standing on a stage (deep / middle / high), never
+/// the manual surface's full +-24 st, never the R42 [0, +47] ladder.
+constexpr double kChoirSemiLo = -14.0;
+/// The CHOIR REGISTER WINDOW's ceiling: the highest soprano voice sits 16 st
+/// (a major tenth) above the input. With the 1200 Hz input ceiling the top
+/// choir voice is 2.52x -> 3024 Hz -- far inside Nyquist at every supported
+/// rate (the anti-aliasing domain law, EASIER than every R42 recipe).
+constexpr double kChoirSemiHi = +16.0;
+
+/// The section boundaries inside the choir window: BASS [-14, -5] (the deep
+/// voices), MIDDLE [-4, +7] (around the input), HIGH [+8, +16] (above).
+constexpr double kChoirBassTop = -5.0;
+constexpr double kChoirHighBottom = +8.0;
+
+/// The SINGER LATENESS domain: a section doubler's micro time offset, in
+/// milliseconds. The law: the section LEADER sings at 0 ms (in time with
+/// the engine's own per-voice default spacing); the doublers trail by
+/// 8..40 ms -- the Haas/precedence region (below ~8 ms a copy combs into
+/// the leader, above ~40 ms it detaches into an echo; between them the ear
+/// hears ONE wider section -- exactly how a real choir section's singers
+/// never land together).
+constexpr double kChoirDelayMsMin = 8.0;
+constexpr double kChoirDelayMsMax = 40.0;
+
 /// One chord recipe: the complete 16-voice target for the engine's voice
-/// layer. semi[] are semitone offsets vs the GLOBAL pitch; gain[] are
-/// linear per-voice gains (the engine's 1/nActive normalisation applies on
-/// top of them, exactly as the manual per-voice Gain parameter does).
+/// layer -- the R44 full "who sings what, when, and where" stage picture.
 struct ChordRecipe {
     int nActive = 0;                    ///< 0 = the INERT recipe (Off /
                                         ///< out-of-range -- never applied);
                                         ///< a real recipe carries 1..16
     double semi[kRecipeVoices] = {0};   ///< semitones vs the global pitch
     double gain[kRecipeVoices] = {0};   ///< 0 for slots >= nActive
+    double delayMs[kRecipeVoices] = {0};///< R44: the singer's lateness in
+                                        ///< ms, 0 for the section leaders
+                                        ///< and every slot >= nActive; the
+                                        ///< wrapper ADDS it to the engine's
+                                        ///< own per-voice default base
+                                        ///< delay (256 + 32*v samples) --
+                                        ///< 0 reproduces the R42/R43
+                                        ///< placement bit-exactly
+    double pan[kRecipeVoices] = {0};    ///< R44: the stage position in
+                                        ///< [-1, +1] (negative = the left
+                                        ///< side of the stage); the host's
+                                        ///< Chord Pan parameter scales the
+                                        ///< SPREAD around the center (0 =
+                                        ///< everyone dead center, the
+                                        ///< bit-neutral R43 law)
+    double windowCenter = 24.0;         ///< R44: the Shepard window's center
+                                        ///< for this recipe (st): 24.0 = the
+                                        ///< R43 law [0, 48) for the spectral
+                                        ///< family, 0.0 = the CENTERED
+                                        ///< window [-24, +24) for the choir
+                                        ///< family (the choir's mass sits
+                                        ///< AROUND the input -- the glide
+                                        ///< must fade the edges, not the
+                                        ///< sections)
 };
 
 /// The recipe of a fixed preset (mode 1..13) or the seeded random recipe
@@ -96,6 +173,11 @@ constexpr int kRandomMode = 14;
 /// The random recipe's seed domain (0..4095): the R button steps the seed
 /// (seed + 1) mod (kSeedRange), so every press is a new deterministic chord.
 constexpr uint32_t kSeedRange = 4096;
+
+/// The number of DISTINCT chord tones in a recipe's active slots (the
+/// choir's tone count -- the UI's "N voices - M tones" line). Repeated
+/// semitones (a section's doublers) count once.
+int recipeToneCount(const ChordRecipe& r);
 
 /// Splitmix64 -- the module's PRNG (integer-only; the seed streams are
 /// golden-ratio spaced). Exposed for the core test's determinism battery.

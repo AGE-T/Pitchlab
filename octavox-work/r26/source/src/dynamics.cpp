@@ -117,13 +117,15 @@ constexpr double kFracDen = 9007199254740992.0;
 
 }  // namespace
 
-ShepardVoice shepardVoice(double recipeSemi, double motion, double tSec) {
+ShepardVoice shepardVoice(double recipeSemi, double motion, double tSec,
+                          double windowCenter) {
     // The bit-neutrality gate: no arithmetic touches the recipe value
-    // (the R42 static path is reproduced bit for bit). NOTE: t = 0 with
-    // motion != 0 is NOT the gate -- it is the cycle's HOME position
-    // (w = mod48(semi), env = tent(w)): the voices whose recipe semitones
-    // sit at the window edges legitimately start faded (the Shepard
-    // energy distribution is the law from the first sample of motion).
+    // (the R42 static path is reproduced bit for bit, at EVERY window
+    // center). NOTE: t = 0 with motion != 0 is NOT the gate -- it is the
+    // cycle's HOME position (w = the semitone wrapped into the window,
+    // env = the tent): the voices whose recipe semitones sit at the window
+    // edges legitimately start faded (the Shepard energy distribution is
+    // the law from the first sample of motion).
     if (motion == 0.0) return ShepardVoice{recipeSemi, 1.0};
     const double t = (tSec > 0.0) ? tSec : 0.0;
     // The glide rate: 48*m*|m| st/s -- the QUADRATIC speed law with the
@@ -131,16 +133,23 @@ ShepardVoice shepardVoice(double recipeSemi, double motion, double tSec) {
     // the direction; a plain m^2 would lose the sign).
     const double rate = kMotionTopRate * motion * std::fabs(motion);
     const double x = recipeSemi + rate * t;
-    // The window wrap: floor keeps w in [0, 48) in BOTH directions (a
-    // descending voice wraps at the bottom edge exactly as an ascending
+    // R44: the window's lo edge. At the default center 24 the subtraction
+    // is 24 - 24 = 0 EXACTLY, and (x - 0.0) == x exactly -- the wrap
+    // expression below degenerates to the R43 law's own
+    //   x - 48*floor(x/48)
+    // bit for bit (the lo-edge formulation is the GENERAL law; the R43
+    // arithmetic is its default instance -- core-pinned).
+    const double lo = windowCenter - kWindowSt * 0.5;
+    // The window wrap: floor keeps w in [lo, lo+48) in BOTH directions
+    // (a descending voice wraps at the bottom edge exactly as an ascending
     // one wraps at the top -- the same inaudible zero-envelope crossing).
-    const double w = x - kWindowSt * std::floor(x / kWindowSt);
-    // The tent envelope: full at the window center (24 st), zero at both
-    // edges -- the Shepard energy distribution (the classic raised-cosine
+    const double w = x - kWindowSt * std::floor((x - lo) / kWindowSt);
+    // The tent envelope: full at the window center, zero at both edges
+    // -- the Shepard energy distribution (the classic raised-cosine
     // substitute as pure arithmetic; the corners are inaudible at the
     // glide rates this law serves).
     const double env =
-        1.0 - std::fabs(w - kWindowSt * 0.5) / (kWindowSt * 0.5);
+        1.0 - std::fabs(w - windowCenter) / (kWindowSt * 0.5);
     return ShepardVoice{w, env};
 }
 
@@ -169,6 +178,28 @@ double driftCents(int voice, uint32_t seed, double drift, double tSec) {
     return kDriftMaxCents * drift * (2.0 * tri - 1.0);
 }
 
+namespace {
+
+// The shared table walk (R44): dev in [0, 1] -> the pinned near/far pair
+// (linear interpolation over the 129-entry constants). Both pan laws
+// (index-based and position-based) walk the SAME tables with the SAME
+// arithmetic -- the position law with a spectral recipe's pos reproduces
+// the index law BIT FOR BIT.
+void panWalk(double dev, double& nearG, double& farG) {
+    const double x = dev * static_cast<double>(kPanSteps);
+    if (x >= static_cast<double>(kPanSteps)) {
+        nearG = kPanNear[kPanSteps];
+        farG = kPanFar[kPanSteps];
+    } else {
+        const int i = static_cast<int>(x);  // x < 128 -> i in [0, 127]
+        const double f = x - static_cast<double>(i);
+        nearG = kPanNear[i] + (kPanNear[i + 1] - kPanNear[i]) * f;
+        farG = kPanFar[i] + (kPanFar[i + 1] - kPanFar[i]) * f;
+    }
+}
+
+}  // namespace
+
 PanGains panGains(int voice, int nSlots, double pan) {
     // The bit-neutrality gate: every voice dead center at UNITY gain.
     if (!(pan > 0.0) || nSlots < 2)
@@ -187,22 +218,30 @@ PanGains panGains(int voice, int nSlots, double pan) {
     // The deviation: |a| * pan in [0, 1] -> the table coordinate.
     const double dev = std::fabs(a) * pan;
     double nearG, farG;
-    const double x = dev * static_cast<double>(kPanSteps);
-    if (x >= static_cast<double>(kPanSteps)) {
-        nearG = kPanNear[kPanSteps];
-        farG = kPanFar[kPanSteps];
-    } else {
-        const int i = static_cast<int>(x);  // x < 128 -> i in [0, 127]
-        const double f = x - static_cast<double>(i);
-        nearG = kPanNear[i] + (kPanNear[i + 1] - kPanNear[i]) * f;
-        farG = kPanFar[i] + (kPanFar[i + 1] - kPanFar[i]) * f;
-    }
+    panWalk(dev, nearG, farG);
     // a <= 0 (the left half): L is the near side. a > 0: R is the near
     // side. At a == 0 (the exact center of an odd slot count) the law is
     // symmetric -- L takes the near side (the tie is irrelevant: both
     // sides carry the same value at dev = 0 and the center of an EVEN
     // grid is never hit: nSlots even -> a is never 0).
     return (a <= 0.0) ? PanGains{nearG, farG} : PanGains{farG, nearG};
+}
+
+PanGains panGainsPos(double pos, double spread) {
+    // R44: the POSITION law -- the recipe's stage position scaled by the
+    // host's Pan parameter (the SPREAD around the center). The deviation
+    // is computed as fabs(pos) * spread: the SAME two IEEE operations as
+    // panGains' fabs(a) * pan, so a spectral recipe carrying pos = a_v
+    // (the exact division chordRecipe performs) reproduces the R43 pan
+    // field BIT FOR BIT (core-pinned by the r44 equivalence battery).
+    if (!(spread > 0.0)) return PanGains{1.0, 1.0};
+    if (!(pos >= -1.0)) pos = -1.0;  // NaN-safe clamp (the defensive domain)
+    if (pos > 1.0) pos = 1.0;
+    const double dev = std::fabs(pos) * spread;
+    double nearG, farG;
+    panWalk(dev, nearG, farG);
+    // pos <= 0 (the left half of the stage): L is the near side.
+    return (pos <= 0.0) ? PanGains{nearG, farG} : PanGains{farG, nearG};
 }
 
 }  // namespace dynamics

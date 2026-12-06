@@ -1,0 +1,15 @@
+{
+  "bench": "octavox_native",
+  "version": "octavox-native 16.9.0",
+  "environment": {"timestamp_utc": "2026-12-06T13:06:16Z", "compiler": "14.2.0", "build_type": "Release", "sanitizers": false, "os": "Linux 5.10.134-013.15.kangaroo.al8.x86_64", "cpu": "Intel(R) Xeon(R) Processor", "cores": 2},
+  "sample_rate": [48000, 96000],
+  "input": "LCG(2025) noise, amp 0.5, 5 s per case, best of 3",
+  "note": "R16-P2: 13 cases -- mono_8v_b128_96k_ctrl512 (detection_interval 512 at 96 kHz) is the NEW R16 row; the round-15 delivery had 12",
+  "rows": [
+    {"name": "mono_16v_b128", "voices": 16, "channels": 1, "block": 128, "detection_interval": 64, "sample_rate": 48000, "surface": false, "ns_per_frame": 835.7194, "realtime_factor": 24.9286, "rss_kb": 10720, "steady_allocs": 0, "seconds": 0.200573, "wall_ms": 200.573},
+    {"name": "mono_16v_b128_dyn", "voices": 16, "channels": 1, "block": 128, "detection_interval": 64, "sample_rate": 48000, "surface": false, "ns_per_frame": 853.8783, "realtime_factor": 24.3985, "rss_kb": 10988, "steady_allocs": 0, "seconds": 0.204931, "wall_ms": 204.931},
+    {"name": "mono_12v_choir_dyn", "voices": 12, "channels": 1, "block": 128, "detection_interval": 64, "sample_rate": 48000, "surface": false, "ns_per_frame": 723.6273, "realtime_factor": 28.7901, "rss_kb": 10988, "steady_allocs": 0, "seconds": 0.173671, "wall_ms": 173.671},
+    {"name": "stereo_12v_choir_dyn", "voices": 12, "channels": 2, "block": 128, "detection_interval": 64, "sample_rate": 48000, "surface": false, "ns_per_frame": 1501.3623, "realtime_factor": 13.8763, "rss_kb": 17060, "steady_allocs": 0, "seconds": 0.360327, "wall_ms": 360.327},
+    {"name": "mono_12v_choir_dyn_96k", "voices": 12, "channels": 1, "block": 128, "detection_interval": 64, "sample_rate": 96000, "surface": false, "ns_per_frame": 715.3310, "realtime_factor": 14.5620, "rss_kb": 17060, "steady_allocs": 0, "seconds": 0.343359, "wall_ms": 343.359}
+  ]
+}

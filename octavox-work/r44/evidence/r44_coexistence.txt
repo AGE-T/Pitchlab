@@ -1,0 +1,82 @@
+R44 CHOIR-VOICING COEXISTENCE PROBE
+  new (this round) : /tmp/r44vst3/VST3/Release/PitchLab_Lagrange6_Balanced_R44.vst3
+  old (previous)   : /tmp/r43ref/PitchLab_Lagrange6_Balanced_R43.vst3
+
+[1] simultaneous load + factory identity
+  R44 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R44" id 7AD6AE2F3599584D235C6D6E3071CDF9 version 1.7.0
+  [ok] R44: exactly one Audio Module Class with the expected id
+  R43 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43: exactly one Audio Module Class with the expected id
+
+[2] the side-by-side identity laws + the UNCHANGED surface
+  [ok] the two processor class FUIDs differ (distinct plug-ins for the host)
+  [ok] the new factory registers the round-tagged name (... R44)
+  [ok] the old factory registers the previous round's name (... R43)
+  [ok] the names differ exactly by the round tag (R44 vs R43)
+  param counts: R44 = 55, R43 = 55
+  [ok] the surface is UNCHANGED: both rounds expose the same 55 parameters (the choir voicing is the recipe's own law, not a surface change)
+
+[3] DEFAULT-surface lockstep (mode 0: the Off gate)
+  144000 samples, 0 differing
+  [ok] the DEFAULT surfaces' audio is BIT-IDENTICAL (R44's chord layer is inert at mode Off -- the pre-R44 matrices untouched by construction)
+
+[4a] THE RE-VOICING IS LIVE (mode 2: the choir vs the ladder)
+  mode 2, R44 vs R43: 144000 / 144000 samples differ
+  [ok] the choir re-voicing is LIVE on the shipped module (the register window + the doublings + the lateness changed the chord)
+  R44(fresh A) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R44" id 7AD6AE2F3599584D235C6D6E3071CDF9 version 1.7.0
+  [ok] R44(fresh A): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state A)
+  R44(fresh B) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R44" id 7AD6AE2F3599584D235C6D6E3071CDF9 version 1.7.0
+  [ok] R44(fresh B): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state B)
+  the same mode+seed, fresh pair: 0 differing
+  [ok] the choir render is DETERMINISTIC on the shipped module (the same recipe, bit-identical)
+
+[4b] THE REGISTER WINDOW, measured (the Goertzel ear)
+  110 Hz (the -12 st bass): R44 0.00458 vs R43 0.00175 (x2.62)
+  1760 Hz (R43's +36 st top): R44 0.00002 vs R43 0.00161
+  [ok] the choir's DEEP section is DOUBLED and stronger than the old single -12 voice (the anti-thinness law)
+  [ok] the choir RETIRED the +36 st ladder top (the register window's ceiling is +16 st -- no more thin upward transposition)
+  [ok] the choir's own ceiling line (+16 st) is present
+
+[4c] THE DELAY LAW'S TWO SIDES, measured (spectral bit-identity)
+  R44(fresh spectral) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R44" id 7AD6AE2F3599584D235C6D6E3071CDF9 version 1.7.0
+  [ok] R44(fresh spectral): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state for the spectral lockstep)
+  R43(fresh spectral) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43(fresh spectral): exactly one Audio Module Class with the expected id
+  [ok] the old module reloads (fresh state for the spectral lockstep)
+  mode 9 (Harmonic Series): 0 / 144000 samples differ
+  mode 10 (Subharmonic): 0 / 144000 samples differ
+  mode 11 (Bell Cloud): 0 / 144000 samples differ
+  mode 13 (Natural Harmonic): 0 / 144000 samples differ
+  [ok] ALL FOUR spectral modes render BIT-IDENTICALLY across the rounds (the R44 delay pushes at delayMs 0 are bit-neutral and the position pan law at the spectral grid IS the R43 field -- the bit-compatibility law on the real module)
+  [ok] the choir modes differ (the singers' lateness is live audio -- with the spectral bit-identity above, the difference is the choir law itself: the window, the doublings, the trails)
+
+[4d] THE STAGE, measured in stereo (id 54 = 1.0, full spread)
+  [ok] the new module negotiates stereo
+  pan 0: 0 L/R differences; pan 1: 144000
+  power: (L^2+R^2)/(2*ref^2) = 0.8831 (rmsL 0.04757 rmsR 0.05170)
+  [ok] at pan 0 the stereo output is bit-exact dual-mono
+  [ok] the full-spread choir decorrelates L/R (the recipe's stage positions are live)
+  [ok] the panned choir's power stays in the honest whole-stage band (the per-voice equal-power-x2 law is core-pinned; the sections' correlated doublers redistribute the sum's cross terms)
+  [ok] the new module returns to mono
+
+[5] state round-independence (the R40 law, in the R44 direction)
+  R44(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R44" id 7AD6AE2F3599584D235C6D6E3071CDF9 version 1.7.0
+  [ok] R44(fresh): exactly one Audio Module Class with the expected id
+  R43(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43(fresh): exactly one Audio Module Class with the expected id
+  [ok] both modules reload (fresh state for the lockstep)
+  [ok] both instances save state
+  blob sizes: new 592 bytes ('OVR1' v7), old 592 bytes ('OVR1' v7)
+  [ok] the v7 surface is UNCHANGED (592 bytes on both rounds -- the choir lives in the recipe, never in the blob)
+  [ok] the old round's v7 blob restores into the new instance
+  post-restore lockstep (the old default session in the new round): 0 differing
+  [ok] the restored old session drives the new round's engine BIT-IDENTICALLY (the default surface is the same)
+  [ok] the old round saves an active chord session
+  [ok] the active chord blob restores into the new round (the surface values travel)
+  the restored CHORD session, both rounds: 144000 / 144000 differ
+  [ok] the restored chord session sounds DIFFERENTLY through R44 (the blob carries the surface; the VOICING is code -- the old session's chord is heard through the new choir)
+
+r44-coexistence: ALL LAWS HOLD (0 failures)

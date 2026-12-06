@@ -508,6 +508,35 @@ endif()
 add_dependencies(octavox_r43_coexistence octavoxnative)
 
 # ---------------------------------------------------------------------------
+# R44: the choir-voicing coexistence probe (R43 vs R44 bundles: the
+# UNCHANGED 55-parameter surface, default lockstep bit-exact (the Off
+# gate), the choir laws measured on the real module (the re-voicing live,
+# the register window's Goertzel lines, the singers' lateness in the burst
+# envelope, the stage positions in stereo), the same-size v7 state chain).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r44_coexistence
+    octavox_r44_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r44_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r44_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r44_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r44_coexistence PRIVATE sdk sdk_hosting)
+target_include_directories(octavox_r44_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r44_coexistence PRIVATE -Wall -Wextra)
+endif()
+add_dependencies(octavox_r44_coexistence octavoxnative)
+
+# ---------------------------------------------------------------------------
 # R42: the factory preset pack generator (18 hand-tuned programs as
 # .vstpreset files -- the "nagyobb preset pack" delivery).
 # ---------------------------------------------------------------------------

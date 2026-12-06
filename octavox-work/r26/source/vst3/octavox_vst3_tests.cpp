@@ -3269,7 +3269,7 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     -- the v6/v5/v4/v3/v2 restore chain elsewhere in this suite already
     //     proves blobs never carried the class identity).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.6.0") == 0,
+        check(c, std::strcmp(wrap::kPluginVersion, "1.7.0") == 0,
               "the plugin version must be 1.6.0 (the R43 Chord Dynamics "
               "round; 55-param surface, 16.8.0 core)");
     }
@@ -3455,10 +3455,11 @@ static void caseChordApplyLaw(CaseResult& c) {
     using vw::plainFromNormalized;
 
     // The recipe application through the REAL processor: mode 1
-    // (Powerchord Wall, 16 voices) -- the telemetry voice frames must
-    // carry the recipe's ratios (the R31 IPitchTelemetry's per-voice
-    // cells), and turning the mode OFF must return the manual voice layer
-    // (the surface's Voices value takes over again).
+    // (Powerchord Wall -- the R44 CHOIR voicing: 12 singers on 5 tones)
+    // -- the telemetry voice frames must carry the recipe's ratios (the
+    // R31 IPitchTelemetry's per-voice cells), and turning the mode OFF
+    // must return the manual voice layer (the surface's Voices value
+    // takes over again).
     const int N = 48000;
     std::vector<float> in(N);
     {
@@ -3476,8 +3477,8 @@ static void caseChordApplyLaw(CaseResult& c) {
         float* dummy[1] = {nullptr};
         driveBlock(p, dummy, dummy, 1, 0, &ch);
     }
-    // (a) apply the Powerchord Wall: the telemetry must show 16 voices
-    //    with the recipe's ratios on the first 8.
+    // (a) apply the Powerchord Wall (the R44 choir: 12 singers): the
+    //    telemetry must show the recipe's ratios on the first 8 frames.
     {
         ParameterChanges ch;
         addEvent(ch, ParamId::kChordMode, 0,
@@ -3490,22 +3491,25 @@ static void caseChordApplyLaw(CaseResult& c) {
         check(c, p->getVoiceFrame(0, frame) == kResultOk,
               "getVoiceFrame(0) failed");
         addValue(c, "wall_voice0_ratio", frame[octavox::kTelFreqRatio]);
-        // voice 0 of the wall: unison (ratio 1.0) -- the recipe's semi[0]=0
-        // (cell id 8 = the voice's current gliding ratio; the glide has
-        // settled over the 1 s render)
-        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 1.0) < 1e-9,
-              "the wall's voice 0 must be unison (the recipe did not apply)");
-        // voice 5 (0-based): the octave stack (semi 12 -> ratio 2)
+        // voice 0 of the R44 choir: the BASS leader (semi -12 -> ratio
+        // 0.5; the R42 table's unison row retired -- the choir's deep
+        // section, cell id 8 = the voice's current gliding ratio; the
+        // glide has settled over the 1 s render)
+        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 0.5) < 1e-9,
+              "the choir's voice 0 must be the -12 st bass leader");
+        // voice 5: the middle-root section's 30 ms left doubler (semi 0
+        // -> ratio 1.0 -- the user's own example row)
         check(c, p->getVoiceFrame(5, frame) == kResultOk,
               "getVoiceFrame(5) failed");
         addValue(c, "wall_voice5_ratio", frame[octavox::kTelFreqRatio]);
-        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 2.0) < 1e-9,
-              "the wall's voice 5 must be the +12 st octave (the recipe's row)");
-        // the count: the last telemetry poll carried the chord's 16 voices
-        // (16 frames answer; the manual 3-voice state is overridden)
-        double f15[14] = {0};
-        check(c, p->getVoiceFrame(7, f15) == kResultOk,
-              "getVoiceFrame(7) must answer in chord mode (16 active voices)");
+        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 1.0) < 1e-9,
+              "the choir's voice 5 must be the middle root (the recipe's row)");
+        // the count: the last telemetry poll carried the chord's 12
+        // voices (the frames answer; the manual 3-voice state is
+        // overridden)
+        double f7[14] = {0};
+        check(c, p->getVoiceFrame(7, f7) == kResultOk,
+              "getVoiceFrame(7) must answer in chord mode (12 active voices)");
     }
     // (b) back to OFF: the manual layer returns (3 voices, spread rows).
     {
@@ -3589,13 +3593,95 @@ static void caseChordOffBitexact(CaseResult& c) {
 }
 
 // ---------------------------------------------------------------------------
-// R43: the dynamic layer's cases -- the motion/drift apply law through the
-// REAL processor (the telemetry voice frames carry the gliding ratios +
-// the phase law), the INERT gate's bit-exactness (explicit 0-events on
-// ids 52/53/54 vs the untouched default), the pan law in stereo (L != R at
-// full spread, bit-identical L/R at pan 0), and the block-schedule
-// determinism (the same sequence twice, bit-identical).
+// R44: the CHOIR VOICING's case -- the processor's R44 chord application
+// (the recipe's stage positions + the singers' lateness + the recipe's own
+// Shepard window) vs a HAND-DRIVEN core engine applying the DOCUMENTED law
+// verbatim: BIT-IDENTICAL renders (the strongest form: the whole choir
+// path -- ratios, gains, delays, count -- is the law, sample for sample).
 // ---------------------------------------------------------------------------
+static void caseChordChoirApplyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE LAW: mode 2 (Cathedrals -- a choir recipe with LIVE singer
+    // lateness: the doublers trail 18..30 ms) on a fresh mono processor
+    // vs the hand-driven core with the exact R44 application shape:
+    //   16x setVoiceRatio(v, 2^(semi/12))
+    //   16x setVoiceGain(v, gain)               (pan 0: the broadcast path)
+    //   16x setVoiceBaseDelay(v, choirBaseDelaySamples(v, delayMs, ...))
+    //   setVoices(nActive)
+    // -> bit-identical audio. Plus: the choir's COUNT law (the telemetry
+    // poll runs at the recipe's 12 singers, not the manual surface's 1)
+    // and the DETERMINISM law (the same render twice, bit-identical).
+    const int N = 48000;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    const auto rec = octavox::chord::chordRecipe(2, 0);  // Cathedrals
+    // the hand-driven reference: the documented R44 law, verbatim
+    std::vector<float> ref(N, 0.0f);
+    {
+        octavox::MultichannelShifter e;
+        const octavox::Config cfg = vw::defaultConfig();
+        check(c, e.prepare(cfg, 1), "reference prepare failed");
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceRatio(v, std::pow(2.0, rec.semi[v] / 12.0));
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceGain(v, rec.gain[v]);
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceBaseDelay(v, vw::choirBaseDelaySamples(
+                                       v, rec.delayMs[v], 48000.0, cfg));
+        e.setVoices(rec.nActive);
+        float* inP[1] = {in.data()};
+        float* oP[1] = {ref.data()};
+        e.process(inP, oP, 1, N);
+    }
+    // the processor: mode 2 at block 0, rendered twice (determinism)
+    auto renderChoir = [&]() {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 2.0));
+        std::vector<float> out(N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        // the count law: the telemetry answers every frame at the
+        // recipe's singer count (12 -- the R44 choir's own discipline)
+        double f7[14] = {0};
+        check(c, p->getVoiceFrame(7, f7) == kResultOk,
+              "getVoiceFrame(7) must answer at the choir's 12 singers");
+        check(c, f7[octavox::kTelFreqRatio] > 0.0,
+              "the last telemetry frame must carry a live ratio");
+        p->terminate();
+        p->release();
+        return out;
+    };
+    const auto outA = renderChoir();
+    const auto outB = renderChoir();
+    long lawDiffs = 0, detDiffs = 0;
+    for (int i = 0; i < N; ++i) {
+        if (outA[i] != ref[i]) ++lawDiffs;
+        if (outA[i] != outB[i]) ++detDiffs;
+    }
+    addValue(c, "recipe_nActive", rec.nActive);
+    addValue(c, "recipe_tones", octavox::chord::recipeToneCount(rec));
+    addValue(c, "choir_vs_handdriven_diffs", (double)lawDiffs);
+    addValue(c, "choir_determinism_diffs", (double)detDiffs);
+    check(c, rec.nActive == 12,
+          "the Cathedrals choir must carry 12 singers (the R44 table)");
+    check(c, octavox::chord::recipeToneCount(rec) == 7,
+          "the Cathedrals choir must carry 7 tones (the R44 table)");
+    check(c, lawDiffs == 0,
+          "the processor's choir application diverged from the documented "
+          "law (ratios/gains/delays/count -- bit-identical required)");
+    check(c, detDiffs == 0,
+          "the choir render is not deterministic on a fresh pair");
+}
+
+
 static void caseChordDynamicsApplyLaw(CaseResult& c) {
     using octavox::vst3wrap::ParamId;
     namespace vw = octavox::vst3wrap;
@@ -3939,6 +4025,7 @@ int main(int argc, char** argv) {
         {"chord_params_and_blob_v7", caseChordParamsAndBlob},
         {"chord_apply_law", caseChordApplyLaw},
         {"chord_off_bitexact", caseChordOffBitexact},
+        {"chord_choir_apply_law", caseChordChoirApplyLaw},
         {"chord_dynamics_apply_law", caseChordDynamicsApplyLaw},
         {"chord_dynamics_bitexact", caseChordDynamicsBitexact},
         {"chord_pan_stereo", caseChordPanStereo},

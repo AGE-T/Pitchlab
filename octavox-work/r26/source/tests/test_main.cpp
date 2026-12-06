@@ -547,7 +547,28 @@ static const CaseMeta kAllCases[] = {
     {"r43_motion_engine_glide", "r43", "unit"},
     {"r43_pan_engine_stereo", "r43", "unit"},
     {"r43_dynamic_layer_bitexact", "r43", "unit"},
-// total: 163 cases, long: 25, unit: 138
+// R44 (16.9.0): the CHOIR VOICING -- the user report "Nem lenne szabad hagyni,
+// hogy a hangok -24+24 felhang felé menjenek. 16 hangos mukodesnel csak olyan
+// hangokat kellene hagyni mukodni, amelyek hangzasa illik a masikhoz... A 16
+// hang lehet ugy is, hogy egy adott hang ugyanabban a tartomanyban szol, csak
+// vagy idoben kissé el van tova, vagy a pan-ja el van tova kissé. Pl. -3
+// felhangbol szol egyszerre harom. Egy 30 ms-el eltolva, egy 0ban egy pedig
+// pannolva jobbra vagy balra... Kepzeld azt, mintha egy enekes kar lenne
+// elotted. Mely hangok, kozep, magas hangok a szinpadon": the chordal family
+// re-voiced as a CHOIR (the register window [-14,+16], the sectional
+// doubling with singer time/pan offsets, nActive = the music's count), the
+// spectral family bit-compatible (delay 0, the R43 pan grid, the R43
+// window), the position pan law panGainsPos, and the CENTERED Shepard
+// window for the choir (full envelope AT the input's pitch).
+    {"r44_choir_window_law", "r44", "unit"},
+    {"r44_choir_doubling_law", "r44", "unit"},
+    {"r44_choir_delay_pan_domains", "r44", "unit"},
+    {"r44_shepard_centered_window", "r44", "unit"},
+    {"r44_pan_position_law", "r44", "unit"},
+    {"r44_choir_engine_delay", "r44", "unit"},
+    {"r44_choir_engine_stereo", "r44", "unit"},
+    {"r44_choir_application_bitexact", "r44", "unit"},
+// total: 171 cases, long: 25, unit: 146
 };
 
 static const int kAllCaseCount =
@@ -560,7 +581,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r24",           "r26",       "r34",
                                   "r35",           "r36",       "r37",
                                   "r38",           "r41",      "r42",
-                                  "r43"};
+                                  "r43",           "r44"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -9460,6 +9481,865 @@ static void casesR43(std::vector<CaseResult>& R) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R44 (16.9.0): the CHOIR VOICING -- the register window, the sectional
+// doubling (singer time/pan offsets), the position pan law, the centered
+// Shepard window, and the R44 application shape through the real engines.
+// The user's law, verbatim: "A 16 hang lehet ugy is, hogy egy adott hang
+// ugyanabban a tartomanyban szol, csak vagy idoben kissé el van tova, vagy
+// a pan-ja el van tova kissé. Pl. -3 felhangbol szol egyszerre harom. Egy
+// 30 ms-el eltolva, egy 0ban egy pedig pannolva jobbra vagy balra, vagy
+// akar mind a ket iranyba."
+// ---------------------------------------------------------------------------
+static void casesR44(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    using chord::ChordRecipe;
+    using chord::chordRecipe;
+
+    // The mode classification (the two families; mirror of chord.cpp's law).
+    auto isChoir = [](int mode) {
+        return (mode >= 1 && mode <= 8) || mode == 12;
+    };
+    auto isSpectral = [](int mode) {
+        return mode == 9 || mode == 10 || mode == 11 || mode == 13;
+    };
+
+    // -- 1. r44_choir_window_law -------------------------------------------------
+    if (harnSelected("r44_choir_window_law")) {
+        // THE LAWS: every CHOIR recipe (the 9 fixed chordal presets + the
+        // random generator) lives entirely inside the CHOIR REGISTER
+        // WINDOW [-14, +16] st -- deep/middle/high sections AROUND the
+        // input, never the full +-24 spread, never the R42 [0, +47]
+        // ladder; the random semitones sit on the integer grid; nActive
+        // spans the 6..16 domain with the NOT-ALWAYS-16 discipline (the
+        // choir draws its own singer count); every choir recipe carries
+        // all three sections (a voice <= -5, a voice in the middle lane,
+        // a voice >= +8); recipeToneCount counts the distinct tones.
+        CaseResult c{"r44_choir_window_law"};
+        int worstBelow = 0, worstAbove = 0;
+        for (int mode = 1; mode <= chord::kNumPresets; ++mode) {
+            if (!isChoir(mode)) continue;
+            const ChordRecipe r = chordRecipe(mode, 0);
+            bool hasBass = false, hasMid = false, hasHigh = false;
+            double lo = 0.0, hi = 0.0;
+            for (int i = 0; i < r.nActive; ++i) {
+                worstBelow = std::min(worstBelow,
+                                      (int)std::lround(r.semi[i]));
+                worstAbove = std::max(worstAbove,
+                                      (int)std::lround(r.semi[i]));
+                lo = std::min(lo, r.semi[i]);
+                hi = std::max(hi, r.semi[i]);
+                check(c, r.semi[i] >= chord::kChoirSemiLo &&
+                              r.semi[i] <= chord::kChoirSemiHi,
+                      "a choir voice left the register window (mode " +
+                          std::to_string(mode) + ")");
+                if (r.semi[i] <= chord::kChoirBassTop) hasBass = true;
+                else if (r.semi[i] < chord::kChoirHighBottom) hasMid = true;
+                else hasHigh = true;
+            }
+            // THE ANTI-THINNESS LAW (the user's own words: "Mely hangok,
+            // kozep, magas hangok a szinpadon"): every choir carries a
+            // DEEP section (a voice <= -5 -- the R42 recipes' thinness was
+            // exactly their all-upward ladder) and a real spread (>= 9 st
+            // top to bottom -- a choir, not a unison block). The HIGH
+            // section is required everywhere EXCEPT the Cluster (mode 8:
+            // its identity IS the close one-octave smear around the
+            // input -- the deliberate narrow exception, documented).
+            check(c, hasBass && hasMid,
+                  "a choir recipe lost its deep or middle section (mode " +
+                      std::to_string(mode) + ")");
+            if (mode != 8)
+                check(c, hasHigh,
+                      "a choir recipe lost its high section (mode " +
+                          std::to_string(mode) + ")");
+            check(c, hi - lo >= 9.0,
+                  "a choir recipe's spread is under 9 st (mode " +
+                      std::to_string(mode) + ")");
+            // nActive discipline: the choir's count is the music's own
+            // (NOT the full 16 by default -- the recorded user law).
+            check(c, r.nActive >= 1 && r.nActive <= chord::kRecipeVoices,
+                  "nActive outside 1..16");
+            char key[48];
+            std::snprintf(key, sizeof(key), "mode%d_nActive", mode);
+            addValue(c, key, r.nActive);
+            std::snprintf(key, sizeof(key), "mode%d_tones", mode);
+            addValue(c, key, chord::recipeToneCount(r));
+        }
+        addValue(c, "worst_semi_below", worstBelow);
+        addValue(c, "worst_semi_above", worstAbove);
+        // the tone-count API: doublers count once (the Powerchord's middle
+        // root carries 3 singers on ONE tone)
+        {
+            const ChordRecipe pw = chordRecipe(chord::PowerchordWall, 0);
+            int rootSingers = 0;
+            for (int i = 0; i < pw.nActive; ++i)
+                if (pw.semi[i] == 0.0) ++rootSingers;
+            addValue(c, "powerchord_root_singers", rootSingers);
+            addValue(c, "powerchord_voices", pw.nActive);
+            addValue(c, "powerchord_tones",
+                     chord::recipeToneCount(pw));
+            check(c, rootSingers >= 3,
+                  "the Powerchord's middle root must carry 3+ singers (the "
+                  "user's own example: one at 0, one at +30 ms, one panned)");
+            check(c, chord::recipeToneCount(pw) < pw.nActive,
+                  "a choir recipe with doublers must have tones < voices");
+        }
+        // the random generator: window + grid + nActive domain + the
+        // not-always-16 discipline over 512 seeds
+        {
+            int minA = 99, maxA = 0, fullCount = 0, gridBad = 0;
+            double lo = 0.0, hi = 0.0;
+            for (uint32_t seed = 0; seed < 512; ++seed) {
+                const ChordRecipe r = chordRecipe(chord::Random, seed);
+                minA = std::min(minA, r.nActive);
+                maxA = std::max(maxA, r.nActive);
+                if (r.nActive == 16) ++fullCount;
+                for (int i = 0; i < r.nActive; ++i) {
+                    lo = std::min(lo, r.semi[i]);
+                    hi = std::max(hi, r.semi[i]);
+                    if (r.semi[i] < chord::kChoirSemiLo ||
+                        r.semi[i] > chord::kChoirSemiHi) {
+                        check(c, false, "a random choir voice left the window");
+                        break;
+                    }
+                    if (r.semi[i] != std::floor(r.semi[i])) ++gridBad;
+                }
+            }
+            addValue(c, "random_min_nActive", minA);
+            addValue(c, "random_max_nActive", maxA);
+            addValue(c, "random_full16_fraction", fullCount / 512.0);
+            addValue(c, "random_worst_below", lo);
+            addValue(c, "random_worst_above", hi);
+            addValue(c, "random_grid_violations", gridBad);
+            check(c, minA >= 6 && maxA <= 16,
+                  "the random nActive left the 6..16 domain");
+            check(c, gridBad == 0,
+                  "a random choir semitone is off the integer grid");
+            check(c, fullCount < 128,
+                  "the random choir is almost always full-16 (the "
+                  "not-always-16 discipline broke)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r44_choir_doubling_law -----------------------------------------------
+    if (harnSelected("r44_choir_doubling_law")) {
+        // THE LAWS: the SECTION DOUBLING -- a repeated semitone is ONE
+        // section: exactly ONE leader (delayMs exactly 0, the center lane
+        // |pan| <= 0.55) and 1..2 doublers (delayMs in [8, 40] ms -- the
+        // Haas trail region; |pan| >= 0.4 -- the stage sides, either
+        // direction); a LONE singer is always a leader (delay 0); the
+        // choir recipes are DOUBLED (at least half of them carry a
+        // 3-singer section) and the doublers' delays DIFFER within a
+        // section (no two singers of one section trail by the same time).
+        CaseResult c{"r44_choir_doubling_law"};
+        int modesWithTriple = 0;
+        for (int mode = 1; mode <= chord::kNumPresets; ++mode) {
+            if (!isChoir(mode)) continue;
+            const ChordRecipe r = chordRecipe(mode, 0);
+            int tripleSections = 0, doubledSections = 0;
+            for (int i = 0; i < r.nActive; ++i) {
+                bool hasEarlier = false;
+                for (int j = 0; j < i; ++j)
+                    if (r.semi[j] == r.semi[i]) hasEarlier = true;
+                if (!hasEarlier) {
+                    // the leader (or a lone singer)
+                    check(c, r.delayMs[i] == 0.0,
+                          "a section leader carries a delay (mode " +
+                              std::to_string(mode) + ")");
+                    check(c, std::fabs(r.pan[i]) <= 0.55,
+                          "a leader left the center lane (mode " +
+                              std::to_string(mode) + ")");
+                } else {
+                    // a doubler
+                    check(c, r.delayMs[i] >= chord::kChoirDelayMsMin &&
+                                  r.delayMs[i] <= chord::kChoirDelayMsMax,
+                          "a doubler's lateness left [8, 40] ms (mode " +
+                              std::to_string(mode) + ")");
+                    check(c, std::fabs(r.pan[i]) >= 0.4,
+                          "a doubler left the stage sides (mode " +
+                              std::to_string(mode) + ")");
+                }
+            }
+            // the section census: count the sections by tone
+            for (int i = 0; i < r.nActive; ++i) {
+                bool first = true;
+                for (int j = 0; j < i; ++j)
+                    if (r.semi[j] == r.semi[i]) first = false;
+                if (!first) continue;
+                int singers = 0;
+                double d0 = -1.0, d1 = -1.0;
+                for (int j = i; j < r.nActive; ++j)
+                    if (r.semi[j] == r.semi[i]) {
+                        ++singers;
+                        if (singers == 2) d0 = r.delayMs[j];
+                        if (singers == 3) d1 = r.delayMs[j];
+                    }
+                if (singers >= 3) {
+                    ++tripleSections;
+                    check(c, d0 != d1,
+                          "a 3-singer section's doublers trail by the SAME "
+                          "time (mode " + std::to_string(mode) + ")");
+                }
+                if (singers >= 2) ++doubledSections;
+                check(c, singers <= 3,
+                      "a section carries more than 3 singers (mode " +
+                          std::to_string(mode) + ")");
+            }
+            if (tripleSections > 0) ++modesWithTriple;
+            check(c, doubledSections >= 3,
+                  "a choir recipe lost its doubled sections (mode " +
+                      std::to_string(mode) + ")");
+            char key[48];
+            std::snprintf(key, sizeof(key), "mode%d_triples", mode);
+            addValue(c, key, tripleSections);
+            std::snprintf(key, sizeof(key), "mode%d_doubled", mode);
+            addValue(c, key, doubledSections);
+        }
+        addValue(c, "modes_with_triple_sections", modesWithTriple);
+        check(c, modesWithTriple >= 2,
+              "the choir presets lost the 3-singer sections (the user's "
+              "example law)");
+        // the random generator obeys the same laws over 512 seeds
+        {
+            int bad = 0;
+            for (uint32_t seed = 0; seed < 512; ++seed) {
+                const ChordRecipe r = chordRecipe(chord::Random, seed);
+                for (int i = 0; i < r.nActive; ++i) {
+                    bool hasEarlier = false;
+                    for (int j = 0; j < i; ++j)
+                        if (r.semi[j] == r.semi[i]) hasEarlier = true;
+                    if (!hasEarlier) {
+                        if (r.delayMs[i] != 0.0 ||
+                            std::fabs(r.pan[i]) > 0.55)
+                            ++bad;
+                    } else {
+                        if (r.delayMs[i] < chord::kChoirDelayMsMin ||
+                            r.delayMs[i] > chord::kChoirDelayMsMax ||
+                            std::fabs(r.pan[i]) < 0.4)
+                            ++bad;
+                    }
+                }
+            }
+            addValue(c, "random_law_violations", bad);
+            check(c, bad == 0, "a random choir section broke the doubling law");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r44_choir_delay_pan_domains ------------------------------------------
+    if (harnSelected("r44_choir_delay_pan_domains")) {
+        // THE LAWS: the carrier domains everywhere -- delayMs in [0, 40]
+        // and pan in [-1, +1] for every slot of every mode (fixed AND
+        // random); the INACTIVE slots carry all-zero carriers (a switch
+        // can never leave stale state); the SPECTRAL family is
+        // BIT-COMPATIBLE with R43: delayMs exactly 0 (the R42/R43
+        // placement), pan == the exact even-index grid division
+        // panGains(v, 16, pan) derives its position from (the R44
+        // position law reproduces the R43 pan field bit for bit), and
+        // windowCenter exactly 24 (the R43 Shepard window); the CHOIR
+        // family carries windowCenter exactly 0 (the centered window).
+        CaseResult c{"r44_choir_delay_pan_domains"};
+        for (int mode = 1; mode <= chord::kRandomMode; ++mode) {
+            const int nSeeds = (mode == chord::kRandomMode) ? 64 : 1;
+            for (int s = 0; s < nSeeds; ++s) {
+                const uint32_t seed =
+                    static_cast<uint32_t>(37 * s + 11);
+                const ChordRecipe r = chordRecipe(mode, seed);
+                for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                    check(c, r.delayMs[i] >= 0.0 &&
+                                  r.delayMs[i] <= chord::kChoirDelayMsMax,
+                          "delayMs left [0, 40]");
+                    check(c, r.pan[i] >= -1.0 && r.pan[i] <= 1.0,
+                          "pan left [-1, +1]");
+                    if (i >= r.nActive) {
+                        check(c, r.gain[i] == 0.0 && r.delayMs[i] == 0.0 &&
+                                      r.pan[i] == 0.0,
+                              "an inactive slot carries a nonzero carrier");
+                    }
+                }
+                if (isSpectral(mode)) {
+                    check(c, r.windowCenter == 24.0,
+                          "a spectral recipe left the R43 window center");
+                    for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                        const double want =
+                            static_cast<double>(2 * i -
+                                                (chord::kRecipeVoices - 1)) /
+                            static_cast<double>(chord::kRecipeVoices - 1);
+                        check(c, r.delayMs[i] == 0.0,
+                              "a spectral recipe carries a delay");
+                        // the ACTIVE slots carry the R43 grid; the
+                        // inactive carry 0 (the no-stale-state doctrine)
+                        check(c, r.pan[i] == ((i < r.nActive) ? want : 0.0),
+                              "a spectral recipe's pan left the R43 grid");
+                    }
+                } else if (mode != 0) {
+                    check(c, r.windowCenter == 0.0,
+                          "a choir recipe left the centered window");
+                }
+            }
+        }
+        // the pan-gain EQUIVALENCE (the R43 law, reproduced through the
+        // R44 position law): panGainsPos(spectral pan, p) ==
+        // panGains(v, 16, p) BITWISE, every voice, a pan battery.
+        {
+            const ChordRecipe harm = chordRecipe(chord::HarmonicSeries, 0);
+            int bad = 0;
+            for (int v = 0; v < chord::kRecipeVoices; ++v)
+                for (int k = 0; k <= 16; ++k) {
+                    const double p = k / 16.0;
+                    const auto a = dynamics::panGainsPos(harm.pan[v], p);
+                    const auto b = dynamics::panGains(v, 16, p);
+                    if (a.gainL != b.gainL || a.gainR != b.gainR) ++bad;
+                }
+            addValue(c, "pan_equivalence_violations", bad);
+            check(c, bad == 0,
+                  "panGainsPos did not reproduce panGains bit-exactly on "
+                  "the spectral grid");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 4. r44_shepard_centered_window ------------------------------------------
+    if (harnSelected("r44_shepard_centered_window")) {
+        // THE LAWS: the CENTERED Shepard window [-24, +24) for the choir
+        // -- full envelope AT the input's pitch (the choir's mass sits
+        // around the melody); the DEFAULT (center 24) reproduces the R43
+        // law BIT-EXACTLY (the pinned points + the 4-arg explicit form ==
+        // the 3-arg call); the wrap crosses at ~zero envelope in both
+        // directions; everything is bit-deterministic; and THE POINT OF
+        // THE ROUND, measured: a -3 st choir voice under motion keeps
+        // 87.5% envelope in the centered window where the R43 window
+        // would have folded it to +45 st at 12.5% (the thinness the user
+        // reported).
+        CaseResult c{"r44_shepard_centered_window"};
+        using dynamics::shepardVoice;
+        // (a) the bit-neutrality gate at BOTH centers
+        for (double center : {0.0, 24.0}) {
+            const auto a = shepardVoice(-3.0, 0.0, 7.5, center);
+            check(c, a.semi == -3.0 && a.env == 1.0,
+                  "motion 0 must be bit-neutral at every center");
+        }
+        // (b) the default == the R43 pinned points (the regression gate)
+        {
+            const auto e0 = shepardVoice(0.0, 1.0, 0.0);
+            const auto e36 = shepardVoice(-12.0, 1.0, 0.0);
+            const auto s1 = shepardVoice(0.0, 1.0, 0.25);
+            const auto s2 = shepardVoice(0.0, 1.0, 0.5);
+            const auto s3 = shepardVoice(0.0, 1.0, 1.0);
+            check(c, e0.semi == 0.0 && e0.env == 0.0,
+                  "the default home edge must be zero-envelope");
+            check(c, std::abs(e36.semi - 36.0) < 1e-9 &&
+                          std::abs(e36.env - 0.5) < 1e-9,
+                  "the default -12 wrap must land at 36 / env 0.5");
+            check(c, std::abs(s1.semi - 12.0) < 1e-9 &&
+                          std::abs(s1.env - 0.5) < 1e-9,
+                  "the default t=0.25 point drifted");
+            check(c, s2.semi == 24.0 && s2.env == 1.0,
+                  "the default t=0.5 center point drifted");
+            check(c, s3.semi == 0.0 && s3.env == 0.0,
+                  "the default t=1.0 wrap point drifted");
+            // the 4-arg explicit default == the 3-arg call, bitwise
+            for (double semi : {-48.0, -12.0, -3.0, 0.0, 7.0, 24.0, 47.5}) {
+                for (double m : {-1.0, -0.5, 0.25, 1.0}) {
+                    for (double t : {0.0, 0.37, 2.5}) {
+                        const auto a = shepardVoice(semi, m, t);
+                        const auto b =
+                            shepardVoice(semi, m, t,
+                                         dynamics::kWindowCenterDefault);
+                        check(c, a.semi == b.semi && a.env == b.env,
+                              "the 4-arg default != the 3-arg call");
+                    }
+                }
+            }
+        }
+        // (c) the CENTERED law: the user's example voice
+        {
+            const auto home = shepardVoice(-3.0, 1.0, 0.0, 0.0);
+            addValue(c, "centered_home_minus3_semi", home.semi);
+            addValue(c, "centered_home_minus3_env", home.env);
+            check(c, home.semi == -3.0,
+                  "the centered home must keep the choir voice WHERE IT "
+                  "SINGS (no octave folding)");
+            check(c, std::abs(home.env - 0.875) < 1e-9,
+                  "the centered home envelope must be 1-3/24 = 0.875");
+            // the R43 window on the same voice: -3 folds to +45 at env 0.125
+            const auto old = shepardVoice(-3.0, 1.0, 0.0);
+            addValue(c, "r43_window_same_voice_semi", old.semi);
+            addValue(c, "r43_window_same_voice_env", old.env);
+            check(c, std::abs(old.semi - 45.0) < 1e-9 &&
+                          std::abs(old.env - 0.125) < 1e-9,
+                  "the R43 window's fold of the same voice (the measured "
+                  "thinness) drifted");
+            check(c, home.env > old.env * 4.0,
+                  "the centered window must keep the choir voice MUCH "
+                  "louder than the R43 fold");
+            // the window edges: +24 wraps to -24 at env 0; the descending
+            // wrap lands on the opposite edge
+            const auto top = shepardVoice(24.0, 1.0, 0.0, 0.0);
+            const auto bot = shepardVoice(-24.0, -1.0, 0.0, 0.0);
+            check(c, top.semi == -24.0 && top.env == 0.0,
+                  "the centered top edge must wrap to the bottom at 0 env");
+            check(c, std::abs(bot.semi - 23.999999) < 1e-4 || bot.semi == -24.0,
+                  "the centered bottom edge must wrap to the top");
+            // the rate law: m=0.5 -> 12 st/s upward from -3
+            const auto gl = shepardVoice(-3.0, 0.5, 1.0, 0.0);
+            addValue(c, "centered_glide_m05_t1", gl.semi);
+            check(c, std::abs(gl.semi - 9.0) < 1e-9,
+                  "the centered glide must follow the same rate law");
+        }
+        // (d) the domain + determinism battery (both centers)
+        {
+            gen::Lcg rng(4242);
+            int bad = 0;
+            for (int i = 0; i < 100000; ++i) {
+                const double semi = (rng.next() - 0.5) * 120.0;
+                const double m = (rng.next() - 0.5) * 2.0;
+                const double t = rng.next() * 40.0;
+                if (m == 0.0) continue;  // the identity gate (bit-neutral)
+                const auto a = shepardVoice(semi, m, t, 0.0);
+                const auto a2 = shepardVoice(semi, m, t, 0.0);
+                if (!(a.semi >= -24.0 && a.semi < 24.0)) ++bad;
+                if (!(a.env >= 0.0 && a.env <= 1.0)) ++bad;
+                if (a.semi != a2.semi || a.env != a2.env) ++bad;
+                const auto d = shepardVoice(semi, m, t);
+                if (!(d.semi >= 0.0 && d.semi < 48.0)) ++bad;
+                if (!(d.env >= 0.0 && d.env <= 1.0)) ++bad;
+            }
+            addValue(c, "domain_violations", (double)bad);
+            check(c, bad == 0, "the window domain or determinism broke");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 5. r44_pan_position_law -------------------------------------------------
+    if (harnSelected("r44_pan_position_law")) {
+        // THE LAWS: the position pan law panGainsPos -- the recipe's stage
+        // position scaled by the host's Pan parameter: spread 0 -> unity
+        // EXACTLY (the R43 bit-neutral law); pos 0 -> unity EXACTLY (the
+        // table's row 0); the hard sides {1.414214, 0} / {0, 1.414214};
+        // constant power x2 across the field; the exact mirror pos/-pos;
+        // the out-of-domain clamp; monotone in |pos|.
+        CaseResult c{"r44_pan_position_law"};
+        using dynamics::panGainsPos;
+        // (a) the bit-neutrality gates
+        for (double pos : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+            const auto z = panGainsPos(pos, 0.0);
+            check(c, z.gainL == 1.0 && z.gainR == 1.0,
+                  "spread 0 must be exactly unity");
+        }
+        for (double spread : {0.0, 0.3, 1.0}) {
+            const auto z = panGainsPos(0.0, spread);
+            check(c, z.gainL == 1.0 && z.gainR == 1.0,
+                  "the exact center must be exactly unity");
+        }
+        // (b) the hard sides
+        {
+            const auto l = panGainsPos(-1.0, 1.0);
+            const auto r = panGainsPos(1.0, 1.0);
+            addValue(c, "hardL_L", l.gainL);
+            addValue(c, "hardL_R", l.gainR);
+            check(c, std::abs(l.gainL - 1.414214) < 1e-6 && l.gainR == 0.0,
+                  "the hard-left position must be near/far = 1.414214/0");
+            check(c, r.gainL == 0.0 &&
+                          std::abs(r.gainR - 1.414214) < 1e-6,
+                  "the hard-right position must be near/far = 0/1.414214");
+        }
+        // (c) the constant-power law + the monotone walk
+        {
+            double worst = 0.0;
+            gen::Lcg rng(7);
+            for (int i = 0; i < 5000; ++i) {
+                const double pos = (rng.next() - 0.5) * 2.0;
+                const double spread = rng.next();
+                const auto g = panGainsPos(pos, spread);
+                worst = std::max(worst,
+                                 std::fabs(g.gainL * g.gainL +
+                                           g.gainR * g.gainR - 2.0));
+            }
+            addValue(c, "worst_power_dev", worst);
+            check(c, worst < 1e-3,
+                  "gainL^2+gainR^2 must stay 2 (constant power x2)");
+            for (double spread = 0.2; spread <= 1.0001; spread += 0.2) {
+                double prevL = 1e9;
+                for (int k = -10; k <= 10; ++k) {
+                    const auto g = panGainsPos(k / 10.0, spread);
+                    check(c, g.gainL <= prevL + 1e-12,
+                          "gainL must walk monotonically down (L->R)");
+                    prevL = g.gainL;
+                }
+            }
+        }
+        // (d) the bitwise mirror pos / -pos
+        for (int k = -10; k <= 10; ++k)
+            for (double spread = 0.0; spread <= 1.0001; spread += 0.125) {
+                const auto a = panGainsPos(k / 10.0, spread);
+                const auto b = panGainsPos(-k / 10.0, spread);
+                check(c, a.gainL == b.gainR && a.gainR == b.gainL,
+                      "the position field must mirror exactly");
+            }
+        // (e) the out-of-domain clamp
+        {
+            const auto a = panGainsPos(-2.5, 1.0);
+            const auto b = panGainsPos(-1.0, 1.0);
+            check(c, a.gainL == b.gainL && a.gainR == b.gainR,
+                  "pos < -1 must clamp to the hard side");
+            const auto d = panGainsPos(3.7, 1.0);
+            const auto e = panGainsPos(1.0, 1.0);
+            check(c, d.gainL == e.gainL && d.gainR == e.gainR,
+                  "pos > +1 must clamp to the hard side");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 6. r44_choir_engine_delay ------------------------------------------------
+    if (harnSelected("r44_choir_engine_delay")) {
+        // THE LAW: the singer lateness lands as REAL AUDIO DELAY -- a
+        // voice's base delay (the engine default + the recipe's delayMs)
+        // shifts its rendered onset by exactly delayMs * sr / 1000
+        // samples. Measured on a parked unison voice with a tone-burst
+        // input: the first-threshold-crossing index of the +30 ms render
+        // minus the 0 ms render = 1440 samples at 48 kHz (+- 8: the
+        // kernel smear is identical in both renders, the delta is exact).
+        CaseResult c{"r44_choir_engine_delay"};
+        const int lead = SR / 10;              // 100 ms of silence
+        const int n = lead + SR / 2;
+        std::vector<float> in(n, 0.0f);
+        for (int i = lead; i < n; ++i)
+            in[i] = static_cast<float>(
+                0.5 * std::sin(2.0 * M_PI * 220.0 * (i - lead) / SR));
+        auto onsetOf = [&](double extraSamples) {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 1;
+            cfg.spread = false;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            e.setVoiceRatio(0, 1.0);  // parked unison
+            e.setVoiceBaseDelay(0, cfg.base_delay + extraSamples);
+            std::vector<float> out(n, 0.0f);
+            e.process(in.data(), out.data(), n);
+            check(c, meas::allFinite(out.data(), out.size()), "non-finite");
+            double peak = 0.0;
+            for (int i = 0; i < n; ++i)
+                peak = std::max(peak, std::fabs((double)out[i]));
+            for (int i = 0; i < n; ++i)
+                if (std::fabs((double)out[i]) > 0.02 * peak) return i;
+            return -1;
+        };
+        const int on0 = onsetOf(0.0);
+        const int on30 = onsetOf(30.0 * SR / 1000.0);
+        addValue(c, "onset_0ms", on0);
+        addValue(c, "onset_30ms", on30);
+        addValue(c, "onset_delta", on30 - on0);
+        check(c, on0 > 0 && on30 > on0, "an onset was not found");
+        check(c, std::abs((on30 - on0) - 30.0 * SR / 1000.0) <= 8,
+              "the 30 ms singer lateness did not land as 1440 samples of "
+              "real audio delay");
+        // the user's example, end to end: the Powerchord's middle-root
+        // section -- the leader at 0 ms, the doublers at 30 and 16 ms.
+        // The recipe's delayMs field IS the law (the wrapper adds the
+        // engine default -- pinned here at the value level).
+        {
+            const ChordRecipe pw = chordRecipe(chord::PowerchordWall, 0);
+            int leader = -1, d30 = -1, d16 = -1;
+            for (int i = 0; i < pw.nActive; ++i) {
+                if (pw.semi[i] == 0.0) {
+                    if (pw.delayMs[i] == 0.0) leader = i;
+                    else if (pw.delayMs[i] == 30.0) d30 = i;
+                    else if (pw.delayMs[i] == 16.0) d16 = i;
+                }
+            }
+            addValue(c, "root_leader_slot", leader);
+            addValue(c, "root_d30_slot", d30);
+            addValue(c, "root_d16_slot", d16);
+            addValue(c, "root_leader_pan", pw.pan[leader < 0 ? 0 : leader]);
+            addValue(c, "root_d30_pan", pw.pan[d30 < 0 ? 0 : d30]);
+            addValue(c, "root_d16_pan", pw.pan[d16 < 0 ? 0 : d16]);
+            check(c, leader >= 0 && d30 >= 0 && d16 >= 0,
+                  "the Powerchord's middle root must carry the user's "
+                  "example section: 0 ms + 30 ms + 16 ms");
+            check(c, pw.pan[d30] < 0.0 && pw.pan[d16] > 0.0,
+                  "the example's doublers must sit on OPPOSITE stage "
+                  "sides (panned left AND right)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 7. r44_choir_engine_stereo ----------------------------------------------
+    if (harnSelected("r44_choir_engine_stereo")) {
+        // THE LAWS: the stage position lands as REAL STEREO PLACEMENT
+        // through the multichannel engine -- a voice at position -0.7
+        // (full spread) carries L = ref x nearGain, R = ref x farGain
+        // (the pinned tables), the pair keeps the constant power x2, and
+        // a full choir recipe panned edge-to-edge DECORRELATES the
+        // channels (the stage is live) while the pair power stays 2x the
+        // mono reference.
+        CaseResult c{"r44_choir_engine_stereo"};
+        const int n = SR;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        Config cfg;
+        cfg.voices = 1;
+        cfg.spread = false;
+        std::vector<float> ref(n, 0.0f);
+        {
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "reference prepare failed");
+            e.process(in.data(), ref.data(), n);
+        }
+        // (a) one voice at -0.7: L/R = the table constants
+        {
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            const auto g = dynamics::panGainsPos(-0.7, 1.0);
+            e.setVoiceGainChannel(0, 0, g.gainL);
+            e.setVoiceGainChannel(1, 0, g.gainR);
+            std::vector<float> L(n, 0.0f), R(n, 0.0f);
+            const float* src[2] = {in.data(), in.data()};
+            float* dst[2] = {L.data(), R.data()};
+            e.process(src, dst, 2, n);
+            double maxLdev = 0.0, maxRdev = 0.0;
+            for (int i = SR / 4; i < n; ++i) {
+                maxLdev = std::max(maxLdev,
+                    std::fabs((double)L[i] - (double)ref[i] * g.gainL));
+                maxRdev = std::max(maxRdev,
+                    std::fabs((double)R[i] - (double)ref[i] * g.gainR));
+            }
+            addValue(c, "posL07_max_dev", std::max(maxLdev, maxRdev));
+            addValue(c, "posL07_gainL", g.gainL);
+            addValue(c, "posL07_gainR", g.gainR);
+            check(c, maxLdev < 2e-3 && maxRdev < 2e-3,
+                  "the placed voice must be the reference x the table "
+                  "constants");
+        }
+        // (b) the full choir recipe, edge-to-edge: L != R (decorrelated),
+        // and the panned pair's POWER == the SAME choir rendered mono
+        // (broadcast gains) -- the equal-power-x2 law summed over the
+        // whole stage: panning a choir never changes its energy.
+        {
+            const ChordRecipe pw = chordRecipe(chord::PowerchordWall, 0);
+            Config cfg2;
+            cfg2.max_voices = 16;
+            cfg2.voices = 16;
+            cfg2.spread = false;
+            // the mono-broadcast reference (the same recipe, no stage)
+            std::vector<float> mref(n, 0.0f);
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg2), "reference prepare failed");
+                for (int v = 0; v < 16; ++v) {
+                    e.setVoiceRatio(v, std::pow(2.0, pw.semi[v] / 12.0));
+                    e.setVoiceGain(v, pw.gain[v]);
+                    e.setVoiceBaseDelay(v, cfg2.base_delay + 32.0 * v +
+                                               pw.delayMs[v] * SR / 1000.0);
+                }
+                e.setVoices(pw.nActive);
+                e.process(in.data(), mref.data(), n);
+            }
+            MultichannelShifter e;
+            check(c, e.prepare(cfg2, 2), "prepare failed");
+            for (int v = 0; v < 16; ++v) {
+                e.setVoiceRatio(v, std::pow(2.0, pw.semi[v] / 12.0));
+                const auto g = dynamics::panGainsPos(pw.pan[v], 1.0);
+                e.setVoiceGainChannel(0, v, pw.gain[v] * g.gainL);
+                e.setVoiceGainChannel(1, v, pw.gain[v] * g.gainR);
+                e.setVoiceBaseDelay(v, cfg2.base_delay + 32.0 * v +
+                                           pw.delayMs[v] * SR / 1000.0);
+            }
+            e.setVoices(pw.nActive);
+            std::vector<float> L(n, 0.0f), R(n, 0.0f);
+            const float* src[2] = {in.data(), in.data()};
+            float* dst[2] = {L.data(), R.data()};
+            e.process(src, dst, 2, n);
+            check(c, meas::allFinite(L.data(), L.size()) &&
+                          meas::allFinite(R.data(), R.size()),
+                  "non-finite stereo render");
+            long diffs = 0;
+            double pl = 0.0, pr = 0.0, pf = 0.0;
+            for (int i = SR / 4; i < n; ++i) {
+                if (L[i] != R[i]) ++diffs;
+                pl += (double)L[i] * L[i];
+                pr += (double)R[i] * R[i];
+                pf += (double)mref[i] * mref[i];
+            }
+            addValue(c, "choir_LR_diffs", (double)diffs);
+            addValue(c, "choir_power_ratio",
+                     (pl + pr) / (2.0 * pf));
+            check(c, diffs > n / 100,
+                  "the full-spread choir must decorrelate L/R (the stage "
+                  "is live)");
+            const double ratio = (pl + pr) / (2.0 * pf);
+            check(c, ratio > 0.9 && ratio < 1.1,
+                  "the panned choir's pair power must equal the mono "
+                  "choir's (the equal-power-x2 law over the whole stage)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 8. r44_choir_application_bitexact ----------------------------------------
+    if (harnSelected("r44_choir_application_bitexact")) {
+        // THE MASTER GATES: (a) with the dynamics inert (motion 0, drift
+        // 0, pan 0) the R44 composed path reproduces every recipe's own
+        // {semi, gain, delay, pan, windowCenter} BIT FOR BIT, at the
+        // recipe's own window center; (b) the R44 application shape (the
+        // new applyChordToEngine: 16x ratio + 16x BROADCAST gain + 16x
+        // delay(default + delayMs) + setVoices) at delayMs == 0 (the
+        // spectral family) is BIT-IDENTICAL to the R42 direct law that
+        // never touches the delays -- the delay pushes at 0 are
+        // bit-neutral; (c) a CHOIR recipe's delayMs > 0 is LIVE AUDIO
+        // (the render differs from the no-delay application -- the
+        // singers' lateness is real) and the choir switch (Powerchord ->
+        // Cathedrals, the full R44 shape) is CLICK-FREE (the delays ride
+        // the 12 ms delay crossfade; the ratios/gains ride their own
+        // ramps -- every step bounded by the steady slew x 1.2).
+        CaseResult c{"r44_choir_application_bitexact"};
+        // (a) the value-level gate: every mode, every voice
+        for (int mode = 1; mode <= chord::kRandomMode; ++mode) {
+            const ChordRecipe rec = chordRecipe(mode, 4321u);
+            for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                const auto sv = dynamics::shepardVoice(
+                    rec.semi[v], 0.0, 123.0, rec.windowCenter);
+                const double drift =
+                    dynamics::driftCents(v, 4321u, 0.0, 123.0) / 100.0;
+                const auto pg = dynamics::panGainsPos(rec.pan[v], 0.0);
+                check(c, sv.semi == rec.semi[v] && sv.env == 1.0,
+                      "the inert composed semitone diverged (mode " +
+                          std::to_string(mode) + ")");
+                check(c, drift == 0.0, "the inert drift diverged");
+                check(c, pg.gainL == 1.0 && pg.gainR == 1.0 &&
+                              rec.gain[v] * pg.gainL == rec.gain[v],
+                      "the inert composed gain diverged (mode " +
+                          std::to_string(mode) + ")");
+            }
+        }
+        // the shared render helper: the R44 application shape
+        auto applyR44 = [](AlignedDelayLine& e, const ChordRecipe& r,
+                           const Config& cfg, double sr, bool withDelays) {
+            for (int v = 0; v < 16; ++v)
+                e.setVoiceRatio(v, std::pow(2.0, r.semi[v] / 12.0));
+            for (int v = 0; v < 16; ++v) e.setVoiceGain(v, r.gain[v]);
+            if (withDelays) {
+                for (int v = 0; v < 16; ++v) {
+                    double d = cfg.base_delay + 32.0 * v +
+                               r.delayMs[v] * sr / 1000.0;
+                    if (d < 1.0) d = 1.0;
+                    const double cap = 262144.0 - 3.0 * cfg.grain - 8.0 - 1.0;
+                    if (d > cap) d = cap;
+                    e.setVoiceBaseDelay(v, d);
+                }
+            }
+            e.setVoices(r.nActive);
+        };
+        // (b) the spectral family: delayMs == 0 -> the R44 shape ==
+        // the R42 direct law, BIT-IDENTICAL audio
+        {
+            const int n = 3 * SR;
+            const auto in = gen::tone(220.0, SR, n, 0.5);
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            const ChordRecipe rec =
+                chordRecipe(chord::HarmonicSeries, 0);
+            std::vector<float> outA(n, 0.0f), outB(n, 0.0f);
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare A failed");
+                applyR44(e, rec, cfg, SR, false);  // the R42 direct law
+                e.process(in.data(), outA.data(), n);
+            }
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare B failed");
+                applyR44(e, rec, cfg, SR, true);   // the R44 shape (delays 0)
+                e.process(in.data(), outB.data(), n);
+            }
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (outA[i] != outB[i]) ++diff;
+            addValue(c, "spectral_delay0_bitexact_diffs", (double)diff);
+            check(c, diff == 0,
+                  "the delay pushes at delayMs 0 changed the spectral "
+                  "audio (the bit-compatibility law broke)");
+        }
+        // (c) the choir: delayMs > 0 is LIVE + the switch is click-free
+        {
+            const int n = 2 * SR;
+            const auto in = gen::tone(220.0, SR, n, 0.5);
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            const ChordRecipe cat = chordRecipe(chord::Cathedrals, 0);
+            std::vector<float> withD(n, 0.0f), noD(n, 0.0f);
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare C1 failed");
+                applyR44(e, cat, cfg, SR, true);
+                e.process(in.data(), withD.data(), n);
+            }
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare C2 failed");
+                applyR44(e, cat, cfg, SR, false);
+                e.process(in.data(), noD.data(), n);
+            }
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (withD[i] != noD[i]) ++diff;
+            addValue(c, "choir_delay_live_diffs", (double)diff);
+            check(c, diff > n / 10,
+                  "the choir's singer lateness is not live audio (the "
+                  "delays did nothing)");
+            check(c, meas::allFinite(withD.data(), withD.size()),
+                  "non-finite choir render");
+            // the switch gate: Powerchord -> Cathedrals mid-stream, the
+            // full R44 shape, block-aligned; the worst step in the switch
+            // window <= the settled steady slew x 1.2
+            std::vector<float> out(n, 0.0f);
+            const int switchAt = SR;
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare C3 failed");
+                const ChordRecipe pw =
+                    chordRecipe(chord::PowerchordWall, 0);
+                applyR44(e, pw, cfg, SR, true);
+                int i = 0;
+                while (i < n) {
+                    const int len = std::min(64, n - i);
+                    if (i + len / 2 >= switchAt && i < switchAt)
+                        applyR44(e, cat, cfg, SR, true);  // the R44 switch
+                    e.process(in.data() + i, out.data() + i, len);
+                    i += len;
+                }
+            }
+            double steadyStep = 0.0;
+            for (int k = n - SR / 2; k + 1 < n; ++k)
+                steadyStep = std::max(steadyStep,
+                    std::abs((double)out[k + 1] - out[k]));
+            double switchStep = 0.0;
+            for (int k = switchAt - SR / 2; k + 1 < switchAt + SR / 2; ++k)
+                switchStep = std::max(switchStep,
+                    std::abs((double)out[k + 1] - out[k]));
+            addValue(c, "steady_max_step", steadyStep);
+            addValue(c, "switch_max_step", switchStep);
+            addValue(c, "switch_over_steady", switchStep / (steadyStep + 1e-12));
+            check(c, switchStep <= steadyStep * 1.2,
+                  "the choir switch stepped beyond the steady slew x 1.2 "
+                  "(a click)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -9539,7 +10419,7 @@ int main(int argc, char** argv) {
         {"r35", casesR35},                    {"r36", casesR36},
         {"r37", casesR37},                    {"r38", casesR38},
         {"r41", casesR41},                    {"r42", casesR42},
-        {"r43", casesR43},
+        {"r43", casesR43},                    {"r44", casesR44},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));
