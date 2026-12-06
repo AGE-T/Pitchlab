@@ -2127,3 +2127,22 @@ Work Log:
 Stage Summary:
 - R46 delivered: both user reports root-caused by MEASUREMENT (the probe) + the reference-project audit (signalsmith-stretch, SoundTouch), fixed at the engine, and verified end-to-end — the moving Haas image from quasi-mono material eliminated (the divergence amplifier 25x/400x -> ~1x), the multi-voice loudness restored (the 8-voice chord within 0.1 dB of the solo; the choir -2.9 dB), with the full matrix green and every re-pinned gate documented.
 - Next: R47 — the recorded decision points (the morphing layer, the manual-layer position pan, the section-wandering stage).
+
+## R46 PUSH CLOSURE (2026-12-06, ~23:20 UTC)
+
+**Push**: the delivery e3672251 + the CI workflow roll 69ab2662
+(r31-telemetry-demo). The first CI run 47713431382 caught the workflow's
+stale R45 BUNDLE name (BUNDLE_DIR empty -> the validator's "is not a
+module directory" -- the same label-only follow-up class as the R36
+c42d98e); the fix rolled the BUNDLE name + the suite labels
+(31/19/14/47) and the rerun **47714220025 is GREEN end-to-end**:
+linux-core (the R46 172-case suite, Release + ASan/UBSan) 234 s,
+linux-vst3 (build + 31/19/14/47 verification under Xvfb + the
+machine-code record) 96 s, windows-vst3 (the Zig 0.13.0 cross-build,
+the PE32+ twin machine-code verified) 181 s.
+
+**The line state**: origin/r31-telemetry-demo carries the full R31..R46
+delivery line, every round CI-green at its own push. The R46 delivery
+(PitchLab_R46_StereoLink_VST3.zip, sha256 1d209fc8...) is downloadable
+from the app's / page (browser-verified: the R46 findings first, the
+ROUND 46 badge, the card, the zip 200, clean console, lint clean).
