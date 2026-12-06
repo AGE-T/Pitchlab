@@ -1,0 +1,55 @@
+== P1: dual-mono determinism ==
+  unity_1v           diffCount=0 maxDiff=0.000e+00
+  shift_1v           diffCount=0 maxDiff=0.000e+00
+  shift_8v_spread    diffCount=0 maxDiff=0.000e+00
+  shift_16v_spread   diffCount=0 maxDiff=0.000e+00
+== P2: divergence amplifier (R = L + 2e-8 TPDF) ==
+  perturbed_R rmsDiff=7.864e-09 maxDiff=5.960e-08
+  both_perturbed rmsDiff=0.000e+00 maxDiff=0.000e+00
+  perturbed_R_8v rmsDiff=8.454e-09 maxDiff=5.960e-08
+== P3: Powerchord choir (pan 1.0) ==
+  nActive=12 rmsL=0.1004 rmsR=0.1013 rms(L-R)=0.0623 winBalanceSpread=0.0151
+== P4: drift tick (drift 0.18) ==
+  rmsL=0.0985 rmsR=0.0973 winBalanceSpread=0.0057
+== P5: the loudness law ==
+  spread=1 N= 1 rms=0.13946 (-17.11 dB) peak=0.2908
+  spread=1 N= 2 rms=0.13454 (-17.42 dB) peak=0.4047
+  spread=1 N= 4 rms=0.13720 (-17.25 dB) peak=0.5260
+  spread=1 N= 8 rms=0.13794 (-17.21 dB) peak=0.6164
+  spread=1 N=16 rms=0.13639 (-17.30 dB) peak=0.7418
+  spread=0 N= 1 rms=0.13946 (-17.11 dB) peak=0.2908
+  spread=0 N= 2 rms=0.16689 (-15.55 dB) peak=0.3169
+  spread=0 N= 4 rms=0.13871 (-17.16 dB) peak=0.2667
+  spread=0 N= 8 rms=0.05714 (-24.86 dB) peak=0.1241
+  spread=0 N=16 rms=0.06486 (-23.76 dB) peak=0.1246
+== P6: the same-pitch section ==
+  r44_exact    solo=0.13946  section L=0.11282 R=0.12160  L/solo=0.809 R/solo=0.872
+  r46_detuned  solo=0.13946  section L=0.10806 R=0.10357  L/solo=0.775 R/solo=0.743
+== P7: the choir presets ==
+  R44 Powerchord Wall    n=12 rms=0.10594  vs solo -2.94 dB
+  R44 Cathedrals         n=12 rms=0.09968  vs solo -3.47 dB
+  R44 Suspended          n=10 rms=0.10629  vs solo -2.91 dB
+  R44 Maj9               n=11 rms=0.11550  vs solo -2.19 dB
+  R44 Quartal            n=11 rms=0.10150  vs solo -3.31 dB
+  R44 Polychord          n=12 rms=0.10223  vs solo -3.25 dB
+  R44 Altered            n=12 rms=0.09587  vs solo -3.81 dB
+  R44 Cluster            n=12 rms=0.08491  vs solo -4.86 dB
+  R44 Chord Cloud        n=14 rms=0.09956  vs solo -3.48 dB
+  R44 Harmonic Series    n=16 rms=0.04722  vs solo -9.96 dB
+  R44 Subharmonic        n=16 rms=0.06425  vs solo -7.29 dB
+  R44 Bell Cloud         n=12 rms=0.06801  vs solo -6.79 dB
+  R44 Natural Harmonic   n= 8 rms=0.06595  vs solo -7.06 dB
+  R46 Powerchord Wall    n=12 rms=0.10085  vs solo -3.37 dB
+  R46 Cathedrals         n=12 rms=0.10177  vs solo -3.29 dB
+  R46 Suspended          n=10 rms=0.10451  vs solo -3.06 dB
+  R46 Maj9               n=11 rms=0.09963  vs solo -3.47 dB
+  R46 Quartal            n=11 rms=0.09947  vs solo -3.49 dB
+  R46 Polychord          n=12 rms=0.10002  vs solo -3.44 dB
+  R46 Altered            n=12 rms=0.09740  vs solo -3.67 dB
+  R46 Cluster            n=12 rms=0.09004  vs solo -4.35 dB
+  R46 Chord Cloud        n=14 rms=0.09858  vs solo -3.57 dB
+  R46 Harmonic Series    n=16 rms=0.04722  vs solo -9.96 dB
+  R46 Subharmonic        n=16 rms=0.06425  vs solo -7.29 dB
+  R46 Bell Cloud         n=12 rms=0.06801  vs solo -6.79 dB
+  R46 Natural Harmonic   n= 8 rms=0.06595  vs solo -7.06 dB
+== probe done ==

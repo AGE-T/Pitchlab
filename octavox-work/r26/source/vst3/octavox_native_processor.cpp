@@ -324,9 +324,16 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     const chord::ChordRecipe r = chord::chordRecipe(mode, seed);
     if (r.nActive <= 0) return;  // defensive: the inert recipe
     const double g = globalRatio();
-    // The R43/R44 composition: semi_eff = shepard.semi + drift/100,
-    // gain_eff = recipe.gain * shepard.env (the dynamics module's own
-    // bit-neutrality gates make every term the identity at 0).
+    // The R43/R44/R46 composition:
+    //   semi_eff = shepard.semi + doublerDetune/100 + drift/100
+    //   gain_eff = recipe.gain * shepard.env
+    // (the dynamics module's own bit-neutrality gates make every term the
+    // identity at 0).
+    //
+    // R46: the DOUBLER MICRO-DETUNE -- shared law helper (see
+    // octavox_params.h doublerDetuneCents for the full contract + the
+    // measured reason). The LEADERS (delayMs == 0) and the SPECTRAL family
+    // stay EXACT; the doublers carry the fixed per-slot ensemble scatter.
     double semiEff[kEngineVoiceCapacity];
     double gainEff[kEngineVoiceCapacity];
     const bool dyn = dynamicsActive();
@@ -334,15 +341,21 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     const double motion = surface_.chordMotion;
     const double drift = surface_.chordDrift;
     for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+        const double detuneCents = doublerDetuneCents(v, r.delayMs[v]);
         if (dyn) {
             const dynamics::ShepardVoice sv =
                 dynamics::shepardVoice(r.semi[v], motion, tSec,
                                        r.windowCenter);
             semiEff[v] = sv.semi +
-                         dynamics::driftCents(v, seed, drift, tSec) / 100.0;
+                         (detuneCents +
+                          dynamics::driftCents(v, seed, drift, tSec)) /
+                             100.0;
             gainEff[v] = r.gain[v] * sv.env;
         } else {
-            semiEff[v] = r.semi[v];   // bit-exact identity (the R42 path)
+            // bit-exact identity at detune 0 (the R42 path; the spectral
+            // family and the leaders); the doublers carry their fixed
+            // micro-detune (the R46 law).
+            semiEff[v] = r.semi[v] + detuneCents / 100.0;
             gainEff[v] = r.gain[v];
         }
     }

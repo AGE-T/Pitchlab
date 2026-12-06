@@ -543,6 +543,40 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+// R46 (current round): THE STEREO LINK + THE EQUAL-POWER VOICE LAW — the
+// user's audit request + two bug reports. THE AUDIT: a measured 7-part
+// probe on the REAL core + the reference projects (signalsmith-stretch:
+// one shared energy decision summed over all channels; SoundTouch: one
+// WSOLA seek offset per interleaved frame) — the mature law is SHARED
+// control, per-channel audio; our engine had per-channel DETECTORS.
+// BUG #1 (mono -> moving Haas stereo): MEASURED a 25x RMS / 400x peak
+// AMPLIFICATION of a 1-LSB inter-channel input difference (the float32
+// granularity of any real "dual mono" render) into a continuously
+// wandering inter-channel delay — the detectors' borderline decisions
+// diverge, the spacing commits walk apart, the dual-tap crossfades (S ~
+// 42..128 ms apart) run at different phases in L vs R. THE FIX: the
+// STEREO LINK — the mirror engines' detectors analyze the reference
+// channel (setDetectionSource); bit-neutral on true dual-mono (0
+// differing samples, re-measured); the amplifier collapses to ~1x
+// (63..134x reduction). BUG #2 (drastic loudness drop with more voices):
+// the 1/nActive law dropped the 8-voice spread chord -9.1 dB and the
+// 12-singer choir -13.7 dB below the solo (the decorrelated sum under
+// 1/n carries 1/n power); the same-pitch doubling combed another ~8 dB
+// (the section measured 0.47x the solo — the R44 law inverted). THE
+// FIXES: the EQUAL-POWER VOICE LAW (norm = 1/sqrt(nActive): the 8-voice
+// spread chord now -0.1 dB, the choir -2.9 dB; every single-voice render
+// BIT-IDENTICAL) + the DOUBLER MICRO-DETUNE (+4/-3/+5/-4 cents on the
+// 8..40 ms trailers — the ensemble scatter; leaders + the spectral
+// family stay EXACT). Core 16.11.0, identity 1.9.0, R46 FUIDs; the
+// honest CPU ledger: mono 27.45x / stereo 13.79x realtime (the link
+// costs +3.8% on the stereo path). Delivery:
+// PitchLab_R46_StereoLink_VST3.zip.
+const R46_REPORT =
+  "/home/z/my-project/octavox-work/r46/PITCHLAB_ROUND46_FINDINGS.md";
+const R46_REPORT_LOCAL = path.join(
+  process.cwd(),
+  "PITCHLAB_ROUND46_FINDINGS.md",
+);
 const R45_REPORT =
   "/home/z/my-project/OCTAVOX_R45_COLD_START_GATE.md";
 const R45_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R45_COLD_START_GATE.md");
@@ -624,7 +658,10 @@ const ROUND23_ALT =
   "/home/z/my-project/octavox-work/r23/docs/PITCHLAB_R23_DECISION_RECORD.md";
 const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 
-// R45: the cold-start-gate round build (the current delivery: Linux; the
+// R46: the stereo-link round build (the current delivery: Linux; the
+// Windows twin built by CI on the push).
+const R46_DEMO_ZIP = "PitchLab_R46_StereoLink_VST3.zip";
+// R45: the cold-start-gate round build (the previous delivery: Linux; the
 // Windows twin built by CI on the push).
 const R45_DEMO_ZIP = "PitchLab_R45_ColdStartGate_VST3.zip";
 // R44: the choir-voicing round build (the previous delivery: Linux; the
@@ -680,6 +717,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r46Report = readFirstExisting([R46_REPORT, R46_REPORT_LOCAL]);
   const r45Report = readFirstExisting([R45_REPORT, R45_REPORT_LOCAL]);
   const r44Report = readFirstExisting([R44_REPORT, R44_REPORT_LOCAL]);
   const r43Report = readFirstExisting([R43_REPORT, R43_REPORT_LOCAL]);
@@ -713,27 +751,34 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r46Report)
+    parts.push(r46Report.trim()); // R46 first (current round) — keeps the page H1
   if (r45Report)
-    parts.push(r45Report.trim()); // R45 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r45Report
+          .replace(/^# /m, "## ") // demote the R45 H1 (the R46 keeps the page H1)
+          .trim(),
+    );
   if (r44Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
         r44Report
-          .replace(/^# /m, "## ") // demote the R44 H1 (the R45 keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R44 H1 (the R46 keeps the page H1)
           .trim(),
     );
   if (r43Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
         r43Report
-          .replace(/^# /m, "## ") // demote the R43 H1 (the R44 keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R43 H1 (one page, one H1)
           .trim(),
     );
   if (r43wReport)
     parts.push(
       "\n\n---\n\n" +
         r43wReport
-          .replace(/^# /m, "## ") // demote the R43-W H1 (the R44 keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R43-W H1 (one page, one H1)
           .trim(),
     );
   if (r42Report)
@@ -750,6 +795,7 @@ function readMarkdown(): string {
           .replace(/^# /m, "## ") // demote the R41 H1 (one page, one H1)
           .trim(),
     );
+  // (the R40 and older report chain continues unchanged below)
   if (r40Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -890,7 +936,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R46_DEMO_ZIP, R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

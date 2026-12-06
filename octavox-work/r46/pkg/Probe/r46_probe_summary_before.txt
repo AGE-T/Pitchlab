@@ -1,0 +1,41 @@
+== P1: dual-mono determinism ==
+  unity_1v           diffCount=0 maxDiff=0.000e+00
+  shift_1v           diffCount=0 maxDiff=0.000e+00
+  shift_8v_spread    diffCount=0 maxDiff=0.000e+00
+  shift_16v_spread   diffCount=0 maxDiff=0.000e+00
+== P2: divergence amplifier (R = L + 2e-8 TPDF) ==
+  perturbed_R rmsDiff=4.967e-07 maxDiff=7.976e-06
+  both_perturbed rmsDiff=0.000e+00 maxDiff=0.000e+00
+  perturbed_R_8v rmsDiff=1.531e-07 maxDiff=2.027e-06
+== P3: Powerchord choir (pan 1.0) ==
+  nActive=12 rmsL=0.0290 rmsR=0.0321 rms(L-R)=0.0201 winBalanceSpread=0.0492
+== P4: drift tick (drift 0.18) ==
+  rmsL=0.0297 rmsR=0.0294 winBalanceSpread=0.0057
+== P5: the loudness law ==
+  spread=1 N= 1 rms=0.13946 (-17.11 dB) peak=0.2908
+  spread=1 N= 2 rms=0.09513 (-20.43 dB) peak=0.2861
+  spread=1 N= 4 rms=0.06860 (-23.27 dB) peak=0.2630
+  spread=1 N= 8 rms=0.04877 (-26.24 dB) peak=0.2179
+  spread=1 N=16 rms=0.03410 (-29.35 dB) peak=0.1855
+  spread=0 N= 1 rms=0.13946 (-17.11 dB) peak=0.2908
+  spread=0 N= 2 rms=0.11801 (-18.56 dB) peak=0.2241
+  spread=0 N= 4 rms=0.06935 (-23.18 dB) peak=0.1333
+  spread=0 N= 8 rms=0.02020 (-33.89 dB) peak=0.0439
+  spread=0 N=16 rms=0.01621 (-35.80 dB) peak=0.0311
+== P6: the same-pitch section ==
+  solo=0.13946  section L=0.06514 R=0.07020  L/solo=0.467 R/solo=0.503
+== P7: the choir presets ==
+  Powerchord Wall    n=12 rms=0.03058  vs solo -13.73 dB
+  Cathedrals         n=12 rms=0.02878  vs solo -14.26 dB
+  Suspended          n=10 rms=0.03361  vs solo -12.91 dB
+  Maj9               n=11 rms=0.03482  vs solo -12.61 dB
+  Quartal            n=11 rms=0.03060  vs solo -13.73 dB
+  Polychord          n=12 rms=0.02951  vs solo -14.04 dB
+  Altered            n=12 rms=0.02768  vs solo -14.60 dB
+  Cluster            n=12 rms=0.02451  vs solo -15.66 dB
+  Chord Cloud        n=14 rms=0.02661  vs solo -14.94 dB
+  Harmonic Series    n=16 rms=0.01180  vs solo -22.00 dB
+  Subharmonic        n=16 rms=0.01606  vs solo -19.33 dB
+  Bell Cloud         n=12 rms=0.01963  vs solo -17.58 dB
+  Natural Harmonic   n= 8 rms=0.02332  vs solo -16.09 dB
+== probe done ==

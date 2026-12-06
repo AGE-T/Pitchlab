@@ -1028,7 +1028,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R45 - FIXED 784x688", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R46 - FIXED 784x688", C::kColFaint);
 }
 
 //==========================================================================

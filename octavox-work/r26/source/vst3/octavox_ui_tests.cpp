@@ -1080,7 +1080,14 @@ static void caseGoldenRender(CaseResult& c) {
     // by 32 px, the footer identity line reads "R45 - FIXED 784x688", and
     // the header's round tag rolled R44 -> R45 -- the frame hash changed
     // consciously from the R44 pin 0x8cd815cdec01781e.
-    const uint64_t kGolden = 0x01c048f2373dbc2dULL;  // the R45 pin (the PRESET strip)
+    // R46 re-pin (DELIBATE identity-only change, documented -- the Stereo
+    // Link + the Equal-Power Voice Law round): the footer identity line
+    // reads "R46 - FIXED 784x688" (the round tag rolled; the layout is
+    // UNCHANGED) and the header's round tag rolled R45 -> R46 via the
+    // build tag. The frame hash changed consciously from the R45 pin
+    // 0x01c048f2373dbc2d (captured locally under Xvfb, the same render
+    // path as the CI's linux-vst3 leg).
+    const uint64_t kGolden = 0x0e6f68fcfdd798d1ULL;  // the R46 pin (the round tag roll)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

@@ -1,0 +1,47 @@
+P1 {"leg":"unity_1v","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_1v","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_8v_spread","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_16v_spread","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P2 {"leg":"perturbed_R","rmsDiff":7.863706e-09,"maxDiff":5.960464e-08,"windows":[7.8606e-09,7.8787e-09,7.8704e-09,7.8553e-09,7.8502e-09,7.8692e-09]}
+P2 {"leg":"both_perturbed","rmsDiff":0.000000e+00,"maxDiff":0.000000e+00}
+P2 {"leg":"perturbed_R_8v","rmsDiff":8.454196e-09,"maxDiff":5.960464e-08}
+P3 {"nActive":12,"rmsL":0.100356,"rmsR":0.101346,"rmsDiff":0.062288,"maxDiff":0.274913,"winBalanceSpread":0.0151}
+P4 {"drift":0.18,"rmsL":0.098463,"rmsR":0.097350,"rmsDiff":0.039446,"winBalanceSpread":0.0057,"windows":[0.0017,0.0067,0.0057,0.0092,0.0038,0.0073]}
+P5 {"spread":1,"voices":1,"rms":0.139464,"peak":0.290776}
+P5 {"spread":1,"voices":2,"rms":0.134540,"peak":0.404665}
+P5 {"spread":1,"voices":4,"rms":0.137196,"peak":0.525993}
+P5 {"spread":1,"voices":8,"rms":0.137944,"peak":0.616428}
+P5 {"spread":1,"voices":16,"rms":0.136393,"peak":0.741839}
+P5 {"spread":0,"voices":1,"rms":0.139464,"peak":0.290776}
+P5 {"spread":0,"voices":2,"rms":0.166888,"peak":0.316877}
+P5 {"spread":0,"voices":4,"rms":0.138709,"peak":0.266665}
+P5 {"spread":0,"voices":8,"rms":0.057138,"peak":0.124052}
+P5 {"spread":0,"voices":16,"rms":0.064860,"peak":0.124597}
+P6 {"leg":"r44_exact","soloRms":0.139464,"secRmsL":0.112817,"secRmsR":0.121597,"secRmsDiff":0.028880,"ratioL":0.8089,"ratioR":0.8719,"ratioTotal":0.8410}
+P6 {"leg":"r46_detuned","soloRms":0.139464,"secRmsL":0.108062,"secRmsR":0.103565,"secRmsDiff":0.070619,"ratioL":0.7748,"ratioR":0.7426,"ratioTotal":0.7589}
+P7 {"leg":"r44_exact","mode":1,"name":"Powerchord Wall","nActive":12,"rms":0.105936,"ref":0.148642,"ratio":0.7127,"ratio_db":-2.94}
+P7 {"leg":"r44_exact","mode":2,"name":"Cathedrals","nActive":12,"rms":0.099683,"ref":0.148642,"ratio":0.6706,"ratio_db":-3.47}
+P7 {"leg":"r44_exact","mode":3,"name":"Suspended","nActive":10,"rms":0.106292,"ref":0.148642,"ratio":0.7151,"ratio_db":-2.91}
+P7 {"leg":"r44_exact","mode":4,"name":"Maj9","nActive":11,"rms":0.115500,"ref":0.148642,"ratio":0.7770,"ratio_db":-2.19}
+P7 {"leg":"r44_exact","mode":5,"name":"Quartal","nActive":11,"rms":0.101502,"ref":0.148642,"ratio":0.6829,"ratio_db":-3.31}
+P7 {"leg":"r44_exact","mode":6,"name":"Polychord","nActive":12,"rms":0.102232,"ref":0.148642,"ratio":0.6878,"ratio_db":-3.25}
+P7 {"leg":"r44_exact","mode":7,"name":"Altered","nActive":12,"rms":0.095873,"ref":0.148642,"ratio":0.6450,"ratio_db":-3.81}
+P7 {"leg":"r44_exact","mode":8,"name":"Cluster","nActive":12,"rms":0.084906,"ref":0.148642,"ratio":0.5712,"ratio_db":-4.86}
+P7 {"leg":"r44_exact","mode":12,"name":"Chord Cloud","nActive":14,"rms":0.099562,"ref":0.148642,"ratio":0.6698,"ratio_db":-3.48}
+P7 {"leg":"r44_exact","mode":9,"name":"Harmonic Series","nActive":16,"rms":0.047219,"ref":0.148642,"ratio":0.3177,"ratio_db":-9.96}
+P7 {"leg":"r44_exact","mode":10,"name":"Subharmonic","nActive":16,"rms":0.064249,"ref":0.148642,"ratio":0.4322,"ratio_db":-7.29}
+P7 {"leg":"r44_exact","mode":11,"name":"Bell Cloud","nActive":12,"rms":0.068007,"ref":0.148642,"ratio":0.4575,"ratio_db":-6.79}
+P7 {"leg":"r44_exact","mode":13,"name":"Natural Harmonic","nActive":8,"rms":0.065947,"ref":0.148642,"ratio":0.4437,"ratio_db":-7.06}
+P7 {"leg":"r46_detuned","mode":1,"name":"Powerchord Wall","nActive":12,"rms":0.100852,"ref":0.148642,"ratio":0.6785,"ratio_db":-3.37}
+P7 {"leg":"r46_detuned","mode":2,"name":"Cathedrals","nActive":12,"rms":0.101770,"ref":0.148642,"ratio":0.6847,"ratio_db":-3.29}
+P7 {"leg":"r46_detuned","mode":3,"name":"Suspended","nActive":10,"rms":0.104511,"ref":0.148642,"ratio":0.7031,"ratio_db":-3.06}
+P7 {"leg":"r46_detuned","mode":4,"name":"Maj9","nActive":11,"rms":0.099634,"ref":0.148642,"ratio":0.6703,"ratio_db":-3.47}
+P7 {"leg":"r46_detuned","mode":5,"name":"Quartal","nActive":11,"rms":0.099465,"ref":0.148642,"ratio":0.6692,"ratio_db":-3.49}
+P7 {"leg":"r46_detuned","mode":6,"name":"Polychord","nActive":12,"rms":0.100021,"ref":0.148642,"ratio":0.6729,"ratio_db":-3.44}
+P7 {"leg":"r46_detuned","mode":7,"name":"Altered","nActive":12,"rms":0.097400,"ref":0.148642,"ratio":0.6553,"ratio_db":-3.67}
+P7 {"leg":"r46_detuned","mode":8,"name":"Cluster","nActive":12,"rms":0.090042,"ref":0.148642,"ratio":0.6058,"ratio_db":-4.35}
+P7 {"leg":"r46_detuned","mode":12,"name":"Chord Cloud","nActive":14,"rms":0.098582,"ref":0.148642,"ratio":0.6632,"ratio_db":-3.57}
+P7 {"leg":"r46_detuned","mode":9,"name":"Harmonic Series","nActive":16,"rms":0.047219,"ref":0.148642,"ratio":0.3177,"ratio_db":-9.96}
+P7 {"leg":"r46_detuned","mode":10,"name":"Subharmonic","nActive":16,"rms":0.064249,"ref":0.148642,"ratio":0.4322,"ratio_db":-7.29}
+P7 {"leg":"r46_detuned","mode":11,"name":"Bell Cloud","nActive":12,"rms":0.068007,"ref":0.148642,"ratio":0.4575,"ratio_db":-6.79}
+P7 {"leg":"r46_detuned","mode":13,"name":"Natural Harmonic","nActive":8,"rms":0.065947,"ref":0.148642,"ratio":0.4437,"ratio_db":-7.06}

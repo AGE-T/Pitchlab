@@ -1,0 +1,1180 @@
+== group prepare_reset: 6 cases ==
+[  1/172] prepare_default                                ok          6.6 ms
+[  2/172] prepare_invalid_rejected                       ok          0.5 ms
+[  3/172] reset_determinism                              ok        503.2 ms
+[  4/172] repeated_prepare                               ok        276.9 ms
+[  5/172] block_size_invariance                          ok       1740.1 ms
+[  6/172] steady_state_no_allocation                     ok        293.0 ms
+== group unity: 30 cases ==
+[  7/172] unity_tone_220_bitexact                        ok        157.8 ms
+[  8/172] unity_tone_1100_bitexact                       ok        183.3 ms
+[  9/172] unity_noise_bitexact                           ok        161.3 ms
+[ 10/172] unity_chord_bitexact                           ok        161.2 ms
+[ 11/172] unity_silence_bitexact                         ok         30.7 ms
+[ 12/172] unity_lowlevel_bitexact                        ok        157.4 ms
+[ 13/172] unity_enter_from_+400c_bitexact                ok        510.1 ms
+[ 14/172] unity_gain_exact                               ok        157.0 ms
+[ 15/172] unity_entry_continuity                         ok        474.5 ms
+[ 16/172] near_unity_+1c_fresh                           ok        502.8 ms
+[ 17/172] near_unity_-1c_fresh                           ok        502.5 ms
+[ 18/172] near_unity_+10c_fresh                          ok        502.8 ms
+[ 19/172] near_unity_-10c_fresh                          ok        503.3 ms
+[ 20/172] near_unity_+50c_fresh                          ok        504.6 ms
+[ 21/172] near_unity_-50c_fresh                          ok        502.7 ms
+[ 22/172] near_unity_+100c_fresh                         ok        502.2 ms
+[ 23/172] near_unity_-100c_fresh                         ok        510.7 ms
+[ 24/172] near_unity_+500c_fresh                         ok        504.6 ms
+[ 25/172] near_unity_-500c_fresh                         ok        502.9 ms
+[ 26/172] near_unity_+1200c_fresh                        ok        520.7 ms
+[ 27/172] near_unity_-1200c_fresh                        ok        525.9 ms
+[ 28/172] near_unity_+1c_via_unity                       ok        499.0 ms
+[ 29/172] near_unity_-1c_via_unity                       ok        522.1 ms
+[ 30/172] near_unity_+10c_via_unity                      ok        494.5 ms
+[ 31/172] near_unity_-10c_via_unity                      ok        493.4 ms
+[ 32/172] near_unity_+50c_via_unity                      ok        492.3 ms
+[ 33/172] near_unity_-50c_via_unity                      ok        493.3 ms
+[ 34/172] no_bypass_region                               ok        996.2 ms
+[ 35/172] unity_feedback_stability                       ok        773.8 ms
+[ 36/172] unity_8voice_unison_exact_mix                  ok        207.0 ms
+== group voices: 2 cases ==
+[ 37/172] voices_8_spread_+700c                          ok        840.8 ms
+[ 38/172] setvoices_midstream                            ok        710.3 ms
+== group stereo: 3 cases ==
+[ 39/172] stereo_isolation_unity                         ok        311.9 ms
+[ 40/172] stereo_isolation_shifted                       ok        649.3 ms
+[ 41/172] stereo_independence                            ok        833.7 ms
+== group rates_formats: 4 cases ==
+[ 42/172] rate_44100_+400c                               ok        589.7 ms
+[ 43/172] rate_96000_+400c                               ok       1002.3 ms
+[ 44/172] wav_roundtrip_example_input                    ok          0.5 ms
+[ 45/172] wav_24bit_read                                 ok          0.2 ms
+== group stability: 6 cases ==
+[ 46/172] longrun_60s_8voice_feedback                    ok      17117.7 ms
+[ 47/172] chirp_30s_+700c                                ok       4906.3 ms
+[ 48/172] impulse_latency                                ok         95.0 ms
+[ 49/172] impulse_latency_unity                          ok         45.3 ms
+[ 50/172] dc_input_finite                                ok       1623.2 ms
+[ 51/172] clipping_behaviour                             ok        273.9 ms
+== group r13: 20 cases ==
+[ 52/172] cold_start_impulse_alignment_unity_1v          ok         59.0 ms
+[ 53/172] cold_start_impulse_alignment_unity_8v          ok         87.2 ms
+[ 54/172] cold_start_impulse_alignment_up_1v             ok        115.3 ms
+[ 55/172] cold_start_impulse_alignment_up_8v             ok        236.2 ms
+[ 56/172] cold_start_impulse_alignment_down_1v           ok        115.1 ms
+[ 57/172] cold_start_impulse_alignment_down_8v           ok        224.0 ms
+[ 58/172] cold_start_no_spurious_transient               ok       1023.6 ms
+[ 59/172] detector_96000hz_sine_battery                  ok       3946.2 ms
+[ 60/172] detector_44100hz_sine_battery                  ok       1063.4 ms
+[ 61/172] detector_estimate_tracking_44100               ok        489.3 ms
+[ 62/172] detector_estimate_tracking_48000               ok        455.2 ms
+[ 63/172] detector_estimate_tracking_96000               ok        908.1 ms
+[ 64/172] detector_96k_estimate_stability                ok       1208.0 ms
+[ 65/172] rt_reprepare_zero_allocation                   ok        292.3 ms
+[ 66/172] rt_reprepare_param_change_zero_allocation      ok        261.3 ms
+[ 67/172] rt_reprepare_multichannel_zero_allocation      ok        534.9 ms
+[ 68/172] rt_reset_no_allocation                         ok        292.3 ms
+[ 69/172] rt_setters_and_process_no_allocation           ok        152.3 ms
+[ 70/172] rt_reprepare_result_identity                   ok       1693.3 ms
+[ 71/172] voicestats_ratio_diagnostics                   ok        169.1 ms
+== group r15p1: 7 cases ==
+[ 72/172] per_voice_ratios_independent                   ok       6629.2 ms
+[ 73/172] per_voice_gain_ramp_and_mute                   ok       1919.1 ms
+[ 74/172] per_voice_delay_isolation                      ok       3234.9 ms
+[ 75/172] wetdry_endpoints                               ok       2317.6 ms
+[ 76/172] bypass_clickfree_and_transparent               ok       2295.2 ms
+[ 77/172] new_setters_no_allocation                      ok        466.7 ms
+default_neutrality cfg1_default_unity_lcg_noise_b64_150_512: got 0x74318b06c182aacb expect 0x74318b06c182aacb
+default_neutrality cfg2_r700c_8v_spread_fb025_sine220: got 0x2cea3451ef0d5de9 expect 0x2cea3451ef0d5de9
+default_neutrality cfg3_rm400c_4v_nospread_chirp200_800: got 0xbddea3147fec7606 expect 0xbddea3147fec7606
+default_neutrality cfg4_stereo_2ch_4v_unity_then_r400c: got 0xcc32a37aa17ac8e4 expect 0xcc32a37aa17ac8e4
+[ 78/172] default_neutrality                             ok      14863.3 ms
+== group r15acc: 7 cases ==
+[ 79/172] r15acc_ratio_change_isolation                  ok       4590.2 ms
+[ 80/172] r15acc_level_accuracy                          ok       3246.7 ms
+[ 81/172] r15acc_block_boundary_semantics                ok        711.7 ms
+r15acc_reset_reprepare_determinism hashes: run=0x383ccb570fad5b65 reset=0x383ccb570fad5b65 prepare=0x383ccb570fad5b65 fresh=0x383ccb570fad5b65
+[ 82/172] r15acc_reset_reprepare_determinism             ok       3059.3 ms
+[ 83/172] r15acc_stereo_surface                          ok       5083.0 ms
+[ 84/172] r15acc_robustness_battery                      ok       8010.5 ms
+[ 85/172] r15acc_invalid_args                            ok       2131.7 ms
+== group r19: 8 cases ==
+default_neutrality_r19 cfg1_default_unity_lcg_noise_b64_150_512: got 0x74318b06c182aacb expect 0x74318b06c182aacb
+default_neutrality_r19 cfg2_r700c_8v_spread_fb025_sine220: got 0x3d6e42c46344936a expect 0x3d6e42c46344936a
+default_neutrality_r19 cfg3_rm400c_4v_nospread_chirp200_800: got 0x7042d2ae4f8cf631 expect 0x7042d2ae4f8cf631
+default_neutrality_r19 cfg4_stereo_2ch_4v_unity_then_r400c: got 0x0b1a8c6673160de3 expect 0x0b1a8c6673160de3
+[ 86/172] default_neutrality_r19                         ok       5904.5 ms
+[ 87/172] detector_decimated_accuracy_battery            ok       3899.7 ms
+[ 88/172] detector_decimated_vs_fullrate_delta           ok       5320.4 ms
+[ 89/172] detector_hybrid_accuracy_battery               ok       4311.9 ms
+[ 90/172] detector_hybrid_vs_fullrate_delta              ok      27582.1 ms
+[ 91/172] detector_hybrid_lowrate_config                 ok        357.9 ms
+[ 92/172] commit_crossfade_continuity                    ok       2632.1 ms
+[ 93/172] voice_activation_clickfree                     ok       2465.3 ms
+[ 94/172] basedelay_crossfade_clickfree                  ok       2021.0 ms
+[ 95/172] read_suppression_bitidentity                   ok       1961.6 ms
+[ 96/172] active_voices_processing_scope                 ok        436.5 ms
+== group r22: 4 cases ==
+[ 97/172] minpitch_gate_unification_bitexact             ok       1324.3 ms
+[ 98/172] minpitch_distinction_diagnostics               ok       1181.0 ms
+[ 99/172] minpitch_lowfloor_full_path                    ok        574.9 ms
+[100/172] minpitch_lowfreq_transposition_honesty         ok        650.1 ms
+== group r24: 10 cases ==
+[101/172] simd_detect_resolve_rules                      ok          0.0 ms
+[102/172] simd_kernel_avx2_lag_bitexact                  ok         10.6 ms
+[103/172] simd_kernel_peak_bitexact                      ok          0.2 ms
+[104/172] simd_kernel_fma_bounded                        ok         18.6 ms
+[105/172] simd_engine_avx2_bitidentity                   ok       6996.9 ms
+[106/172] simd_engine_fma_closeness                      ok       6627.0 ms
+[107/172] simd_prepare_mode_validation                   ok         29.0 ms
+[108/172] simd_default_scalar_neutrality                 ok        195.1 ms
+[109/172] simd_reprepare_level_switch                    ok        680.9 ms
+[110/172] simd_rt_allocfree_accelerated                  ok        399.6 ms
+== group r26: 5 cases ==
+[111/172] r26_read4_kernel_bitexact                      ok          9.8 ms
+[112/172] r26_engine_readpath_bitidentity                ok       6815.1 ms
+[113/172] r26_engine_fma_churn_closeness                 ok       1313.4 ms
+[114/172] r26_midstream_level_handover                   ok      17266.0 ms
+[115/172] r26_rt_allocfree_batched                       ok        391.3 ms
+== group r34: 11 cases ==
+[116/172] r34_width_default_bitexact                     ok       1010.2 ms
+[117/172] r34_mono_collapse_exact                        ok        528.5 ms
+[118/172] r34_energy_correlated_unity                    ok       1031.1 ms
+[119/172] r34_energy_uncorrelated                        ok       3071.7 ms
+[120/172] r34_partial_correlation_gain                   ok       1346.4 ms
+[121/172] r34_anticorrelated_clamp                       ok        326.7 ms
+[122/172] r34_width_ramp_clickfree                       ok          4.9 ms
+[123/172] r34_bypass_gates_width                         ok        885.4 ms
+[124/172] r34_width_determinism                          ok       1016.9 ms
+[125/172] r34_width_rt_allocfree                         ok        510.5 ms
+[126/172] r34_silence_stability                          ok          5.3 ms
+== group r35: 12 cases ==
+[127/172] r35_default_bitexact                           ok       1010.5 ms
+[128/172] r35_sub_purity                                 ok       1302.1 ms
+[129/172] r35_sub_range_gate                             ok       2488.6 ms
+[130/172] r35_sub_envelope_follows                       ok       1806.4 ms
+[131/172] r35_harmonics_harmonic_only                    ok       1278.9 ms
+[132/172] r35_missing_fundamental                        ok       1280.3 ms
+[133/172] r35_onset_latency                              ok       1003.0 ms
+[134/172] r35_mono_center                                ok       1346.4 ms
+[135/172] r35_determinism                                ok       2582.4 ms
+[136/172] r35_rt_allocfree                               ok        714.1 ms
+[137/172] r35_bypass_gates                               ok       1285.5 ms
+[138/172] r35_octave_switch_clickfree                    ok        655.6 ms
+== group r36: 3 cases ==
+[139/172] r36_reseed_phase_law                           ok        111.0 ms
+[140/172] r36_conf_dip_clickfree                         ok         97.3 ms
+[141/172] r36_pitch_smoothing                            ok         59.5 ms
+== group r37: 2 cases ==
+[142/172] r37_headroom_safety                            ok         72.1 ms
+[143/172] r37_safety_transparent                         ok        103.3 ms
+== group r38: 4 cases ==
+[144/172] r38_pitch_stabilizer                           ok        109.2 ms
+[145/172] r38_harm_flicker_cleanliness                   ok       2052.9 ms
+[146/172] r38_layer_am_smooth                            ok        532.5 ms
+[147/172] r38_solo_laws                                  ok        294.0 ms
+== group r41: 3 cases ==
+[148/172] r41_deep_ceiling_law                           ok        222.3 ms
+[149/172] r41_count_change_clickfree                     ok         52.7 ms
+[150/172] r41_bitexact_harmonics_off                     ok         14.9 ms
+== group r42: 6 cases ==
+[151/172] r42_chord_recipe_laws                          ok          0.4 ms
+[152/172] r42_chord_random_determinism                   ok          3.2 ms
+[153/172] r42_chord_wide_ratios                          ok        497.3 ms
+[154/172] r42_sixteen_voices_engine                      ok        931.3 ms
+[155/172] r42_spread_table_sixteen                       ok      24165.7 ms
+[156/172] r42_chord_switch_clickfree                     ok        762.4 ms
+== group r43: 7 cases ==
+[157/172] r43_dynamics_shepard_law                       ok          3.3 ms
+[158/172] r43_dynamics_drift_law                         ok        226.6 ms
+[159/172] r43_dynamics_pan_law                           ok          0.6 ms
+[160/172] r43_setVoiceGainChannel                        ok        655.6 ms
+[161/172] r43_motion_engine_glide                        ok       3418.1 ms
+[162/172] r43_pan_engine_stereo                          ok       3355.5 ms
+[163/172] r43_dynamic_layer_bitexact                     ok       3051.1 ms
+== group r44: 8 cases ==
+[164/172] r44_choir_window_law                           ok          1.1 ms
+[165/172] r44_choir_doubling_law                         ok          1.2 ms
+[166/172] r44_choir_delay_pan_domains                    ok          1.5 ms
+[167/172] r44_shepard_centered_window                    ok          4.1 ms
+[168/172] r44_pan_position_law                           ok          0.5 ms
+[169/172] r44_choir_engine_delay                         ok        173.7 ms
+[170/172] r44_choir_engine_stereo                        ok       1728.8 ms
+[171/172] r44_choir_application_bitexact                 ok       5516.7 ms
+== group r45: 1 cases ==
+[172/172] r45_cold_start_gate                            ok       2981.2 ms
+CASE                                           PASS   MEASUREMENTS (selected)
+----------------------------------------------------------------------------------------------------
+prepare_default                                ok     
+prepare_invalid_rejected                       ok     
+                                                      rejected = 5
+                                                      total = 5
+reset_determinism                              ok     
+                                                      fresh_vs_fresh = 0
+                                                      reset_vs_fresh = 0
+repeated_prepare                               ok     
+                                                      reprepared_vs_fresh = 0
+block_size_invariance                          ok     
+                                                      worst_split_diff = 0
+steady_state_no_allocation                     ok     
+                                                      allocations_during_process = 0
+unity_tone_220_bitexact                        ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_tone_1100_bitexact                       ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_noise_bitexact                           ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_chord_bitexact                           ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_silence_bitexact                         ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_lowlevel_bitexact                        ok     
+                                                      d_park = 2304
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+                                                      pre_delay_region_max = 0
+unity_enter_from_+400c_bitexact                ok     
+                                                      d_park = 2623
+                                                      max_abs_diff = 0
+                                                      worst_k = -1
+unity_gain_exact                               ok     
+                                                      gain_db = 0
+unity_entry_continuity                         ok     
+                                                      transition_max_step = 0.01802536752
+                                                      pre_transition_max_step = 0.0181436697
+near_unity_+1c_fresh                           ok     
+                                                      measured_f0 = 220.130023
+                                                      pitch_error_cents = 0.02288038206
+                                                      gain_db = -2.410741611
+                                                      env_modulation_db = 0.01028688796
+                                                      spacing = 4096
+                                                      commits = 0
+near_unity_-1c_fresh                           ok     
+                                                      measured_f0 = 219.8700498
+                                                      pitch_error_cents = -0.02291238339
+                                                      gain_db = -2.413129474
+                                                      env_modulation_db = 0.01808856381
+                                                      spacing = 4096
+                                                      commits = 0
+near_unity_+10c_fresh                          ok     
+                                                      measured_f0 = 221.2965375
+                                                      pitch_error_cents = 0.1728251676
+                                                      gain_db = -1.868807537
+                                                      env_modulation_db = 0.7459533185
+                                                      spacing = 4096
+                                                      commits = 0
+near_unity_-10c_fresh                          ok     
+                                                      measured_f0 = 218.7108159
+                                                      pitch_error_cents = -0.1747470263
+                                                      gain_db = -1.87478896
+                                                      env_modulation_db = 0.7124555318
+                                                      spacing = 4096
+                                                      commits = 0
+near_unity_+50c_fresh                          ok     
+                                                      measured_f0 = 226.4464797
+                                                      pitch_error_cents = -9.438785983e-05
+                                                      gain_db = -0.0320338622
+                                                      env_modulation_db = 0.2390595306
+                                                      spacing = 4145.460865
+                                                      commits = 1
+near_unity_-50c_fresh                          ok     
+                                                      measured_f0 = 213.7370284
+                                                      pitch_error_cents = 1.116186173e-05
+                                                      gain_db = -0.04377663887
+                                                      env_modulation_db = 1.692093363
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_+100c_fresh                         ok     
+                                                      measured_f0 = 233.0818678
+                                                      pitch_error_cents = -9.636266925e-05
+                                                      gain_db = 0.0006420317024
+                                                      env_modulation_db = 0.4704059984
+                                                      spacing = 4145.460985
+                                                      commits = 1
+near_unity_-100c_fresh                         ok     
+                                                      measured_f0 = 207.6523499
+                                                      pitch_error_cents = 9.358554308e-06
+                                                      gain_db = -0.001517251979
+                                                      env_modulation_db = 0.5136929125
+                                                      spacing = 4145.455393
+                                                      commits = 1
+near_unity_+500c_fresh                         ok     
+                                                      measured_f0 = 293.6646569
+                                                      pitch_error_cents = -0.0006541874538
+                                                      gain_db = -0.001034041017
+                                                      env_modulation_db = 0.8997295497
+                                                      spacing = 4145.460791
+                                                      commits = 1
+near_unity_-500c_fresh                         ok     
+                                                      measured_f0 = 164.8137425
+                                                      pitch_error_cents = -0.0003778448096
+                                                      gain_db = -0.00059713785
+                                                      env_modulation_db = 1.875479787
+                                                      spacing = 4145.451843
+                                                      commits = 1
+near_unity_+1200c_fresh                        ok     
+                                                      measured_f0 = 439.9996533
+                                                      pitch_error_cents = -0.001363981197
+                                                      gain_db = -1.873270483e-06
+                                                      env_modulation_db = 0.007254916207
+                                                      spacing = 4145.461069
+                                                      commits = 1
+near_unity_-1200c_fresh                        ok     
+                                                      measured_f0 = 110.0000097
+                                                      pitch_error_cents = 0.0001521117047
+                                                      gain_db = 3.515944333e-07
+                                                      env_modulation_db = 0.005310313423
+                                                      spacing = 4145.454909
+                                                      commits = 1
+near_unity_+1c_via_unity                       ok     
+                                                      measured_f0 = 220.1271137
+                                                      pitch_error_cents = -3.010833313e-07
+                                                      gain_db = -0.001049704554
+                                                      env_modulation_db = 0.0005624229415
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_-1c_via_unity                       ok     
+                                                      measured_f0 = 219.8729597
+                                                      pitch_error_cents = 2.997851343e-07
+                                                      gain_db = -0.001033589711
+                                                      env_modulation_db = 0.01226899377
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_+10c_via_unity                      ok     
+                                                      measured_f0 = 221.2744467
+                                                      pitch_error_cents = -2.860602981e-06
+                                                      gain_db = 2.734082261e-05
+                                                      env_modulation_db = 0.04281772702
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_-10c_via_unity                      ok     
+                                                      measured_f0 = 218.7328936
+                                                      pitch_error_cents = 2.916979886e-06
+                                                      gain_db = -0.0001481994187
+                                                      env_modulation_db = 0.05759470576
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_+50c_via_unity                      ok     
+                                                      measured_f0 = 226.4464916
+                                                      pitch_error_cents = -3.296145536e-06
+                                                      gain_db = -0.001088375151
+                                                      env_modulation_db = 0.23903635
+                                                      spacing = 4145.455335
+                                                      commits = 1
+near_unity_-50c_via_unity                      ok     
+                                                      measured_f0 = 213.7370276
+                                                      pitch_error_cents = 4.177801209e-06
+                                                      gain_db = -0.001166026305
+                                                      env_modulation_db = 0.2605976991
+                                                      spacing = 4145.455335
+                                                      commits = 1
+no_bypass_region                               ok     
+                                                      plus_1c_measured_cents = 1.022880382
+                                                      minus_1c_measured_cents = -1.022912383
+unity_feedback_stability                       ok     
+                                                      peak = 0.7320780754
+unity_8voice_unison_exact_mix                  ok     
+                                                      max_abs_diff_vs_exact_mix = 0
+voices_8_spread_+700c                          ok     
+                                                      peak = 0.9702529311
+                                                      dominant_f0 = 164.8137425
+setvoices_midstream                            ok     
+                                                      max_step_after_voice_change = 0.04930162802
+stereo_isolation_unity                         ok     
+                                                      R_peak = 0
+                                                      L_bitexact_diff = 0
+stereo_isolation_shifted                       ok     
+                                                      R_peak = 0
+stereo_independence                            ok     
+                                                      R_goertzel_own_line = 0.0230868178
+                                                      R_goertzel_cross_line = 3.919825444e-05
+                                                      spacing_L = 4145.446324
+                                                      spacing_R = 4145.446324
+                                                      dualmono_vs_mono_diff = 0
+rate_44100_+400c                               ok     
+                                                      pitch_error_cents = 5.987106874e-05
+rate_96000_+400c                               ok     
+                                                      pitch_error_cents = 0.0006890529442
+wav_roundtrip_example_input                    ok     example_input.wav not found (running outside tree)
+                                                      skipped = 1
+wav_24bit_read                                 ok     
+                                                      max_read_error = 0
+longrun_60s_8voice_feedback                    ok     
+                                                      peak = 1.17656827
+                                                      head_rms = 0.2426007642
+                                                      tail_rms = 0.2787313389
+chirp_30s_+700c                                ok     
+                                                      peak = 0.499999851
+impulse_latency                                ok     
+                                                      first_nonzero_sample = 1826
+                                                      nominal_latency = 2304
+                                                      r45_gate_bound = 8512
+                                                      r45_gate_pre_bound_max_abs = 0
+impulse_latency_unity                          ok     
+                                                      first_nonzero_sample = 2303
+                                                      d_park = 2304
+dc_input_finite                                ok     
+clipping_behaviour                             ok     
+                                                      float_domain_peak = 2.886643648
+                                                      wav_peak_after_clip = 0.9999694824
+cold_start_impulse_alignment_unity_1v          ok     
+                                                      analytic_k0 = 2303
+                                                      measured_first_nonzero = 2303
+                                                      value_at_k0 = 1
+                                                      expected_value_at_k0 = 1
+                                                      pre_contact_max_abs = 0
+                                                      fullstream_vs_analytic_max_diff = 0
+cold_start_impulse_alignment_unity_8v          ok     
+                                                      analytic_k0 = 2303
+                                                      measured_first_nonzero = 2303
+                                                      value_at_k0 = 0.3535533845
+                                                      expected_value_at_k0 = 0.3535533845
+                                                      pre_contact_max_abs = 0
+                                                      fullstream_vs_analytic_max_diff = 0
+cold_start_impulse_alignment_up_1v             ok     
+                                                      analytic_k0 = 1723
+                                                      measured_first_nonzero = 1723
+                                                      analytic_value_at_k0 = 0.002298262482
+                                                      measured_value_at_k0 = 0.002298262436
+                                                      value_at_k0_abs_diff = 4.63848209e-11
+                                                      pre_contact_max_abs = 0
+                                                      cross_block_max_diff = 0
+                                                      r45_gate_bound = 8512
+                                                      r45_gate_pre_bound_max_abs = 0
+cold_start_impulse_alignment_up_8v             ok     
+                                                      analytic_k0 = 1723
+                                                      measured_first_nonzero = 1723
+                                                      analytic_value_at_k0 = 0.0008125584931
+                                                      measured_value_at_k0 = 0.0008125585155
+                                                      value_at_k0_abs_diff = 2.236274891e-11
+                                                      pre_contact_max_abs = 0
+                                                      cross_block_max_diff = 0
+                                                      r45_gate_bound = 8512
+                                                      r45_gate_pre_bound_max_abs = 0
+cold_start_impulse_alignment_down_1v           ok     
+                                                      analytic_k0 = 3071
+                                                      measured_first_nonzero = 3071
+                                                      analytic_value_at_k0 = 0.00836781838
+                                                      measured_value_at_k0 = 0.00836781878
+                                                      value_at_k0_abs_diff = 4.003080697e-10
+                                                      pre_contact_max_abs = 0
+                                                      cross_block_max_diff = 0
+                                                      r45_gate_bound = 8512
+                                                      r45_gate_pre_bound_max_abs = 0
+cold_start_impulse_alignment_down_8v           ok     
+                                                      analytic_k0 = 3071
+                                                      measured_first_nonzero = 3071
+                                                      analytic_value_at_k0 = 0.00295847056
+                                                      measured_value_at_k0 = 0.00295847049
+                                                      value_at_k0_abs_diff = 7.026507111e-11
+                                                      pre_contact_max_abs = 0
+                                                      cross_block_max_diff = 0
+                                                      r45_gate_bound = 8512
+                                                      r45_gate_pre_bound_max_abs = 0
+cold_start_no_spurious_transient               ok     
+                                                      variants = 24
+                                                      worst_pre_contact_max_abs = 0
+detector_96000hz_sine_battery                  ok     
+                                                      pitch_error_cents_110_hz = -0.000159406567
+                                                      pitch_error_cents_220_hz = 0.0003969794154
+                                                      pitch_error_cents_440_hz = -0.001822879473
+                                                      pitch_error_cents_880_hz = -0.5220426466
+                                                      worst_cents = 0.5220426466
+detector_44100hz_sine_battery                  ok     
+                                                      pitch_error_cents_440_hz = -9.271490383e-05
+                                                      pitch_error_cents_880_hz = -0.5167629858
+                                                      worst_cents = 0.5167629858
+detector_estimate_tracking_44100               ok     
+                                                      worst_cents_after_1s = 0.01759000891
+                                                      last_estimate_hz = 219.9993026
+detector_estimate_tracking_48000               ok     
+                                                      worst_cents_after_1s = 0.01191387249
+                                                      last_estimate_hz = 220.0009364
+detector_estimate_tracking_96000               ok     
+                                                      worst_cents_after_1s = 0.002756610383
+                                                      last_estimate_hz = 109.9998426
+detector_96k_estimate_stability                ok     
+                                                      estimate_min_hz = 109.9998359
+                                                      estimate_max_hz = 110.0001752
+                                                      estimate_spread_hz = 0.0003392513607
+rt_reprepare_zero_allocation                   ok     
+                                                      allocations = 0
+rt_reprepare_param_change_zero_allocation      ok     
+                                                      allocations = 0
+rt_reprepare_multichannel_zero_allocation      ok     
+                                                      allocations = 0
+rt_reset_no_allocation                         ok     
+                                                      allocations = 0
+rt_setters_and_process_no_allocation           ok     
+                                                      mono_allocations = 0
+                                                      multichannel_allocations = 0
+rt_reprepare_result_identity                   ok     
+                                                      identical_reprepare_vs_fresh = 0
+                                                      param_reprepare_vs_fresh = 0
+                                                      multichannel_reprepare_vs_fresh = 0
+voicestats_ratio_diagnostics                   ok     
+                                                      glide_residual_measured = 2.372935182e-10
+                                                      glide_residual_closed_form = 2.372947609e-10
+per_voice_ratios_independent                   ok     
+                                                      voice0_cents = 0.001059833273
+                                                      voice1_cents = -0.0005253334686
+                                                      voice2_cents = -0.001447589502
+                                                      voice3_cents = -0.0006663162166
+                                                      voice4_cents = -3.017627767e-11
+                                                      voice5_cents = 0.0004147095901
+                                                      voice6_cents = -0.0007979668524
+                                                      voice7_cents = -0.000135104601
+                                                      worst_voice = 2
+                                                      worst_cents = -0.001447589502
+per_voice_gain_ramp_and_mute                   ok     
+                                                      steady_gain_0p5_err_db = -0.000844122935
+                                                      gain_ramp_measured_step = 0.01782363513
+                                                      gain_ramp_natural_step = 0.01814413769
+                                                      gain_ramp_slope_term = 0.000347221829
+                                                      gain_ramp_naive_bound = 0.000347221829
+                                                      gain_ramp_bound = 0.03698271904
+                                                      mute_ramp_measured_step = 0.0175380744
+                                                      mute_ramp_natural_step = 0.01814413769
+                                                      mute_ramp_bound = 0.0376771627
+                                                      muted_region_max_abs = 0
+                                                      post_cycle_vs_reference_max_diff = 0
+per_voice_delay_isolation                      ok     
+                                                      voice0_change_vs_nochange_max_diff = 0
+                                                      voice1_change_effect_from_P = 0.1894433796
+                                                      voice1_peak = 0.1767766923
+                                                      two_x_input_peak = 1
+wetdry_endpoints                               ok     
+                                                      wet1_vs_default_max_diff = 0
+                                                      wet0_vs_delayed_copy_max_diff = 0
+                                                      latency_samples = 2304
+                                                      linear_law_residual_max_abs = 5.215406418e-08
+bypass_clickfree_and_transparent               ok     
+                                                      pre_enter_max_diff = 0
+                                                      bypassed_vs_dry_copy_max_diff = 0
+                                                      latency_samples = 2304
+                                                      post_exit_vs_reference_max_diff = 0
+                                                      enter_ramp_measured_step = 0.8306625187
+                                                      enter_ramp_natural_step = 0.940410614
+                                                      enter_ramp_slope_term = 0.001933152725
+                                                      enter_ramp_bound = 1.884687533
+                                                      exit_ramp_measured_step = 0.8742724955
+                                                      exit_ramp_natural_step = 1.078502268
+                                                      exit_ramp_slope_term = 0.002117604949
+                                                      exit_ramp_bound = 2.161239745
+                                                      bypass_effect_size = 1.325877964
+new_setters_no_allocation                      ok     
+                                                      mono_allocations = 0
+                                                      multichannel_allocations = 0
+default_neutrality                             ok     
+                                                      cfg1_hash_match = 1
+                                                      cfg2_hash_match = 1
+                                                      cfg3_hash_match = 1
+                                                      cfg4_hash_match = 1
+r15acc_ratio_change_isolation                  ok     
+                                                      other_voices_fullstream_max_diff = 0
+                                                      voice3_pre_change_cents = 0.0004142683711
+                                                      voice3_post_change_cents = -0.0002551756787
+r15acc_level_accuracy                          ok     
+                                                      err_db_gain_0.10 = -0.0008441230107
+                                                      err_db_gain_0.25 = -0.0008441227304
+                                                      err_db_gain_0.50 = -0.0008441227304
+                                                      err_db_gain_1.00 = -0.0008441227304
+                                                      worst_err_db = 0.0008441230107
+r15acc_block_boundary_semantics                ok     
+                                                      pre_change_max_diff = 0
+                                                      post_change_max_diff = 0
+                                                      change_effect_from_P = 0.4591594934
+                                                      gradual_vs_jump_transition_max_diff = 0.02576118708
+                                                      gradual_vs_jump_steady_max_diff = 0
+r15acc_reset_reprepare_determinism             ok     
+                                                      reset_replay_max_diff = 0
+                                                      prepare_replay_max_diff = 0
+                                                      fresh_replay_max_diff = 0
+                                                      hashes_equal = 1
+r15acc_stereo_surface                          ok     
+                                                      broadcast_L_vs_R_max_diff = 0
+                                                      voicestats_mismatched_voices = 0
+                                                      L_out_onlyL_vs_LplusR_max_diff = 0
+                                                      R_out_peak_with_silent_R = 0
+r15acc_robustness_battery                      ok     
+                                                      silence_max_abs_out = 0
+                                                      minus60_spur_db_rel_rms = -79.93224761
+                                                      minus60_spur_bin = 368
+                                                      minus60_spur_hz = 269.53125
+                                                      tone440_peak = 0.7938259244
+                                                      chord_peak = 0.5026531816
+                                                      chord_two_x_input_peak = 0.9169399142
+                                                      noise_peak = 0.6204779744
+                                                      impulsetrain_peak = 1
+                                                      impulsetrain_energy_ratio_db = -2.690799069
+                                                      replay_max_diff = 0
+                                                      replay_hash_equal = 1
+r15acc_invalid_args                            ok     
+                                                      rejected_calls_output_max_diff = 0
+                                                      wet_1p7_vs_1p0_max_diff = 0
+                                                      wet_m0p3_vs_delayed_copy_max_diff = 0
+                                                      largest_valid_delay_effect = 0.1767767072
+default_neutrality_r19                         ok     
+                                                      cfg1_hash_match = 1
+                                                      cfg2_hash_match = 1
+                                                      cfg3_hash_match = 1
+                                                      cfg4_hash_match = 1
+detector_decimated_accuracy_battery            ok     
+                                                      err_cents_48000_110 = 0.00275668262
+                                                      err_cents_48000_220 = 0.01188528825
+                                                      err_cents_48000_440 = 0.02058257436
+                                                      err_cents_48000_880 = 0.1915583313
+                                                      err_cents_96000_110 = 0.002756610383
+                                                      err_cents_96000_220 = 0.01191481738
+                                                      err_cents_96000_440 = 0.02059572115
+                                                      err_cents_96000_880 = 0.1915479486
+                                                      worst_error_cents = 0.1915583313
+detector_decimated_vs_fullrate_delta           ok     
+                                                      worst_tone_delta_cents = 0.1224650234
+                                                      worst_chirp_folded_delta_cents = 2.813458906
+                                                      octave_jumps_fullrate = 1
+                                                      octave_jumps_decimated = 1
+detector_hybrid_accuracy_battery               ok     
+                                                      err_cents_48000_110 = 0.0004579761854
+                                                      err_cents_48000_220 = 0.002747603313
+                                                      err_cents_48000_440 = 0.01168573418
+                                                      err_cents_48000_880 = 0.01960066033
+                                                      err_cents_96000_110 = 0.0005024120066
+                                                      err_cents_96000_220 = 0.001514294025
+                                                      err_cents_96000_440 = 0.007850829826
+                                                      err_cents_96000_880 = 0.0171578033
+                                                      worst_error_cents = 0.01960066033
+detector_hybrid_vs_fullrate_delta              ok     
+                                                      worst_tone_delta_cents_48k = 0.1108296685
+                                                      worst_tone_delta_cents_96k = 0.02581786654
+                                                      worst_chirp_folded_delta_cents = 2.897656784
+                                                      octave_jumps_fullrate = 1
+                                                      octave_jumps_hybrid = 1
+detector_hybrid_lowrate_config                 ok     
+                                                      err_cents_44100_110 = 0.007350098838
+commit_crossfade_continuity                    ok     
+                                                      commits_new_mode = 1
+                                                      commits_legacy_mode = 1
+                                                      max_step_new_mode = 0.0114317406
+                                                      max_step_legacy_mode = 0.6004089415
+voice_activation_clickfree                     ok     
+                                                      steady_state_max_step_1v = 0.01814536937
+                                                      worst_boundary_step_new = 0.01741451025
+                                                      worst_boundary_step_legacy = 0.07625931501
+basedelay_crossfade_clickfree                  ok     
+                                                      steady_step_before_change = 0.01814536843
+                                                      change_max_step_new = 0.01835371926
+                                                      change_max_step_legacy = 0.7290233374
+read_suppression_bitidentity                   ok     
+                                                      max_diff_after_resume = 0
+                                                      max_diff_during_wet0 = 0.9999636412
+                                                      bypass_outside_ramps_max_diff = 0
+active_voices_processing_scope                 ok     
+                                                      voice0_wraps_total = 6
+                                                      voice1_wraps_during_8v_window = 3
+minpitch_gate_unification_bitexact             ok     
+                                                      fmin40_vs_default_identical = 1
+                                                      fmin30_vs_default_identical = 1
+                                                      fmin80_vs_default_differs = 1
+minpitch_distinction_diagnostics               ok     
+                                                      case_a_gate_hz = 55
+                                                      case_a_est_median_hz = 45.00000134
+                                                      case_a_est_last_hz = 44.99990253
+                                                      case_a_hist_steady_start = 8
+                                                      case_a_hist_steady_end = 8
+                                                      case_b_gate_hz = 55
+                                                      case_b_est_median_hz = 70.00000266
+                                                      case_b_hist_steady_end = 8
+                                                      case_c_gate_hz = 80
+                                                      case_c_est_median_hz = 80.26755853
+                                                      case_c_est_last_hz = 80.26755853
+minpitch_lowfloor_full_path                    ok     
+                                                      est_hz = 58.30009654
+                                                      accepted = 1
+                                                      hist = 8
+                                                      spacing_target = 4116.633843
+                                                      voice0_spacing = 4116.633242
+                                                      voice0_commits = 1
+                                                      steady_max_step = 0.001907861559
+                                                      steady_rms = 0.3532953543
+minpitch_lowfreq_transposition_honesty         ok     
+                                                      est_hz = 65.40083187
+                                                      accepted = 1
+                                                      measured_out_hz = 16.25
+                                                      expected_out_hz = 16.35
+                                                      steady_rms = 0.354364764
+simd_detect_resolve_rules                      ok     
+                                                      cpu_avx2 = 1
+                                                      cpu_fma = 1
+                                                      isa_units_compiled = 1
+                                                      resolved_avx2 = 1
+                                                      resolved_avx2fma = 2
+                                                      resolved_auto = 1
+simd_kernel_avx2_lag_bitexact                  ok     
+                                                      avx2_exercised = 1
+                                                      cells_compared = 2654
+simd_kernel_peak_bitexact                      ok     
+                                                      avx2_exercised = 1
+                                                      fma_exercised = 1
+simd_kernel_fma_bounded                        ok     
+                                                      fma_exercised = 1
+                                                      max_relative_deviation = 4.407854612e-16
+                                                      cells_differing = 784
+                                                      corpus_scale = 773.7562674
+simd_engine_avx2_bitidentity                   ok     
+                                                      avx2_exercised = 1
+                                                      configs_compared = 10
+simd_engine_fma_closeness                      ok     
+                                                      fma_exercised = 1
+                                                      worst_output_deviation = 0
+                                                      worst_estimate_delta_cents = 0
+simd_prepare_mode_validation                   ok     
+                                                      forced_avx2_accepted = 1
+                                                      forced_fma_accepted = 1
+                                                      auto_resolved_level = 1
+simd_default_scalar_neutrality                 ok     
+simd_reprepare_level_switch                    ok     
+simd_rt_allocfree_accelerated                  ok     
+                                                      allocations_during_process = 0
+                                                      level = 2
+r26_read4_kernel_bitexact                      ok     
+                                                      batches_matched = 4096
+                                                      integer_cases = 4096
+r26_engine_readpath_bitidentity                ok     
+                                                      churn_configs_compared = 6
+r26_engine_fma_churn_closeness                 ok     
+                                                      worst_output_deviation = 0
+                                                      worst_estimate_delta_cents = 0
+r26_midstream_level_handover                   ok     
+                                                      long_run_samples = 262144
+r26_rt_allocfree_batched                       ok     
+                                                      allocations_during_batched_process = 0
+                                                      level = 1
+r34_width_default_bitexact                     ok     
+                                                      differing_samples = 0
+r34_mono_collapse_exact                        ok     
+                                                      nonmono_samples_after_settle = 0
+r34_energy_correlated_unity                    ok     
+                                                      differing_samples_vs_reference = 0
+                                                      measured_rho = 1
+                                                      applied_k = 1
+r34_energy_uncorrelated                        ok     
+                                                      energy_delta_db_w0 = 0.02981666802
+                                                      k_w0 = 1.419402287
+                                                      energy_delta_db_w05 = 0.02793259279
+                                                      k_w05 = 1.327036978
+r34_partial_correlation_gain                   ok     
+                                                      k_rho+05 = 1.157240421
+                                                      k_rho+05_expected = 1.154700538
+                                                      k_rho-05 = 2
+                                                      k_rho-05_expected = 2
+r34_anticorrelated_clamp                       ok     
+                                                      measured_rho = -1
+                                                      applied_k = 2
+                                                      nonfinite_samples = 0
+                                                      nonzero_samples_after_settle = 0
+r34_width_ramp_clickfree                       ok     
+                                                      worst_per_sample_step_L = 0.003333359957
+                                                      worst_per_sample_step_R = 0.003333345056
+                                                      slew_bound = 0.003333433383
+r34_bypass_gates_width                         ok     
+                                                      differing_samples_in_bypass_window = 0
+r34_width_determinism                          ok     
+                                                      differing_samples = 0
+r34_width_rt_allocfree                         ok     
+                                                      allocations = 0
+r34_silence_stability                          ok     
+                                                      bad_samples = 0
+                                                      rho_after_content = 0.02665459255
+                                                      rho_after_silence = 0.02665459255
+                                                      gain_after_silence = 1.340292088
+r35_default_bitexact                           ok     
+                                                      differing_samples = 0
+r35_sub_purity                                 ok     
+                                                      sub_line_amplitude = 0.3801752093
+                                                      worst_competing_amplitude = 0.01483065267
+                                                      dominance_ratio = 25.63442202
+r35_sub_range_gate                             ok     
+                                                      diffs_at_65hz = 14400
+                                                      diffs_at_82hz = 14400
+                                                      diffs_at_110hz = 14400
+                                                      diffs_at_130hz = 0
+                                                      diffs_at_250hz = 0
+                                                      diffs_at_silence = 0
+                                                      wrong_rows = 0
+r35_sub_envelope_follows                       ok     
+                                                      env_loud_steady = 0.3783979552
+                                                      env_quiet_steady = 0.03783979553
+                                                      env_160ms_after_upstep = 0.3775414654
+                                                      env_800ms_after_downstep = 0.03804187121
+                                                      diffs_in_trailing_silence = 0
+r35_harmonics_harmonic_only                    ok     
+                                                      amp_at_harmonic_2 = 0.4110686019
+                                                      min_harmonic_amplitude = 0.4110686019
+                                                      max_nonharmonic_amplitude = 0.001628808709
+r35_missing_fundamental                        ok     
+                                                      fundamental_ducked = 0.1622867082
+                                                      fundamental_default = 0.4999999997
+                                                      fundamental_ratio = 0.3245734167
+                                                      autocorr_at_period = 0.9999874573
+                                                      autocorr_worst_other_lag = 0
+                                                      amp_3f0_210hz = 2.880758702e-06
+                                                      amp_2f0_140hz = 0.4110686019
+r35_onset_latency                              ok     
+                                                      first_difference_sample = 27000
+                                                      onset_latency_ms = 62.5
+r35_mono_center                                ok     
+                                                      nonmono_w1 = 0
+                                                      nonmono_w0 = 0
+r35_determinism                                ok     
+                                                      differing_samples = 0
+r35_rt_allocfree                               ok     
+                                                      allocations_during_churned_process = 0
+r35_bypass_gates                               ok     
+                                                      differing_samples = 0
+r35_octave_switch_clickfree                    ok     
+                                                      max_step_steady = 0.007092058659
+                                                      max_step_switch_window = 0.007092118263
+r36_reseed_phase_law                           ok     
+                                                      calibration_reported_for_true_plus30deg = -0.5235987756
+                                                      measured_layer2f0_shift_rad = -0.5240146597
+                                                      expected_shift_rad = -0.5235987756
+r36_conf_dip_clickfree                         ok     
+                                                      engaged_samples_before_dip = 4800
+                                                      max_step_steady = 0.01272371039
+                                                      max_step_conf_dip = 0.01272371039
+r36_pitch_smoothing                            ok     
+                                                      max_block_to_block_subHz_delta = 0.6025527634
+                                                      first_relock_subHz = 49
+r37_headroom_safety                            ok     
+                                                      settled_hot_peak = 0.9501783848
+                                                      min_safety_hot = 0.2281599732
+                                                      layer_rms_hot = 0.2646605023
+                                                      settled_tail_peak = 0.3707630336
+                                                      safety_end = 0.9999702047
+r37_safety_transparent                         ok     
+                                                      sub_only_0db_amp050_min_safety = 1
+                                                      sub_only_0db_amp050_peak = 0.9069074988
+                                                      harm_shape0_0db_amp050_min_safety = 1
+                                                      harm_shape0_0db_amp050_peak = 0.8696615696
+                                                      harm_shape1_0db_amp025_min_safety = 1
+                                                      harm_shape1_0db_amp025_peak = 0.4348307848
+                                                      both_shape05_0db_amp025_min_safety = 1
+                                                      both_shape05_0db_amp025_peak = 0.5434060097
+                                                      silence_no_layer_min_safety = 1
+                                                      silence_no_layer_peak = 0
+r38_pitch_stabilizer                           ok     
+                                                      flip_worst_cents_from_estimate = 0
+                                                      flip_worst_block_move_cents = 0
+                                                      octave_move_consumed_after_300ms = 140
+                                                      steady_consumed_hz = 82.4
+                                                      relock_worst_stable_cents_off = 115.0400729
+                                                      relock_stable_windows = 33
+r38_harm_flicker_cleanliness                   ok     
+                                                      S2_bass_fifth_comb_median = 1.04907017
+                                                      S2_bass_fifth_comb_f0_std_hz = 0
+                                                      S3_mix_comb_median = 0.9327463235
+                                                      S3_mix_comb_f0_std_hz = 5.132188569
+r38_layer_am_smooth                            ok     
+                                                      consumed_median_hz = 82.389145
+                                                      am_leak_db = -55.63923132
+r38_solo_laws                                  ok     
+                                                      harm_solo_f0_line = 0.001161675573
+                                                      harm_solo_f2_line = 0.3785054818
+                                                      harm_solo_dry_gain = 0
+                                                      sub_solo_sub_line = 0.3784399893
+                                                      sub_solo_f0_line = 0.001756969639
+                                                      layers_sub_line = 0.3776996996
+                                                      layers_f2_line = 0.3777666191
+                                                      solo_switch_max_step = 0.01029478386
+                                                      no_switch_ref_max_step = 0.01272371039
+                                                      ramp_allowance = 0.003058333333
+                                                      solo_off_dry_gain = 1
+                                                      solo_determinism_diffs = 0
+                                                      inert_solo_diffs = 0
+r41_deep_ceiling_law                           ok     
+                                                      E1_amp_2f0 = 0.155581143
+                                                      E1_amp_3f0 = 0.1291692474
+                                                      E1_amp_4f0 = 0.1138559248
+                                                      E1_amp_5f0 = 0.0009490191001
+                                                      E1_amp_6f0 = 0.0008398422805
+                                                      E1_layer_rms = 0.1629207864
+                                                      A1_amp_2f0 = 0.178179699
+                                                      A1_amp_3f0 = 0.1468139929
+                                                      A1_amp_4f0 = 0.00159097004
+                                                      A1_amp_5f0 = 0.0005911270625
+                                                      A1_amp_6f0 = 0.0006027356489
+                                                      A1_layer_rms = 0.1624811158
+                                                      B1_amp_2f0 = 0.2288871029
+                                                      B1_amp_3f0 = 0.0007584703963
+                                                      B1_amp_4f0 = 0.0009575631203
+                                                      B1_amp_5f0 = 0.0008253911849
+                                                      B1_amp_6f0 = 0.0007329976871
+                                                      B1_layer_rms = 0.1616588087
+                                                      D2_amp_2f0 = 0.227169647
+                                                      D2_amp_3f0 = 0.001928171325
+                                                      D2_amp_4f0 = 0.001092854624
+                                                      D2_amp_5f0 = 0.0002368433996
+                                                      D2_amp_6f0 = 0.0004305604013
+                                                      D2_layer_rms = 0.1607118082
+                                                      E2_amp_2f0 = 0.2260029586
+                                                      E2_amp_3f0 = 0.001076322096
+                                                      E2_amp_4f0 = 0.0009658106589
+                                                      E2_amp_5f0 = 0.0007887125198
+                                                      E2_amp_6f0 = 0.0004270313391
+                                                      E2_layer_rms = 0.1598907677
+                                                      G2_amp_2f0 = 0
+                                                      G2_amp_3f0 = 0
+                                                      G2_amp_4f0 = 0
+                                                      G2_amp_5f0 = 0
+                                                      G2_amp_6f0 = 0
+                                                      G2_layer_rms = 0
+                                                      A2_amp_2f0 = 0
+                                                      A2_amp_3f0 = 0
+                                                      A2_amp_4f0 = 0
+                                                      A2_amp_5f0 = 0
+                                                      A2_amp_6f0 = 0
+                                                      A2_layer_rms = 0
+r41_count_change_clickfree                     ok     
+                                                      steady_natural_step = 0.005714535713
+                                                      during_change_step = 0.005018699914
+                                                      before_amp_110 = 0.1723779966
+                                                      before_amp_165 = 0.1536307702
+                                                      after_amp_140 = 0.227620243
+                                                      after_amp_165 = 0.005329135552
+r41_bitexact_harmonics_off                     ok     
+                                                      bitexact_diffs = 0
+r42_chord_recipe_laws                          ok     
+                                                      preset1_nActive = 12
+                                                      preset2_nActive = 12
+                                                      preset3_nActive = 10
+                                                      preset4_nActive = 11
+                                                      preset5_nActive = 11
+                                                      preset6_nActive = 12
+                                                      preset7_nActive = 12
+                                                      preset8_nActive = 12
+                                                      preset9_nActive = 16
+                                                      preset10_nActive = 16
+                                                      preset11_nActive = 12
+                                                      preset12_nActive = 14
+                                                      preset13_nActive = 8
+                                                      total_active_voices = 158
+                                                      harmonic_law_worst_st = 4.236475704e-07
+                                                      subharmonic_law_worst_st = 4.236475704e-07
+                                                      bell_law_worst_st = 4.627143539e-07
+                                                      natural_harm_matches_harm8_worst = 0
+r42_chord_random_determinism                   ok     
+                                                      repeat_seeds = 64
+                                                      repeat_mismatches = 0
+                                                      distinct_sigs = 236
+                                                      min_nActive = 7
+                                                      max_nActive = 16
+                                                      worst_semi = 16
+                                                      voices_beyond_24st = 0
+                                                      reroll_differs = 128
+r42_chord_wide_ratios                          ok     
+                                                      partial_1 = 0.1250086473
+                                                      partial_2 = 0.1250215502
+                                                      partial_3 = 0.1250206286
+                                                      partial_4 = 0.1249555231
+                                                      partial_5 = 0.1250004436
+                                                      partial_6 = 0.1251217508
+                                                      partial_7 = 0.1224518766
+                                                      partial_8 = 0.1250171999
+                                                      partial_9 = 0.1249419075
+                                                      partial_10 = 0.1250187248
+                                                      partial_11 = 0.1249978785
+                                                      partial_12 = 0.1250150632
+                                                      partial_13 = 0.124983828
+                                                      partial_14 = 0.1249979007
+                                                      partial_15 = 0.1250127108
+                                                      partial_16 = 0.1249917166
+                                                      min_partial_amp = 0.1224518766
+                                                      max_between_amp = 0.001856952554
+                                                      partial16_over_between = 65.94238298
+r42_sixteen_voices_engine                      ok     
+                                                      unison16_rms_db = 12.04119983
+                                                      determinism_diffs = 0
+                                                      wall_unison = 0.229891672
+                                                      wall_fifth = 0.2042942466
+                                                      wall_octave = 0.1687731501
+                                                      wall_between = 0.002760647754
+r42_spread_table_sixteen                       ok     
+                                                      voice1_cents = -5.477859322e-11
+                                                      voice2_cents = -5.04872897e-05
+                                                      voice3_cents = 0.0007078730601
+                                                      voice4_cents = -0.001363981649
+                                                      voice5_cents = -0.0003778394193
+                                                      voice6_cents = 0.0001521121348
+                                                      voice7_cents = 0.0005541477001
+                                                      voice8_cents = -0.0002118734444
+                                                      voice9_cents = -0.0006541860576
+                                                      voice10_cents = -0.0001434780384
+                                                      voice11_cents = 0.000364386416
+                                                      voice12_cents = -0.001374706261
+                                                      voice13_cents = -0.001732292708
+                                                      voice14_cents = -0.002554778695
+                                                      voice15_cents = -0.005709949116
+                                                      voice16_cents = 0.0003337466108
+r42_chord_switch_clickfree                     ok     
+                                                      steady_max_step = 0.02740749717
+                                                      switch_max_step = 0.03006791649
+                                                      switch_over_steady = 1.097069036
+r43_dynamics_shepard_law                       ok     
+                                                      w_t025 = 12
+                                                      env_t025 = 0.5
+                                                      w_t05 = 24
+                                                      env_t05 = 1
+                                                      w_t10 = 0
+                                                      env_t10 = 0
+                                                      half_speed_w = 12
+                                                      fall_w_t025 = 36
+                                                      wrap_env_below = 2e-06
+                                                      wrap_env_above = 2e-06
+                                                      domain_violations = 0
+r43_dynamics_drift_law                         ok     
+                                                      rederive_ok = 1
+                                                      bound_violations = 0
+                                                      random_max_abs_cents = 49.55239346
+                                                      targeted_max_cents = 49.99998671
+                                                      distinct_cents_at_t = 1024
+r43_dynamics_pan_law                           ok     
+                                                      v0_L = 1.414214
+                                                      v0_R = 0
+                                                      v15_L = 0
+                                                      v15_R = 1.414214
+                                                      worst_power_dev = 1.994588541e-05
+                                                      worst_libm_dev = 6.972274632e-06
+r43_setVoiceGainChannel                        ok     
+                                                      L_vs_R_db = -12.04119983
+                                                      noop_channel_diffs = 0
+                                                      broadcast_equiv_diffs = 0
+r43_motion_engine_glide                        ok     
+                                                      voice5_rise_st_over_04s = 4.799977433
+                                                      worst_local_outlier = 1.375939906
+                                                      worst_outlier_at_s = 3.29075
+                                                      determinism_diffs = 0
+                                                      output_rms = 0.1860259033
+r43_pan_engine_stereo                          ok     
+                                                      hardL_max_dev = 2.463397446e-07
+                                                      hardR_rms = 0
+                                                      ref_rms = 0.3535533901
+                                                      mid_L_const = 1.306563
+                                                      mid_R_const = 0.541196
+                                                      mid_L_max_dev = 2.978602054e-08
+                                                      mid_R_max_dev = 1.476013661e-08
+                                                      worst_power_dev = 6.214461155e-07
+r43_dynamic_layer_bitexact                     ok     
+                                                      bitexact_diffs = 0
+r44_choir_window_law                           ok     
+                                                      mode1_nActive = 12
+                                                      mode1_tones = 5
+                                                      mode2_nActive = 12
+                                                      mode2_tones = 7
+                                                      mode3_nActive = 10
+                                                      mode3_tones = 5
+                                                      mode4_nActive = 11
+                                                      mode4_tones = 6
+                                                      mode5_nActive = 11
+                                                      mode5_tones = 6
+                                                      mode6_nActive = 12
+                                                      mode6_tones = 7
+                                                      mode7_nActive = 12
+                                                      mode7_tones = 7
+                                                      mode8_nActive = 12
+                                                      mode8_tones = 6
+                                                      mode12_nActive = 14
+                                                      mode12_tones = 10
+                                                      worst_semi_below = -12
+                                                      worst_semi_above = 16
+                                                      powerchord_root_singers = 3
+                                                      powerchord_voices = 12
+                                                      powerchord_tones = 5
+                                                      random_min_nActive = 7
+                                                      random_max_nActive = 16
+                                                      random_full16_fraction = 0.00390625
+                                                      random_worst_below = -12
+                                                      random_worst_above = 16
+                                                      random_grid_violations = 0
+r44_choir_doubling_law                         ok     
+                                                      mode1_triples = 2
+                                                      mode1_doubled = 5
+                                                      mode2_triples = 0
+                                                      mode2_doubled = 5
+                                                      mode3_triples = 0
+                                                      mode3_doubled = 5
+                                                      mode4_triples = 0
+                                                      mode4_doubled = 5
+                                                      mode5_triples = 1
+                                                      mode5_doubled = 4
+                                                      mode6_triples = 0
+                                                      mode6_doubled = 5
+                                                      mode7_triples = 0
+                                                      mode7_doubled = 5
+                                                      mode8_triples = 0
+                                                      mode8_doubled = 6
+                                                      mode12_triples = 0
+                                                      mode12_doubled = 4
+                                                      modes_with_triple_sections = 2
+                                                      random_law_violations = 0
+r44_choir_delay_pan_domains                    ok     
+                                                      pan_equivalence_violations = 0
+r44_shepard_centered_window                    ok     
+                                                      centered_home_minus3_semi = -3
+                                                      centered_home_minus3_env = 0.875
+                                                      r43_window_same_voice_semi = 45
+                                                      r43_window_same_voice_env = 0.125
+                                                      centered_glide_m05_t1 = 9
+                                                      domain_violations = 0
+r44_pan_position_law                           ok     
+                                                      hardL_L = 1.414214
+                                                      hardL_R = 0
+                                                      worst_power_dev = 2.021202429e-05
+r44_choir_engine_delay                         ok     
+                                                      onset_0ms = 7104
+                                                      onset_30ms = 8544
+                                                      onset_delta = 1440
+                                                      root_leader_slot = 4
+                                                      root_d30_slot = 5
+                                                      root_d16_slot = 6
+                                                      root_leader_pan = 0
+                                                      root_d30_pan = -0.7
+                                                      root_d16_pan = 0.7
+r44_choir_engine_stereo                        ok     
+                                                      posL07_max_dev = 2.975628377e-08
+                                                      posL07_gainL = 1.3751326
+                                                      posL07_gainR = 0.3301404
+                                                      choir_LR_diffs = 36000
+                                                      choir_power_ratio = 0.9119736833
+r44_choir_application_bitexact                 ok     
+                                                      spectral_delay0_bitexact_diffs = 0
+                                                      choir_delay_live_diffs = 93563
+                                                      steady_max_step = 0.0232707262
+                                                      switch_max_step = 0.02445372939
+                                                      switch_over_steady = 1.050836539
+r45_cold_start_gate                            ok     
+                                                      cold_window_clicks_gated = 1
+                                                      cold_window_clicks_ungated = 17
+                                                      window_bound_samples = 14768
+                                                      gate_vs_ungated_diffs = 9062
+                                                      last_diff_sample = 10990
+                                                      unity_gate_vs_ungated_diffs = 0
+                                                      midstream_switch_gate_diffs = 0
+                                                      post_window_energy_ratio = 1
+----------------------------------------------------------------------------------------------------
+octavox-native 16.11.0: 172 passed, 0 failed, 172 total
+TOTAL_WALL_MS 295838.6

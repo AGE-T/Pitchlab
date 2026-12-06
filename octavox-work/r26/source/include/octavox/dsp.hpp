@@ -561,6 +561,23 @@ public:
     void setVoices(int n);            ///< 1..max_voices (normalisation ramps)
     void setSpread(bool on);
     void setFeedback(double fb);      ///< clamped to (-1, 1)
+    /// R46 (the stereo link): route this mono engine's DETECTOR to an
+    /// external stream (the stereo reference channel's input) so the
+    /// control law -- pitch estimates, spacing targets, commit timing,
+    /// grain phases -- stays bit-identical across a MultichannelShifter's
+    /// engines even when the channels differ slightly. THE MEASURED LAW
+    /// (r46 probe, 16.10.0): with per-channel detectors a 1-LSB
+    /// inter-channel input difference (the float32 granularity of a
+    /// "dual mono" render) was amplified 25x RMS / 400x peak into a
+    /// continuously wandering inter-channel delay -- the user's "moving
+    /// Haas image from mono material" report; the detector's borderline
+    /// decisions (accept gates, period medians) diverge, the spacing
+    /// commits walk apart, and the dual-tap crossfades run at different
+    /// phases in L vs R. MultichannelShifter::process asserts this
+    /// automatically (mirrors <- channel 0); direct AlignedDelayLine
+    /// users keep the pre-R46 law (own input) unless they opt in.
+    /// nullptr = the engine's own input, bit-exact the pre-R46 law.
+    void setDetectionSource(const float* src);
 
     // -- round-15 P1 parameter surface (see the header contract above) ----
     /// Voice v's ABSOLUTE target ratio (v in [0, max_voices), ratio > 0);

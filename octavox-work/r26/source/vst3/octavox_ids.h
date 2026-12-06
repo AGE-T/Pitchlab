@@ -77,7 +77,7 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.8.0";  // R45: the Cold-Start
+constexpr const char* kPluginVersion = "1.9.0";  // R46: the Stereo Link
 // Architecture II (the dynamic layer) -- the Shepard glide (the 4-octave
 // window + the tent envelope, riding the motor's ratio glide), the seeded
 // per-voice drift (the splitmix64 triangle LFO from the CHORD SEED), and

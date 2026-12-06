@@ -242,6 +242,23 @@ double peak(const float* x, int n) {
     return p;
 }
 
+/// Goertzel amplitude at one frequency (R46: the stereo-link audio-isolation
+/// probe -- the R44 coexistence ear, in-suite).
+double goertzel(const float* x, int n, int sr, double f) {
+    if (n <= 0 || sr <= 0 || !(f > 0.0) || f >= sr * 0.5) return 0.0;
+    const double w = 2.0 * M_PI * f / static_cast<double>(sr);
+    const double cw = 2.0 * std::cos(w);
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+    for (int i = 0; i < n; ++i) {
+        s0 = static_cast<double>(x[i]) + cw * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    const double re = s0 - s1 * std::cos(w);
+    const double im = s1 * std::sin(w);
+    return 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(n);
+}
+
 bool allFinite(const float* x, int n) {
     for (int i = 0; i < n; ++i)
         if (!std::isfinite(x[i])) return false;
@@ -1289,13 +1306,16 @@ void casesUnity(std::vector<CaseResult>& R) {
             double expect = 0.0;
             for (int v = 0; v < 8; ++v)
                 expect += (k - d[v] + 1 >= 0) ? in[k - d[v] + 1] : 0.0f;
-            expect /= 8.0;
-            // the engine output is the float32 rounding of the double mean
+            // R46 (the equal-power voice law): the unison mix scales by
+            // 1/sqrt(8) (the decorrelated-sum doctrine) instead of the
+            // pre-R46 1/8 exact mean.
+            expect /= std::sqrt(8.0);
+            // the engine output is the float32 rounding of the double mix
             const float expected_f = static_cast<float>(expect);
             worst = std::max(worst, std::abs((double)out[k] - (double)expected_f));
         }
-        addValue(c, "max_abs_diff_vs_exact_mean", worst);
-        check(c, worst == 0.0, "8-voice unison mix is not the exact mean");
+        addValue(c, "max_abs_diff_vs_exact_mix", worst);
+        check(c, worst == 0.0, "8-voice unison mix is not the exact equal-power mix");
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
@@ -1386,7 +1406,21 @@ void casesStereo(std::vector<CaseResult>& R) {
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
-    if (harnSelected("stereo_independence")) {  // independence: R output identical whether L is processed or not
+    if (harnSelected("stereo_independence")) {  // R46 RE-PIN (the stereo link): audio isolation + linked control
+        // The pre-R46 law (fully independent per-channel detectors: R's
+        // output bit-identical whether L is processed or not) is SUPERSEDED
+        // by the R46 STEREO LINK (setDetectionSource): the measured pre-R46
+        // defect -- a 1-LSB inter-channel input difference (the float32
+        // granularity of a "dual mono" render) was amplified 25x RMS /
+        // 400x peak into a continuously wandering inter-channel delay (the
+        // user's "moving Haas image from mono material" report; r46 probe
+        // P2). The NEW law: (a) the AUDIO paths stay per-channel (no
+        // cross-leak: L's content never enters R's output and vice versa);
+        // (b) the CONTROL law (detector -> spacing) is LINKED to the
+        // reference channel 0 (both engines' per-voice spacing stay equal
+        // at every block); (c) on bit-identical channels the pair is
+        // bit-identical to a mono engine run (the link is bit-neutral when
+        // the channels agree).
         CaseResult c{"stereo_independence"};
         Config cfg;
         cfg.ratio = semitoneRatio(400.0);
@@ -1395,19 +1429,48 @@ void casesStereo(std::vector<CaseResult>& R) {
         const auto tl = gen::tone(220.0, sr, sr, 0.5);
         const auto tr = gen::tone(330.0, sr, sr, 0.5);
         std::vector<float> Lo(sr, 0.f), Ro(sr, 0.f);
-        const float* in[2] = {tl.data(), tr.data()};
-        float* out[2] = {Lo.data(), Ro.data()};
-        m.process(in, out, 2, sr);
-        // mono run on R alone
+        {  // (a)+(b): L=220 Hz, R=330 Hz
+            const float* in[2] = {tl.data(), tr.data()};
+            float* out[2] = {Lo.data(), Ro.data()};
+            m.process(in, out, 2, sr);
+        }
+        // (a) AUDIO isolation: the R output carries R's own content only --
+        // the 330 Hz line shifted (+400c) is present, the 220 Hz line is
+        // absent (Goertzel probes).
+        const double g330 = meas::goertzel(Ro.data() + sr / 2, sr / 2, sr,
+                                           330.0 * std::pow(2.0, 400.0 / 1200.0));
+        const double g220 = meas::goertzel(Ro.data() + sr / 2, sr / 2, sr,
+                                           220.0 * std::pow(2.0, 400.0 / 1200.0));
+        addValue(c, "R_goertzel_own_line", g330);
+        addValue(c, "R_goertzel_cross_line", g220);
+        check(c, g330 > 8.0 * (g220 + 1e-12),
+              "cross-leak: L's content in R's output");
+        // (b) THE LINK: both engines' voice-0 spacing are EQUAL (the
+        // reference's law governs both channels).
+        const double sL = m.voiceStats(0, 0).spacing;
+        const double sR = m.voiceStats(1, 0).spacing;
+        addValue(c, "spacing_L", sL);
+        addValue(c, "spacing_R", sR);
+        check(c, sL == sR, "spacing laws diverged (link broken)");
+        // (c) DUAL-MONO neutrality: identical channels -> bit-identical to
+        // a mono engine run (the link is bit-neutral when channels agree).
+        MultichannelShifter dm;
+        dm.prepare(cfg, 2);
+        std::vector<float> dLo(sr, 0.f), dRo(sr, 0.f);
+        {
+            const float* in[2] = {tl.data(), tl.data()};
+            float* out[2] = {dLo.data(), dRo.data()};
+            dm.process(in, out, 2, sr);
+        }
         AlignedDelayLine solo;
         solo.prepare(cfg);
-        std::vector<float> Ro2(sr, 0.f);
-        solo.process(tr.data(), Ro2.data(), sr);
-        double worst = 0.0;
+        std::vector<float> solo_o(sr, 0.f);
+        solo.process(tl.data(), solo_o.data(), sr);
+        long diff = 0;
         for (int k = 0; k < sr; ++k)
-            worst = std::max(worst, std::abs((double)Ro[k] - Ro2[k]));
-        addValue(c, "R_diff_vs_solo", worst);
-        check(c, worst == 0.0, "R output depends on L processing");
+            if (dLo[k] != solo_o[k] || dRo[k] != solo_o[k]) ++diff;
+        addValue(c, "dualmono_vs_mono_diff", (double)diff);
+        check(c, diff == 0, "dual-mono pair != mono engine (link not neutral)");
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
@@ -1715,7 +1778,9 @@ void casesR13(std::vector<CaseResult>& R) {
         // Lagrange weight of the tap holding the impulse (independent
         // product formula at the bin-centre effective phase
         // (floor(mu*2048)+0.5)/2048 -- Lagrange6 = "2048 bin-centre
-        // phases"), times the voice-count normalisation 1/nv.
+        // phases"), times the R46 voice-count normalisation 1/sqrt(nv)
+        // (the equal-power law; 1-voice configs are UNCHANGED: 1/sqrt(1)
+        // == 1 exactly).
         double valueShift(int v, int k0, int* posOut) const {
             const double frac = 0.5 + (k0 + 1) * (1.0 - ratio) / grain;
             const double blend = 0.5 - 0.5 * std::cos(M_PI * frac);
@@ -1732,7 +1797,7 @@ void casesR13(std::vector<CaseResult>& R) {
             double w = 1.0;
             for (int j = 0; j < 6; ++j)
                 if (j != pos) w *= (muEff - xs[j]) / (xs[pos] - xs[j]);
-            return blend * w / nv;
+            return blend * w / std::sqrt((double)nv);
         }
     };
 
@@ -1751,8 +1816,9 @@ void casesR13(std::vector<CaseResult>& R) {
     };
 
     // ---- cold start, UNITY: the full stream is the bit-exact parked ----
-    // delayed-copy sum out[k] == float((sum_v in[k-d_park(v)+1])*(1/nv))
-    // (voices summed in order, normalisation 1/nv -- the mix law), the
+    // delayed-copy sum out[k] == float((sum_v in[k-d_park(v)+1])*(1/sqrt(nv)))
+    // (voices summed in order, the R46 equal-power normalisation -- the mix
+    // law; 1-voice configs bit-identical to the pre-R46 law), the
     // first non-zero is exactly at d_park(0)-1 == latencySamples()-1, the
     // output is exactly zero before it, and block sizes 1/64/512 agree.
     auto coldStartUnity = [&](const char* name, int nv) {
@@ -1770,7 +1836,7 @@ void casesR13(std::vector<CaseResult>& R) {
                 const int src = k - law.dPark(v) + 1;
                 acc += (src >= 0) ? (double)in[src] : 0.0;
             }
-            analytic[k] = static_cast<float>(acc * (1.0 / nv));
+            analytic[k] = static_cast<float>(acc * (1.0 / std::sqrt((double)nv)));
         }
         const int k0 = law.dPark(0) - 1;
         check(c, k0 > 0 && k0 < (int)in.size(), "analytic k0 outside buffer");
@@ -1809,10 +1875,16 @@ void casesR13(std::vector<CaseResult>& R) {
         addValue(c, "analytic_k0", k0);
         addValue(c, "measured_first_nonzero", fnzMeas);
         addValue(c, "value_at_k0", valAtK0);
-        addValue(c, "expected_value_at_k0", 1.0 / nv);
+        // R46: 1/sqrt(nv) is not exactly representable in float32 (unlike
+        // the pre-R46 1/nv at power-of-two n) -- the engine's float output
+        // is the float32 rounding of the double normalisation (the same
+        // convention as the mix analytic below).
+        addValue(c, "expected_value_at_k0",
+                 static_cast<double>(static_cast<float>(1.0 / std::sqrt((double)nv))));
         addValue(c, "pre_contact_max_abs", worstPre);
         addValue(c, "fullstream_vs_analytic_max_diff", worstStream);
-        check(c, valAtK0 == 1.0 / nv, "value at k0 != 1/nv (parked copy)");
+        check(c, valAtK0 == static_cast<float>(1.0 / std::sqrt((double)nv)),
+              "value at k0 != 1/sqrt(nv) (parked copy)");
         check(c, worstStream == 0.0,
               "unity impulse stream != parked delayed-copy sum (bit-exact)");
         c.pass = c.note.empty();
@@ -3123,8 +3195,13 @@ void casesR15P1(std::vector<CaseResult>& R) {
             }
             return out;
         };
-        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x46a091e98f2a413aULL,
-                                    0x9502cf8827e8782cULL, 0x6f7a2ce3ca310c25ULL};
+        // R46 (the equal-power voice law + the stereo link): cfg2/cfg3/cfg4
+        // re-pinned (multi-voice outputs carry 1/sqrt(n) instead of 1/n;
+        // cfg4's stereo pair additionally follows the linked control law).
+        // cfg1 (ONE voice) is BIT-IDENTICAL to the pre-R46 record -- the
+        // single-voice law is unchanged by construction (1/sqrt(1) == 1).
+        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x2cea3451ef0d5de9ULL,
+                                    0xbddea3147fec7606ULL, 0xcc32a37aa17ac8e4ULL};
         const char* names[4] = {
             "cfg1_default_unity_lcg_noise_b64_150_512",
             "cfg2_r700c_8v_spread_fb025_sine220",
@@ -3361,7 +3438,7 @@ void casesR15Acc(std::vector<CaseResult>& R) {
             const int w = static_cast<int>(in.size()) - settle;  // 2 s
             const double ro = meas::rms(out.data() + settle, w);
             const double ri = meas::rms(in.data() + settle, w);
-            const double expected = g / cfg.voices;  // header law
+            const double expected = g / std::sqrt((double)cfg.voices);  // the R46 equal-power law
             const double db = 20.0 * std::log10(ro / ri) -
                               20.0 * std::log10(expected);
             char vk[40];
@@ -4144,8 +4221,8 @@ void casesR19(std::vector<CaseResult>& R) {
             }
             return out;
         };
-        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x39c8aa180d6dc4ceULL,
-                                    0xbcc9bbf041033911ULL, 0x38f625fec56dba45ULL};
+        const uint64_t expect[4] = {0x74318b06c182aacbULL, 0x3d6e42c46344936aULL,
+                                    0x7042d2ae4f8cf631ULL, 0x0b1a8c6673160de3ULL};
         const char* names[4] = {
             "cfg1_default_unity_lcg_noise_b64_150_512",
             "cfg2_r700c_8v_spread_fb025_sine220",
@@ -6033,6 +6110,12 @@ static void casesR34(std::vector<CaseResult>& R) {
             while (done < n) {
                 const int k = std::min(pat[pi % 3], n - done);
                 eA.process(inL.data() + done, rLo.data() + done, k);
+                // R46 (the stereo link): the reference model mirrors the
+                // MultichannelShifter's law -- engine B's DETECTOR analyzes
+                // the reference channel's input (channel 0 = inL), its AUDIO
+                // path stays its own channel (inR). The pre-R46 reference
+                // (fully independent detectors) is superseded by the link.
+                eB.setDetectionSource(inL.data() + done);
                 eB.process(inR.data() + done, rRo.data() + done, k);
                 done += k;
                 ++pi;
@@ -6577,6 +6660,10 @@ static void casesR35(std::vector<CaseResult>& R) {
             while (done < n) {
                 const int k = std::min(480, n - done);
                 eA.process(inL.data() + done, rLo.data() + done, k);
+                // R46 (the stereo link): the reference mirrors the
+                // MultichannelShifter's law (engine B's detector on the
+                // reference channel's input; see r34's note).
+                eB.setDetectionSource(inL.data() + done);
                 eB.process(inR.data() + done, rRo.data() + done, k);
                 done += k;
             }
@@ -8727,8 +8814,8 @@ static void casesR42(std::vector<CaseResult>& R) {
             rmsOut = std::sqrt(rmsOut / (n / 2));
             const double db = 20.0 * std::log10((rmsOut + 1e-12) / rmsIn);
             addValue(c, "unison16_rms_db", db);
-            check(c, std::abs(db) < 1.0,
-                  "16 unison voices do not preserve loudness (1/n law broken)");
+            check(c, std::abs(db - 12.0412) < 1.0,
+                  "16 unison voices do not match the sqrt(16) equal-power law");
             // (b) bit-determinism
             std::vector<float> out2(n, 0.0f);
             AlignedDelayLine e2;

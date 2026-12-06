@@ -263,6 +263,29 @@ inline double choirBaseDelaySamples(int voice, double delayMs,
     return d;
 }
 
+/// R46 (the ensemble scatter): the DOUBLER MICRO-DETUNE -- a choir singer
+/// trailing behind the leader (delayMs > 0) carries a small FIXED per-slot
+/// detune in CENTS (the ensemble-scatter real choirs sing with; two
+/// consecutive doublers of one section draw different rows so they
+/// decorrelate from each other too). THE MEASURED REASON (r46 probe P6):
+/// an exactly-pitched doubler sums with its leader into a STATIC comb
+/// (the 0.67..30 ms offsets notch the harmonics; the 3-singer Powerchord
+/// middle section measured L/solo = 0.47 under the pre-R46 laws -- the
+/// R44 "a section is somewhat louder than a solo" law was INVERTED by the
+/// comb). The micro-detune rotates each doubler's phase against its
+/// leader at ~0.5 Hz (a 220 Hz tone at 4 cents) -- the comb notches
+/// smear into a gentle ensemble wash instead of sitting still. The
+/// LEADERS (delayMs == 0) and the whole SPECTRAL family (delayMs == 0
+/// everywhere -- the physical partial series, exactness is their
+/// identity) stay EXACT. The table is FIXED and deterministic (no seed,
+/// no time -- the R42 determinism doctrine). Shared by the processor's
+/// application law AND the tests' hand-driven reference (ONE source).
+inline double doublerDetuneCents(int voice, double delayMs) {
+    if (!(delayMs > 0.0)) return 0.0;
+    static constexpr double kDet[4] = {4.0, -3.0, 5.0, -4.0};
+    return kDet[voice & 3];
+}
+
 //--------------------------------------------------------------------------
 // The live parameter surface (39 plain values; the audio-thread mirror)
 //--------------------------------------------------------------------------

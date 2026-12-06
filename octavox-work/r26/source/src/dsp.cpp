@@ -256,6 +256,26 @@ constexpr double kSpreadSemitones[16] = {0.0,  7.0,  4.0,   12.0, -5.0,  -12.0,
                                         -7.0, -10.0, 16.0, -14.0};
 
 // ---------------------------------------------------------------------------
+// R46: the EQUAL-POWER voice-count law. Pre-R46 the engine normalised
+// 1/nActive (built for the fully-coherent unison worst case); the measured
+// reality of the shipped voices is DECORRELATED summation (the per-voice
+// 32-sample base-delay spread, the choir's 8..40 ms doublers, the different
+// pitches of the spread table and the recipes) -- the 1/nActive law dropped
+// the 8-voice spread chord -9.1 dB and the 12-singer choir -13.7 dB below
+// the solo voice (the user's "drastic volume drop with more voices" report,
+// r46 probe P5/P7). 1/sqrt(n) keeps the DECORRELATED sum's power equal to
+// the solo (N * (A/sqrt(N))^2 = A^2) -- the same equal-power doctrine the
+// R43 pan law already carries (gainL^2+gainR^2 = 2). The coherent worst
+// case is bounded at sqrt(N)*A (16 aligned unison voices = +12.03 dB; the
+// pathological config the r42_sixteen_voices_engine gate constructs --
+// re-pinned to the new law in the R46 suite). Every single-voice output is
+// UNCHANGED (1/sqrt(1) == 1).
+// ---------------------------------------------------------------------------
+inline double voiceNorm(int nActive) {
+    return (nActive >= 1) ? 1.0 / std::sqrt(static_cast<double>(nActive)) : 1.0;
+}
+
+// ---------------------------------------------------------------------------
 // Interpolator tables -- R26: MOVED to src/simd_dispatch.cpp (interp::tables())
 // so the SIMD read kernels read the SAME objects. The construction code was
 // moved VERBATIM (identical values); the engine's readInterp below uses
@@ -912,6 +932,18 @@ struct AlignedDelayLine::Impl {
     // path below runs). Resolved ONCE at prepare() time -- never in
     // process() (the R24 RT-safety contract).
     simd::Read4Fn read4_ = nullptr;
+    // R46 (the stereo link): the DETECTION source override. Non-null ->
+    // the detector consumes THIS stream (the reference channel's input)
+    // instead of the engine's own channel, so the mirror engines' control
+    // law -- estimate -> spacing target -> commits -> grain phase -- is
+    // BIT-IDENTICAL to the reference engine's at every sample (the
+    // measured R46 divergence amplifier: a 1-LSB inter-channel input
+    // difference was amplified 25x RMS / 400x peak into a continuously
+    // wandering inter-channel delay -- the user's "moving Haas image"
+    // report). The AUDIO path (ring, dry ring, feedback) always consumes
+    // the engine's OWN channel. nullptr = the pre-R46 law bit-exactly
+    // (the engine's own input feeds its own detector).
+    const float* det_src_ = nullptr;
 
     // -- ring helpers -------------------------------------------------------
     inline void push(double x) {
@@ -1877,7 +1909,7 @@ void AlignedDelayLine::reset() {
     m.last_spacing_accepted = false;  // R22-P1 diagnostics state
     m.S_target = m.cfg.grain;
     m.fb_state = 0.0;
-    m.norm = 1.0 / active_voices_;
+    m.norm = voiceNorm(active_voices_);
     m.norm_target = m.norm;
     m.det_n = 0;
     m.last_f0 = 0.0;
@@ -1905,7 +1937,7 @@ void AlignedDelayLine::setVoices(int n) {
     if (!impl_) return;
     if (n < 1 || n > impl_->cfg.max_voices) return;
     active_voices_ = n;
-    impl_->norm_target = 1.0 / n;
+    impl_->norm_target = voiceNorm(n);
     // R19-c: activation/deactivation rides the per-voice gain ramps (armed
     // at the next block start); the processing prefix grows immediately so
     // the newly activated voices keep their state warm.
@@ -1934,6 +1966,19 @@ void AlignedDelayLine::setFeedback(double fb) {
     if (!impl_) return;
     impl_->cfg.feedback = std::min(0.999999, std::max(-0.999999, fb));
     cfg_.feedback = impl_->cfg.feedback;
+}
+
+void AlignedDelayLine::setDetectionSource(const float* src) {
+    // R46 (the stereo link): route this engine's DETECTOR to an external
+    // stream (the reference channel's input) -- see Impl::det_src_. The
+    // audio path is untouched (the engine's own channel keeps feeding the
+    // ring/dry/feedback). Callers re-assert the pointer EVERY process()
+    // window (MultichannelShifter::process does; a stale pointer would be
+    // a caller bug, the same lifetime contract as the process() buffers
+    // themselves). nullptr restores the engine's own input (the pre-R46
+    // law, bit-exact).
+    if (!impl_) return;
+    impl_->det_src_ = src;
 }
 
 // -- round-15 P1 parameter surface -------------------------------------------
@@ -2022,7 +2067,17 @@ void AlignedDelayLine::process(const float* in, float* out, int n) {
         // This is defensive validation at the engine boundary, NOT a
         // concealment of an internal defect (there is none: the engine's
         // own arithmetic stays finite for finite input).
-        const float inK = std::isfinite(in[k]) ? in[k] : 0.0f;
+        //
+        // R46 (the stereo link): the guard runs on BOTH streams -- the
+        // engine's own channel (audioK: the ring/dry/feedback path) and
+        // the detection source (detK: the detector's stream, the
+        // reference channel's input when linked). det_src_ == nullptr
+        // (mono, the reference engine itself, or a pre-R46 caller) folds
+        // detK onto audioK -- the exact pre-R46 value path, bit-exact.
+        const float audioK = std::isfinite(in[k]) ? in[k] : 0.0f;
+        const float detK =
+            m.det_src_ ? (std::isfinite(m.det_src_[k]) ? m.det_src_[k] : 0.0f)
+                       : audioK;
         // Control rate, stream-aligned: accumulate the RAW input (pre-feedback,
         // as the Python pushes xb = x) and fire push+estimate when the interval
         // boundary is crossed. The estimate applies from the boundary sample
@@ -2034,7 +2089,8 @@ void AlignedDelayLine::process(const float* in, float* out, int n) {
         // R19-a: the decimated detector consumes the SAME pending block at
         // the SAME stream positions (identical control cadence); only the
         // estimate values differ (low-passed window, coarser lag grid).
-        m.det_pending[m.det_n++] = inK;
+        // R46: the pending block carries detK (the linked stream).
+        m.det_pending[m.det_n++] = detK;
         if (m.det_n >= interval) {
             if (m.decimated)
                 m.det.pushDecimated(m.det_pending.data(), m.det_n);
@@ -2069,12 +2125,12 @@ void AlignedDelayLine::process(const float* in, float* out, int n) {
         {
             OCTAVOX_PROF(iotim, stageprof::kIoInput);
             const double xin =
-                static_cast<double>(inK) + (fb_on ? fb * m.fb_state : 0.0);
+                static_cast<double>(audioK) + (fb_on ? fb * m.fb_state : 0.0);
             m.push(xin);
             // Raw input (never feedback) into the dry ring -- the dry tap is the
             // latency-aligned bit-exact copy; at wet == 1 && !bypass it is never
             // read (the legacy path below).
-            m.pushDry(static_cast<double>(inK));
+            m.pushDry(static_cast<double>(audioK));
         }
 
         double acc = 0.0;
@@ -2428,9 +2484,31 @@ void MultichannelShifter::process(const float* const* in, float* const* out,
             1.0 - mimpl_->engines[0]->lastEstimateCmndfMin();
         mimpl_->lowend.setPitchSource(f0, conf);
     }
+    // R46 (the stereo link): the mirror engines (channels 1..N-1) analyze
+    // the REFERENCE channel's input (channel 0) with their detectors, so
+    // the whole control law -- estimates, spacing targets, commit timing,
+    // grain phases -- is bit-identical across engines. The reference
+    // engine keeps its own input (nullptr = the engine's own channel, the
+    // pre-R46 law bit-exactly). BIT-NEUTRALITY: on bit-identical channels
+    // (true dual-mono) the mirrors analyze the same stream they always
+    // did -- every decision, commit and sample is unchanged (gated by the
+    // r46 suite); on differing stereo content the mirrors now follow the
+    // reference's pitch law (the measured fix: the 1-LSB divergence
+    // amplifier collapses). The AUDIO paths stay per-channel (rings,
+    // feedback, dry -- only the DETECTION stream is linked). This is the
+    // mature-project law (signalsmith-stretch: one shared energy/silence
+    // decision summed over all channels; SoundTouch: one WSOLA seek
+    // offset for the whole interleaved frame) applied to our
+    // independent-mono-engine architecture.
+    for (int c = 0; c < channels; ++c) {
+        mimpl_->engines[c]->setDetectionSource(c == 0 ? nullptr : in[0]);
+    }
     for (int c = 0; c < channels; ++c) {
         mimpl_->engines[c]->process(in[c], out[c], n);
     }
+    // (The R46 stereo link is asserted at the TOP of this function, before
+    // the engine loop: the mirrors' detection source is the reference
+    // channel's input for THIS call's window.)
     // R35: the low-end stage BEFORE the R34 width stage (the generated
     // layers are mono-centered and ride the width stage's exact mid path;
     // see low_end.hpp). No-op at the defaults (bit-neutral; the stage
@@ -2523,6 +2601,24 @@ double AlignedDelayLine::trackedHz() const {
 // identity semitone 0). The four r15 legacy reference hashes hold (the
 // legacy config pins the pre-R45 cold-start law); the two r19-default
 // shifted-config hashes were re-pinned (the documented cause).
-const char* versionString() { return "octavox-native 16.10.0"; }
+//
+// R46 (16.11.0, the Stereo Link + the Equal-Power Voice Law): (1) the
+// STEREO LINK -- MultichannelShifter::process routes the mirror engines'
+// DETECTORS to the reference channel's input (setDetectionSource), so the
+// control law (estimates, spacing targets, commit timing, grain phases)
+// is bit-identical across engines; the measured pre-R46 defect: a 1-LSB
+// inter-channel input difference was amplified 25x RMS / 400x peak into a
+// continuously wandering inter-channel delay (the user's "moving Haas
+// image from mono/dual-mono material" report). Bit-neutral on
+// bit-identical channels; mono engines unchanged (nullptr source). (2)
+// The EQUAL-POWER VOICE LAW -- the voice-count normalisation changes from
+// 1/nActive to 1/sqrt(nActive) (the measured pre-R46 defect: the
+// decorrelated voice stacks dropped -9..-17 dB below the solo voice --
+// the user's "drastic volume drop with more voices" report; the new law
+// keeps the decorrelated sum's power equal to the solo, the coherent
+// unison worst case bounded at sqrt(N)). Every single-voice output is
+// UNCHANGED (1/sqrt(1) == 1); the multi-voice outputs are LOUDER by the
+// documented law (re-pinned gates in the r46 suite).
+const char* versionString() { return "octavox-native 16.11.0"; }
 
 }  // namespace octavox

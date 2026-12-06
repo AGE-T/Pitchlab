@@ -1,0 +1,33 @@
+P1 {"leg":"unity_1v","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_1v","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_8v_spread","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P1 {"leg":"shift_16v_spread","diffCount":0,"maxDiff":0.000e+00,"rmsDiff":0.000e+00}
+P2 {"leg":"perturbed_R","rmsDiff":4.966637e-07,"maxDiff":7.975847e-06,"windows":[3.5619e-07,4.1170e-07,5.8147e-07,7.8871e-09,4.9730e-07,9.1245e-07]}
+P2 {"leg":"both_perturbed","rmsDiff":0.000000e+00,"maxDiff":0.000000e+00}
+P2 {"leg":"perturbed_R_8v","rmsDiff":1.530762e-07,"maxDiff":2.026558e-06}
+P3 {"nActive":12,"rmsL":0.029035,"rmsR":0.032053,"rmsDiff":0.020123,"maxDiff":0.094288,"winBalanceSpread":0.0492}
+P4 {"drift":0.18,"rmsL":0.029688,"rmsR":0.029352,"rmsDiff":0.011893,"winBalanceSpread":0.0057,"windows":[0.0017,0.0067,0.0057,0.0092,0.0038,0.0073]}
+P5 {"spread":1,"voices":1,"rms":0.139464,"peak":0.290776}
+P5 {"spread":1,"voices":2,"rms":0.095134,"peak":0.286142}
+P5 {"spread":1,"voices":4,"rms":0.068598,"peak":0.262997}
+P5 {"spread":1,"voices":8,"rms":0.048770,"peak":0.217940}
+P5 {"spread":1,"voices":16,"rms":0.034098,"peak":0.185460}
+P5 {"spread":0,"voices":1,"rms":0.139464,"peak":0.290776}
+P5 {"spread":0,"voices":2,"rms":0.118008,"peak":0.224066}
+P5 {"spread":0,"voices":4,"rms":0.069355,"peak":0.133332}
+P5 {"spread":0,"voices":8,"rms":0.020201,"peak":0.043859}
+P5 {"spread":0,"voices":16,"rms":0.016215,"peak":0.031149}
+P6 {"soloRms":0.139464,"secRmsL":0.065135,"secRmsR":0.070204,"secRmsDiff":0.016674,"ratioL":0.4670,"ratioR":0.5034,"ratioTotal":0.4856}
+P7 {"mode":1,"name":"Powerchord Wall","nActive":12,"rms":0.030581,"ref":0.148642,"ratio":0.2057,"ratio_db":-13.73}
+P7 {"mode":2,"name":"Cathedrals","nActive":12,"rms":0.028776,"ref":0.148642,"ratio":0.1936,"ratio_db":-14.26}
+P7 {"mode":3,"name":"Suspended","nActive":10,"rms":0.033613,"ref":0.148642,"ratio":0.2261,"ratio_db":-12.91}
+P7 {"mode":4,"name":"Maj9","nActive":11,"rms":0.034825,"ref":0.148642,"ratio":0.2343,"ratio_db":-12.61}
+P7 {"mode":5,"name":"Quartal","nActive":11,"rms":0.030604,"ref":0.148642,"ratio":0.2059,"ratio_db":-13.73}
+P7 {"mode":6,"name":"Polychord","nActive":12,"rms":0.029512,"ref":0.148642,"ratio":0.1985,"ratio_db":-14.04}
+P7 {"mode":7,"name":"Altered","nActive":12,"rms":0.027676,"ref":0.148642,"ratio":0.1862,"ratio_db":-14.60}
+P7 {"mode":8,"name":"Cluster","nActive":12,"rms":0.024510,"ref":0.148642,"ratio":0.1649,"ratio_db":-15.66}
+P7 {"mode":12,"name":"Chord Cloud","nActive":14,"rms":0.026609,"ref":0.148642,"ratio":0.1790,"ratio_db":-14.94}
+P7 {"mode":9,"name":"Harmonic Series","nActive":16,"rms":0.011805,"ref":0.148642,"ratio":0.0794,"ratio_db":-22.00}
+P7 {"mode":10,"name":"Subharmonic","nActive":16,"rms":0.016062,"ref":0.148642,"ratio":0.1081,"ratio_db":-19.33}
+P7 {"mode":11,"name":"Bell Cloud","nActive":12,"rms":0.019632,"ref":0.148642,"ratio":0.1321,"ratio_db":-17.58}
+P7 {"mode":13,"name":"Natural Harmonic","nActive":8,"rms":0.023316,"ref":0.148642,"ratio":0.1569,"ratio_db":-16.09}

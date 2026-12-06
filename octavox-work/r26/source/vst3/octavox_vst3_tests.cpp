@@ -3276,10 +3276,12 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     proves blobs never carried the class identity).
     //     R44: 1.7.0 (the Choir Voicing). R45: 1.8.0 (the Cold-Start Gate
     //     + the PRESET strip; 55-param surface unchanged, 16.10.0 core).
+    //     R46: 1.9.0 (the Stereo Link + the Equal-Power Voice Law; 55-param
+    //     surface unchanged, 16.11.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.8.0") == 0,
-              "the plugin version must be 1.8.0 (the R45 Cold-Start Gate "
-              "round; 55-param surface, 16.10.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.9.0") == 0,
+              "the plugin version must be 1.9.0 (the R46 Stereo Link "
+              "round; 55-param surface, 16.11.0 core)");
     }
 }
 
@@ -3502,16 +3504,25 @@ static void caseChordApplyLaw(CaseResult& c) {
         // voice 0 of the R44 choir: the BASS leader (semi -12 -> ratio
         // 0.5; the R42 table's unison row retired -- the choir's deep
         // section, cell id 8 = the voice's current gliding ratio; the
-        // glide has settled over the 1 s render)
+        // glide has settled over the 1 s render). R46: voice 0 is a
+        // LEADER (delayMs 0) -> NO doubler detune (the exact recipe row).
         check(c, std::fabs(frame[octavox::kTelFreqRatio] - 0.5) < 1e-9,
               "the choir's voice 0 must be the -12 st bass leader");
-        // voice 5: the middle-root section's 30 ms left doubler (semi 0
-        // -> ratio 1.0 -- the user's own example row)
+        // voice 5: the middle-root section's 30 ms left doubler (semi 0,
+        // the user's own example row). R46 (the ensemble scatter): a
+        // DOUBLER (delayMs 30 > 0) carries its fixed micro-detune --
+        // slot 5 draws the table row 5&3 = 1 -> +4 cents: the ratio is
+        // the recipe's own times 2^(4/1200).
         check(c, p->getVoiceFrame(5, frame) == kResultOk,
               "getVoiceFrame(5) failed");
         addValue(c, "wall_voice5_ratio", frame[octavox::kTelFreqRatio]);
-        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 1.0) < 1e-9,
-              "the choir's voice 5 must be the middle root (the recipe's row)");
+        check(c,
+              std::fabs(frame[octavox::kTelFreqRatio] -
+                        std::pow(2.0,
+                                 vw::doublerDetuneCents(5, 30.0) / 1200.0)) <
+                  1e-9,
+              "the choir's voice 5 must be the detuned middle root (the "
+              "R46 ensemble scatter on the recipe's row)");
         // the count: the last telemetry poll carried the chord's 12
         // voices (the frames answer; the manual 3-voice state is
         // overridden)
@@ -3614,28 +3625,34 @@ static void caseChordChoirApplyLaw(CaseResult& c) {
 
     // THE LAW: mode 2 (Cathedrals -- a choir recipe with LIVE singer
     // lateness: the doublers trail 18..30 ms) on a fresh mono processor
-    // vs the hand-driven core with the exact R44 application shape:
-    //   16x setVoiceRatio(v, 2^(semi/12))
+    // vs the hand-driven core with the exact R44+R46 application shape:
+    //   16x setVoiceRatio(v, 2^((semi + doublerDetuneCents(v, delayMs)/100)/12))
     //   16x setVoiceGain(v, gain)               (pan 0: the broadcast path)
     //   16x setVoiceBaseDelay(v, choirBaseDelaySamples(v, delayMs, ...))
     //   setVoices(nActive)
-    // -> bit-identical audio. Plus: the choir's COUNT law (the telemetry
-    // poll runs at the recipe's 12 singers, not the manual surface's 1)
-    // and the DETERMINISM law (the same render twice, bit-identical).
+    // -> bit-identical audio (the R46 doubler micro-detune rides the SAME
+    // one-bit-exact ratio path -- the shared law helper). Plus: the
+    // choir's COUNT law (the telemetry poll runs at the recipe's 12
+    // singers, not the manual surface's 1) and the DETERMINISM law (the
+    // same render twice, bit-identical).
     const int N = 48000;
     std::vector<float> in(N);
     for (int i = 0; i < N; ++i)
         in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
                         0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
     const auto rec = octavox::chord::chordRecipe(2, 0);  // Cathedrals
-    // the hand-driven reference: the documented R44 law, verbatim
+    // the hand-driven reference: the documented R44+R46 law, verbatim
     std::vector<float> ref(N, 0.0f);
     {
         octavox::MultichannelShifter e;
         const octavox::Config cfg = vw::defaultConfig();
         check(c, e.prepare(cfg, 1), "reference prepare failed");
         for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
-            e.setVoiceRatio(v, std::pow(2.0, rec.semi[v] / 12.0));
+            e.setVoiceRatio(
+                v, std::pow(2.0,
+                            (rec.semi[v] +
+                             vw::doublerDetuneCents(v, rec.delayMs[v]) / 100.0) /
+                                12.0));
         for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
             e.setVoiceGain(v, rec.gain[v]);
         for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
