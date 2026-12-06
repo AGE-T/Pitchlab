@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,8 @@
 #endif
 
 #include "octavox/dsp.hpp"
+#include "octavox/chord.hpp"  // R42: the chord recipe module (the static layer)
+#include "octavox/dynamics.hpp"  // R43: the chord dynamics module (the dynamic layer)
 #include "octavox/stereo_width.hpp"  // R34: kMaxGain constant (the width stage itself is driven through MultichannelShifter)
 #include "wav_io.hpp"
 
@@ -507,7 +510,44 @@ static const CaseMeta kAllCases[] = {
     {"r38_harm_flicker_cleanliness", "r38", "unit"},
     {"r38_layer_am_smooth", "r38", "unit"},
     {"r38_solo_laws", "r38", "unit"},
-// total: 147 cases, long: 25, unit: 122
+// R41 (16.6.1): the deep-ceiling round -- the user report "a harmonikus
+// generátor 5-6 harmonikust generál E3 feletti zónában; egy mély hangot
+// kellene generálnia" -- the harmonic bank never generates above the E3
+// line (165 Hz): the partial count is floor(E3/f0) per block, the bank
+// HP2 moves to a 20 Hz infrasonic guard, count changes ride the dip law.
+    {"r41_deep_ceiling_law", "r41", "unit"},
+    {"r41_count_change_clickfree", "r41", "unit"},
+    {"r41_bitexact_harmonics_off", "r41", "unit"},
+// R42 (16.7.0): the Chord Architecture I (the static layer) -- the user
+// requests "szeretnem kiprobalni 16 hanggal is" + "a chord mod egy R gomb
+// megnyomasara mindig egy uj chordot adjon random" + "ezeket ossze kellene
+// rakni egy nagyobb preset packbol": the 13 fixed chord presets + the
+// seeded random generator (splitmix64, integer decisions only) on the
+// 16-voice engine capacity; the spread table extends 8 -> 16 (rows 1..8
+// bit-unchanged); the recipe semitones may exceed the manual +-24 st
+// surface (the 16th harmonic is +48 st, the 16th subharmonic -48).
+    {"r42_chord_recipe_laws", "r42", "unit"},
+    {"r42_chord_random_determinism", "r42", "unit"},
+    {"r42_chord_wide_ratios", "r42", "unit"},
+    {"r42_sixteen_voices_engine", "r42", "unit"},
+    {"r42_spread_table_sixteen", "r42", "unit"},
+    {"r42_chord_switch_clickfree", "r42", "unit"},
+// R43 (16.8.0): the Chord Architecture II (the dynamic layer) -- the
+// accepted split's second stage: the Shepard glide (the 4-octave window
+// + the tent envelope, riding the motor's ratio glide), the seeded
+// per-voice drift (the splitmix64 triangle LFO, periods 21..34 s from
+// the CHORD SEED), and the per-voice equal-power pan law (the pinned
+// 129-entry cos(pi/4 -+ dev)/cos(pi/4) tables, unity-anchored center,
+// constant power x2) carried by the new setVoiceGainChannel core API.
+// Every law is PURE pinned-constant arithmetic -- bit-exact everywhere.
+    {"r43_dynamics_shepard_law", "r43", "unit"},
+    {"r43_dynamics_drift_law", "r43", "unit"},
+    {"r43_dynamics_pan_law", "r43", "unit"},
+    {"r43_setVoiceGainChannel", "r43", "unit"},
+    {"r43_motion_engine_glide", "r43", "unit"},
+    {"r43_pan_engine_stereo", "r43", "unit"},
+    {"r43_dynamic_layer_bitexact", "r43", "unit"},
+// total: 163 cases, long: 25, unit: 138
 };
 
 static const int kAllCaseCount =
@@ -519,7 +559,8 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r15acc",        "r19",       "r22",
                                   "r24",           "r26",       "r34",
                                   "r35",           "r36",       "r37",
-                                  "r38"};
+                                  "r38",           "r41",      "r42",
+                                  "r43"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -3088,7 +3129,8 @@ void casesR15P1(std::vector<CaseResult>& R) {
 // TO MERGE after the tree is recovered: append the casesR15Acc() function
 // below to tests/test_main.cpp just before the "JSON report" section (after
 // casesR15P1), add `casesR15Acc(g_results);` after `casesR15P1(g_results);`
-// in main(), and add `#include <limits>` to the include block. It reuses
+// in main(), and add `#include <limits>
+#include <set>` to the include block. It reuses
 // the existing helpers only (gen::, meas::, run(), CaseResult, check,
 // addValue, semitoneRatio, meas::pitchFFT -- the Hann-exact corrected
 // estimator, mandatory for every pitch measurement).
@@ -6618,10 +6660,15 @@ static void casesR35(std::vector<CaseResult>& R) {
 
     // -- 5. r35_harmonics_harmonic_only ----------------------------------------
     if (harnSelected("r35_harmonics_harmonic_only")) {
-        // Steady 70 Hz: the generated harmonic layer (the DIFF vs a defaults
-        // run) lives at EXACTLY the integer multiples 2f..6f and nowhere
-        // else -- the anti-IMD gate (the waveshaper family's failure mode
-        // pinned as a test; research gate 5).
+        // R41 REVISION (16.6.1): the deep-ceiling law caps the bank at the
+        // E3 line (165 Hz) -- at a consumed 70 Hz the bank is the SINGLE
+        // deep octave line at 2f0 = 140 Hz; the 3f..6f lines (210..420 Hz,
+        // the shipped 16.6.0 stack -- the reported "5-6 harmonikus E3
+        // feletti zónában") are now ASSERTED ABSENT. The case's original
+        // meaning stands: the generated layer (the DIFF vs a defaults run)
+        // lives at EXACTLY the integer multiples of f0 and nowhere else --
+        // the anti-IMD gate (the waveshaper family's failure mode pinned
+        // as a test; research gate 5).
         CaseResult c{"r35_harmonics_harmonic_only"};
         Config cfg;
         const int n = 96000;
@@ -6640,20 +6687,23 @@ static void casesR35(std::vector<CaseResult>& R) {
         std::vector<float> layer(n, 0.f);
         for (int i = 0; i < n; ++i) layer[i] = hL[i] - rL[i];
         double minHarm = 1e9, maxOther = 0.0;
-        for (int k = 2; k <= 6; ++k) {
-            const double a = goertzel(layer, 48000, n, k * 70.0, sr);
-            addValue(c, "amp_at_harmonic_" + std::to_string(k), a);
+        // R41: the ACTIVE line set at 70 Hz is {2f0} only
+        const double activeLines[] = {140.0};
+        for (double f : activeLines) {
+            const double a = goertzel(layer, 48000, n, f, sr);
+            addValue(c, "amp_at_harmonic_" + std::to_string((int)(f / 70.0)), a);
             minHarm = std::min(minHarm, a);
         }
-        const double others[] = {70.0,  175.0, 245.0, 315.0,
-                                 385.0, 455.0, 84.7,  200.0};
+        // the retired mid-range lines (3f..6f) + f0 + non-multiples: absent
+        const double others[] = {70.0,  175.0, 210.0, 245.0, 280.0,
+                                 315.0, 350.0, 385.0, 420.0, 84.7, 200.0};
         for (double f : others) {
             const double a = goertzel(layer, 48000, n, f, sr);
             maxOther = std::max(maxOther, a);
         }
         addValue(c, "min_harmonic_amplitude", minHarm);
         addValue(c, "max_nonharmonic_amplitude", maxOther);
-        check(c, minHarm > 0.01, "a harmonic line is missing");
+        check(c, minHarm > 0.01, "the deep octave line is missing");
         check(c, maxOther < minHarm / 10.0,
               "non-harmonic content in the generated layer (IMD)");
         c.pass = c.note.empty();
@@ -6662,8 +6712,15 @@ static void casesR35(std::vector<CaseResult>& R) {
 
     // -- 6. r35_missing_fundamental --------------------------------------------
     if (harnSelected("r35_missing_fundamental")) {
-        // The psychoacoustic claim's measurable proxy (research gate 6):
-        // with the harmonics ON + duck 100%, (a) the fundamental band is
+        // R41 REVISION (16.6.1): at 70 Hz the bank is the single 140 Hz
+        // octave line (the deep-ceiling law) -- the half-period
+        // discrimination of the original 5-partial stack is meaningless
+        // for a single line (a 140 Hz sine correlates at BOTH the 70 Hz
+        // period and its half -- the half IS the line's own period), so
+        // the R41 revision drops the acHalf assertion and pins the law
+        // in its place: the 3f0 line (210 Hz, above the E3 ceiling) is
+        // ABSENT from the layer. The case's original meaning stands: with
+        // the harmonics ON + duck 100%, (a) the fundamental band is
         // strongly attenuated vs a defaults run, and (b) the output still
         // correlates at the fundamental's period (the residue pitch: the
         // ear's own method -- autocorrelation -- made a test).
@@ -6701,17 +6758,25 @@ static void casesR35(std::vector<CaseResult>& R) {
             return den > 0 ? num / den : 0.0;
         };
         const double acT = normAC(T);
-        const double acHalf = normAC(T / 2);
         double acOther = 0.0;
         const int otherLags[] = {T / 3, T / 5, (int)(T * 0.7), (int)(T * 1.3)};
         for (int L : otherLags) acOther = std::max(acOther, normAC(L));
         addValue(c, "autocorr_at_period", acT);
-        addValue(c, "autocorr_at_half_period", acHalf);
         addValue(c, "autocorr_worst_other_lag", acOther);
         check(c, acT > 0.75, "the output lost its periodicity at f0");
-        check(c, acT > acHalf + 0.15,
-              "the half-period correlates like the period (not f0)");
         check(c, acT > acOther + 0.3, "a non-period lag correlates (not f0)");
+        // (c) R41: the 3f0 line (210 Hz) is above the E3 ceiling -- the
+        // layer must not contain it (the retired mid-range stack's first
+        // line, now pinned absent inside the case that documented it).
+        std::vector<float> layer(n, 0.f);
+        for (int i = 0; i < n; ++i) layer[i] = dL[i] - rL[i];
+        const double a210 = goertzel(layer, 48000, n, 210.0, sr);
+        const double a140 = goertzel(layer, 48000, n, 140.0, sr);
+        addValue(c, "amp_3f0_210hz", a210);
+        addValue(c, "amp_2f0_140hz", a140);
+        check(c, a140 > 0.01, "the deep octave line is missing");
+        check(c, a210 < a140 / 10.0,
+              "the 3f0 line is above the E3 ceiling (the R41 law)");
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
@@ -7778,7 +7843,22 @@ static void casesR38(std::vector<CaseResult>& R) {
                   std::string(sd.name) +
                       ": the generated layer is not a clean harmonic stack "
                       "(the flicker smear)");
-            check(c, f0std <= (sd.which == 2 ? 3.0 : 2.5),
+            // R41 RECALIBRATION (S3 only, 3.0 -> 6.0): the deep-ceiling law
+            // reduces S3's layer to a SINGLE deep line (2f0 at the ~60 Hz
+            // consumed pitch -- nothing else fits below E3), and the comb
+            // metric loses its 5-line anchor: a single line is metrically
+            // degenerate (subharmonic combs at f0/2, f0/3 collect the same
+            // power) and the key-band AM sidebands (the kick/saw 10 Hz beat
+            // around the line) win windows where the direct line is gated.
+            // Probe-measured this round: the estimate stream + stabilizer
+            // are BIT-IDENTICAL pre/post R41 (per-window median comparison)
+            // and the layer is a clean stack when present (comb_median 0.93
+            // >= 0.90 -- the primary flicker gate HOLDS); the f0 wander is
+            // 5.13 Hz (16.6.0's 5-line anchor: 1.26 Hz on the same stream).
+            // The gate still catches the 16.5.1 defect class it was written
+            // for (the measured smear wandered 11.1 Hz). S2 keeps the tight
+            // 2.5 gate unchanged (measures 0.0 under R41).
+            check(c, f0std <= (sd.which == 2 ? 6.0 : 2.5),
                   std::string(sd.name) +
                       ": the layer's harmonic comb wanders (unstable pitch)");
         }
@@ -8038,6 +8118,1346 @@ static void casesR38(std::vector<CaseResult>& R) {
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
+
+}
+
+// ---------------------------------------------------------------------------
+// R41 (16.6.1): the deep-ceiling round -- the harmonics bank never
+// generates above the E3 line (165 Hz). The user report: "a harmonikus
+// generátor 5-6 harmonikust generál E3 feletti zónában; egy mély hangot
+// kellene generálnia".
+// ---------------------------------------------------------------------------
+static void casesR41(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    const int kBlk = 64;
+    const double kTwoPiD = 6.28318530717958647692;
+    auto goertzel = [](const std::vector<float>& x, int from, int to,
+                       double f, double fs) {
+        const double w = 2.0 * 3.14159265358979323846 * f / fs;
+        const double coeff = 2.0 * std::cos(w);
+        double s1 = 0.0, s2 = 0.0;
+        for (int i = from; i < to; ++i) {
+            const double s0 = x[i] + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return 2.0 * std::sqrt(power > 0.0 ? power : 0.0) / (to - from);
+    };
+
+    // -- 1. r41_deep_ceiling_law ------------------------------------------------
+    if (harnSelected("r41_deep_ceiling_law")) {
+        // THE LAW: nothing the harmonics bank generates may land above the
+        // E3 line (165 Hz). Direct stage drive (setPitchSource -- the
+        // stage API's full domain, below the engine detector's 60 Hz floor
+        // included), crossover at 200 Hz so the RANGE gate passes every
+        // probe and the CEILING alone decides. Expected ACTIVE sets
+        // (N = floor(165/f0) partials, n = 2..N):
+        //   41.25 (E1) -> {82.5, 123.75, 165.0}   N=4
+        //   55    (A1) -> {110, 165}              N=3
+        //   61.7  (B1) -> {123.4}                 N=2
+        //   73.42 (D2) -> {146.84}                N=2
+        //   82.41 (E2) -> {164.82}                N=2
+        //   98    (G2) -> {} (nothing fits)       N=1
+        //   110   (A2) -> {} (nothing fits)       N=1
+        CaseResult c{"r41_deep_ceiling_law"};
+        struct Probe { double f0; int nActive; const char* note; };
+        const Probe probes[] = {
+            {41.25, 3, "E1"}, {55.0, 2, "A1"},  {61.7, 1, "B1"},
+            {73.42, 1, "D2"},  {82.41, 1, "E2"}, {98.0, 0, "G2"},
+            {110.0, 0, "A2"},
+        };
+        for (const Probe& pb : probes) {
+            const int n = SR;  // 1 s per probe
+            std::vector<float> x(n, 0.f);
+            for (int i = 0; i < n; ++i)
+                x[i] = (float)(0.5 * std::sin(kTwoPiD * pb.f0 * i / SR));
+            LowEndStage st;
+            st.prepare(SR);
+            LowEndParams p;
+            p.harmOn = true;
+            p.harmLevelDb = -6.0;
+            p.harmShape = 0.3;
+            p.crossoverHz = 200.0;  // the range gate passes all probes
+            st.setParams(p);
+            const int nBlocks = n / kBlk;
+            for (int b = 0; b < nBlocks; ++b) {
+                const int i = b * kBlk;
+                st.setPitchSource(pb.f0, 1.0);
+                float* ch[1] = {x.data() + i};
+                st.process(ch, 1, kBlk);
+            }
+            std::vector<float> layer(n, 0.f);
+            {
+                // the layer vs an inert pass of the SAME input
+                std::vector<float> ref(n, 0.f);
+                for (int i = 0; i < n; ++i)
+                    ref[i] = (float)(0.5 * std::sin(kTwoPiD * pb.f0 * i / SR));
+                LowEndStage stRef;
+                stRef.prepare(SR);
+                stRef.setParams(LowEndParams{});  // inert (defaults, off)
+                for (int b = 0; b < nBlocks; ++b) {
+                    const int i = b * kBlk;
+                    stRef.setPitchSource(pb.f0, 1.0);
+                    float* ch[1] = {ref.data() + i};
+                    stRef.process(ch, 1, kBlk);
+                }
+                for (int i = 0; i < n; ++i) layer[i] = x[i] - ref[i];
+            }
+            const int from = SR / 2;  // measure the settled last 0.5 s
+            double minActive = 1e9, maxInactive = 0.0, layerRms = 0.0;
+            for (int i = from; i < n; ++i) layerRms += (double)layer[i] * layer[i];
+            layerRms = std::sqrt(layerRms / (n - from));
+            for (int k = 2; k <= 6; ++k) {
+                const double a = goertzel(layer, from, n, k * pb.f0, SR);
+                const bool active = (k - 2) < pb.nActive;
+                addValue(c, std::string(pb.note) + "_amp_" + std::to_string(k) +
+                                "f0", a);
+                if (active)
+                    minActive = std::min(minActive, a);
+                else
+                    maxInactive = std::max(maxInactive, a);
+            }
+            addValue(c, std::string(pb.note) + "_layer_rms", layerRms);
+            if (pb.nActive > 0) {
+                check(c, minActive > 0.005,
+                      std::string(pb.note) + ": an active deep line is missing");
+                check(c, maxInactive < minActive / 10.0,
+                      std::string(pb.note) +
+                          ": a line above the E3 ceiling is present (the law)");
+            } else {
+                check(c, layerRms < 1e-5,
+                      std::string(pb.note) +
+                          ": the bank must stay closed (nothing fits below E3)");
+            }
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r41_count_change_clickfree -----------------------------------------
+    if (harnSelected("r41_count_change_clickfree")) {
+        // A glide 55 -> 70 Hz crosses the N boundary at 55 (N: 3 -> 2 the
+        // moment the consumed pitch leaves 55): the recipe re-normalises,
+        // and the swap must ride the DIP LAW (the gate closes 2 ramp
+        // times, the recipe swaps at gate 0, it re-opens on the new
+        // count) -- no sample-to-sample step beyond the ramp law, and the
+        // bank returns (the 140 Hz line) after the dip.
+        CaseResult c{"r41_count_change_clickfree"};
+        const int n = 2 * SR;  // 1 s at 55, 1 s at 70
+        std::vector<float> x(n, 0.f);
+        for (int i = 0; i < n; ++i) {
+            const double f = (i < SR) ? 55.0 : 70.0;
+            x[i] = (float)(0.5 * std::sin(kTwoPiD * f * i / SR));
+        }
+        std::vector<float> ref = x;
+        LowEndStage st, stRef;
+        st.prepare(SR);
+        LowEndParams p;
+        p.harmOn = true;
+        p.harmLevelDb = -6.0;
+        p.harmShape = 0.5;
+        p.crossoverHz = 200.0;
+        st.setParams(p);
+        stRef.prepare(SR);
+        stRef.setParams(LowEndParams{});
+        const int nBlocks = n / kBlk;
+        for (int b = 0; b < nBlocks; ++b) {
+            const int i = b * kBlk;
+            const double f = (i < SR) ? 55.0 : 70.0;
+            st.setPitchSource(f, 1.0);
+            stRef.setPitchSource(f, 1.0);
+            float* ch[1] = {x.data() + i};
+            float* chR[1] = {ref.data() + i};
+            st.process(ch, 1, kBlk);
+            stRef.process(chR, 1, kBlk);
+        }
+        std::vector<float> layer(n, 0.f);
+        for (int i = 0; i < n; ++i) layer[i] = x[i] - ref[i];
+        // (a) the click law: the layer's worst inter-sample step DURING the
+        // count change may not exceed the STEADY bank's own natural slew
+        // (the sum of sines' own slope -- 0.17*2pi*110/48k + 0.15*2pi*165/48k
+        // ~ 0.0058 at the 55 Hz stack) by any meaningful margin. A raw
+        // recipe swap (no dip) would step by the full partial-gain jump --
+        // an order of magnitude beyond this baseline.
+        double steadyStep = 0.0, duringStep = 0.0;
+        for (int i = SR - 12000; i < SR; ++i)  // late steady 55 Hz window
+            steadyStep = std::max(steadyStep,
+                                  std::fabs((double)layer[i] - layer[i - 1]));
+        for (int i = SR - 100; i < std::min(n, SR + SR / 4); ++i)
+            duringStep = std::max(duringStep,
+                                  std::fabs((double)layer[i] - layer[i - 1]));
+        addValue(c, "steady_natural_step", steadyStep);
+        addValue(c, "during_change_step", duringStep);
+        check(c, duringStep <= steadyStep * 1.1 + 1e-4,
+              "the count change stepped beyond the bank's natural slew "
+              "(a click)");
+        // (b) before: the 55 Hz stack {110, 165} is live; after: the single
+        // 140 Hz line (the count dropped, the 165 line is retired).
+        const double a110 = goertzel(layer, SR - SR / 2, SR, 110.0, SR);
+        const double a165b = goertzel(layer, SR - SR / 2, SR, 165.0, SR);
+        const double a140 = goertzel(layer, 3 * SR / 2, n, 140.0, SR);
+        const double a165a = goertzel(layer, 3 * SR / 2, n, 165.0, SR);
+        addValue(c, "before_amp_110", a110);
+        addValue(c, "before_amp_165", a165b);
+        addValue(c, "after_amp_140", a140);
+        addValue(c, "after_amp_165", a165a);
+        check(c, a110 > 0.005, "the 110 Hz line missing before the change");
+        check(c, a165b > 0.005, "the 165 Hz line missing before the change");
+        check(c, a140 > 0.005, "the 140 Hz line missing after the change");
+        check(c, a165a < a140 / 10.0,
+              "the retired 165 Hz line is still present after the change");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r41_bitexact_harmonics_off ------------------------------------------
+    if (harnSelected("r41_bitexact_harmonics_off")) {
+        // The stage stays INERT with the sections off (the R41 round
+        // touched only the ACTIVE harmonics path -- the bit-neutral
+        // default re-pinned locally for the round's own gate).
+        CaseResult c{"r41_bitexact_harmonics_off"};
+        const int n = SR;
+        std::vector<float> x(n, 0.f);
+        for (int i = 0; i < n; ++i) {
+            const double t = (double)i / SR;
+            x[i] = (float)(0.4 * std::sin(kTwoPiD * 82.41 * t) +
+                           0.2 * std::sin(kTwoPiD * 164.82 * t));
+        }
+        std::vector<float> ref = x;
+        LowEndStage st;
+        st.prepare(SR);
+        st.setParams(LowEndParams{});  // everything off, duck 0, solo 0
+        const int nBlocks = n / kBlk;
+        for (int b = 0; b < nBlocks; ++b) {
+            const int i = b * kBlk;
+            st.setPitchSource(82.41, 1.0);
+            float* ch[1] = {x.data() + i};
+            st.process(ch, 1, kBlk);
+        }
+        long diff = 0;
+        for (int i = 0; i < n; ++i)
+            if (x[i] != ref[i]) ++diff;
+        addValue(c, "bitexact_diffs", (double)diff);
+        check(c, diff == 0, "the inert stage touched a sample (bit drift)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R42 (16.7.0): the Chord Architecture I (the static layer) -- the 13 fixed
+// chord presets + the seeded random generator + the 16-voice engine
+// capacity + the spread table's 8->16 extension. The user requests: "szeretnem
+// kiprobalni 16 hanggal is" (16 voices), "a chord mod egy R gomb megnyomasara
+// mindig egy uj chordot adjon random" (the R button), "ezeket ossze kellene
+// rakni egy nagyobb preset packbol" (the preset pack).
+// ---------------------------------------------------------------------------
+static void casesR42(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    const double kTwoPiD = 6.28318530717958647692;
+    auto goertzel = [](const std::vector<float>& x, int from, int to,
+                       double f, double fs) {
+        const double w = 2.0 * 3.14159265358979323846 * f / fs;
+        const double coeff = 2.0 * std::cos(w);
+        double s1 = 0.0, s2 = 0.0;
+        for (int i = from; i < to; ++i) {
+            const double s0 = x[i] + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return 2.0 * std::sqrt(power > 0.0 ? power : 0.0) / (to - from);
+    };
+
+    // -- 1. r42_chord_recipe_laws -----------------------------------------------
+    if (harnSelected("r42_chord_recipe_laws")) {
+        // THE LAWS: every fixed preset's recipe is structurally valid
+        // (nActive 1..16, |semi| <= 80, gains in [0,3], the slots beyond
+        // nActive carry gain exactly 0 so an application can never leave
+        // stale state); the mode-name table covers 0..14 uniquely; the
+        // inharmonic families match their exact mathematical laws to
+        // 0.001 st (the constants ARE the determinism, the laws are the
+        // provenance); Off and out-of-range modes return the inert recipe.
+        CaseResult c{"r42_chord_recipe_laws"};
+        int totalActive = 0;
+        for (int mode = 1; mode <= chord::kNumPresets; ++mode) {
+            const chord::ChordRecipe r = chord::chordRecipe(mode, 0);
+            char key[48];
+            std::snprintf(key, sizeof(key), "preset%d_nActive", mode);
+            addValue(c, key, r.nActive);
+            totalActive += r.nActive;
+            check(c, r.nActive >= 1 && r.nActive <= chord::kRecipeVoices,
+                  "nActive outside 1..16");
+            for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                check(c, r.semi[i] >= -80.0 && r.semi[i] <= 80.0,
+                      "semi outside the +-80 st domain");
+                check(c, r.gain[i] >= 0.0 && r.gain[i] <= 3.0,
+                      "gain outside [0,3]");
+                if (i >= r.nActive)
+                    check(c, r.gain[i] == 0.0,
+                          "an inactive slot carries a nonzero gain (stale "
+                          "state could survive a preset switch)");
+            }
+            // the name is non-empty and not "Off"
+            check(c, std::strcmp(chord::chordModeName(mode), "Off") != 0,
+                  "a fixed preset named Off");
+        }
+        addValue(c, "total_active_voices", totalActive);
+        check(c, totalActive >= 13 * 8, "the presets are suspiciously thin");
+        // the inharmonic laws (0.001 st)
+        {
+            const chord::ChordRecipe harm =
+                chord::chordRecipe(chord::HarmonicSeries, 0);
+            const chord::ChordRecipe sub =
+                chord::chordRecipe(chord::Subharmonic, 0);
+            const chord::ChordRecipe bell =
+                chord::chordRecipe(chord::BellCloud, 0);
+            double worstH = 0.0, worstS = 0.0, worstB = 0.0;
+            for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                const double law = 12.0 * std::log2((double)(i + 1));
+                worstH = std::max(worstH, std::abs(harm.semi[i] - law));
+                worstS = std::max(worstS, std::abs(sub.semi[i] + law));
+            }
+            for (int i = 0; i < 12; ++i) {
+                const double law = 12.0 * std::log2((2.0 * i + 3.0) / 3.0) * 2.0;
+                worstB = std::max(worstB, std::abs(bell.semi[i] - law));
+            }
+            addValue(c, "harmonic_law_worst_st", worstH);
+            addValue(c, "subharmonic_law_worst_st", worstS);
+            addValue(c, "bell_law_worst_st", worstB);
+            check(c, worstH <= 0.001, "the harmonic table drifted from 12*log2(n)");
+            check(c, worstS <= 0.001, "the subharmonic table drifted");
+            check(c, worstB <= 0.001, "the bell table drifted from the stretched law");
+            // the Natural Harmonic preset is the first 8 partials of the same law
+            const chord::ChordRecipe nat =
+                chord::chordRecipe(chord::NaturalHarmonic, 0);
+            double worstN = 0.0;
+            for (int i = 0; i < 8; ++i)
+                worstN = std::max(worstN, std::abs(nat.semi[i] - harm.semi[i]));
+            addValue(c, "natural_harm_matches_harm8_worst", worstN);
+            check(c, worstN == 0.0,
+                  "Natural Harmonic is not the first 8 harmonic partials");
+        }
+        // the inert recipes: Off and out-of-range
+        for (int mode : {-1, 0, 15, 99}) {
+            const chord::ChordRecipe r = chord::chordRecipe(mode, 0);
+            check(c, r.nActive == 0, "an out-of-range mode returned a recipe");
+        }
+        // the mode-name table is unique over 0..14
+        for (int a = 0; a <= chord::kRandomMode; ++a)
+            for (int b = a + 1; b <= chord::kRandomMode; ++b)
+                check(c, std::strcmp(chord::chordModeName(a),
+                                     chord::chordModeName(b)) != 0,
+                      "two modes share a name");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r42_chord_random_determinism ----------------------------------------
+    if (harnSelected("r42_chord_random_determinism")) {
+        // THE LAWS: (a) the same (mode, seed) pair returns a BIT-IDENTICAL
+        // recipe (component-wise exact -- the PRNG is splitmix64 integer
+        // arithmetic, the musical decisions are integer draws, the gains
+        // are constant-table copies); (b) 256 seeds produce DIVERSE chords
+        // (>= 90% distinct semitone vectors; the nActive distribution
+        // spans the 6..16 domain); (c) every random recipe obeys the
+        // structural laws (nActive 6..16, semitones on the integer grid in
+        // [0, 47] -- the anti-aliasing domain law); (d) the seed domain
+        // wraps (the R button's mod-4096 law).
+        CaseResult c{"r42_chord_random_determinism"};
+        auto recipeSig = [](const chord::ChordRecipe& r) {
+            std::string s;
+            for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                s += std::to_string((int)std::lround(r.semi[i] * 1000.0));
+                s += ',';
+            }
+            return s;
+        };
+        // (a) bit-identical repeat
+        {
+            long totalCmp = 0, mismatches = 0;
+            for (uint32_t seed = 0; seed < 64; ++seed) {
+                const chord::ChordRecipe a = chord::chordRecipe(chord::Random, seed);
+                const chord::ChordRecipe b = chord::chordRecipe(chord::Random, seed);
+                totalCmp++;
+                bool same = (a.nActive == b.nActive);
+                for (int i = 0; same && i < chord::kRecipeVoices; ++i)
+                    same = (a.semi[i] == b.semi[i]) && (a.gain[i] == b.gain[i]);
+                if (!same) ++mismatches;
+            }
+            addValue(c, "repeat_seeds", (double)totalCmp);
+            addValue(c, "repeat_mismatches", (double)mismatches);
+            check(c, mismatches == 0, "a seed did not reproduce bit-identically");
+        }
+        // (b)+(c) diversity + structural laws over 256 seeds
+        {
+            std::vector<std::string> sigs;
+            int minActive = 99, maxActive = 0;
+            int wideSpreadCount = 0;
+            double worstSemi = 0.0;
+            bool allIntegerGrid = true;
+            for (uint32_t seed = 0; seed < 256; ++seed) {
+                const chord::ChordRecipe r = chord::chordRecipe(chord::Random, seed);
+                minActive = std::min(minActive, r.nActive);
+                maxActive = std::max(maxActive, r.nActive);
+                for (int i = 0; i < r.nActive; ++i) {
+                    worstSemi = std::max(worstSemi, r.semi[i]);
+                    if (r.semi[i] != std::floor(r.semi[i])) allIntegerGrid = false;
+                    if (r.semi[i] > 24.0) ++wideSpreadCount;
+                }
+                sigs.push_back(recipeSig(r));
+            }
+            std::sort(sigs.begin(), sigs.end());
+            const int distinct =
+                (int)(std::unique(sigs.begin(), sigs.end()) - sigs.begin());
+            addValue(c, "distinct_sigs", (double)distinct);
+            addValue(c, "min_nActive", (double)minActive);
+            addValue(c, "max_nActive", (double)maxActive);
+            addValue(c, "worst_semi", worstSemi);
+            addValue(c, "voices_beyond_24st", (double)wideSpreadCount);
+            check(c, distinct >= 230, "the random recipes lack diversity");
+            check(c, minActive >= 6 && maxActive <= 16,
+                  "nActive outside the 6..16 domain");
+            check(c, worstSemi <= 47.0,
+                  "a random voice exceeds the +47 st anti-aliasing domain");
+            check(c, allIntegerGrid, "a random semitone is off the integer grid");
+        }
+        // (d) the R button law: seed (s+1) mod 4096 differs from s
+        {
+            int differ = 0;
+            for (uint32_t seed = 0; seed < 128; ++seed) {
+                const chord::ChordRecipe a = chord::chordRecipe(chord::Random, seed);
+                const chord::ChordRecipe b =
+                    chord::chordRecipe(chord::Random, (seed + 1) % chord::kSeedRange);
+                differ += (recipeSig(a) != recipeSig(b)) ? 1 : 0;
+            }
+            addValue(c, "reroll_differs", (double)differ);
+            check(c, differ == 128,
+                  "an R-button press produced the same chord (seed step is not new)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r42_chord_wide_ratios ------------------------------------------------
+    if (harnSelected("r42_chord_wide_ratios")) {
+        // THE LAW: the Harmonic Series preset addresses the engine DIRECTLY
+        // past the manual +-24 st surface -- the 16th partial is +48 st
+        // (ratio 16). A 220 Hz input through the 16-voice recipe must show
+        // the n*f0 lines in the output (the Goertzel probe): every partial
+        // n = 1..16 present, and NO energy at the retired mid positions
+        // beyond the series. GATE: partial n present (>= 5e-4) and at least
+        // 12x above a between-partials probe.
+        CaseResult c{"r42_chord_wide_ratios"};
+        Config cfg;
+        cfg.max_voices = 16;
+        cfg.voices = 16;
+        cfg.spread = false;
+        AlignedDelayLine e;
+        check(c, e.prepare(cfg), "prepare failed (16-voice capacity)");
+        const chord::ChordRecipe rec = chord::chordRecipe(chord::HarmonicSeries, 0);
+        for (int v = 0; v < 16; ++v)
+            e.setVoiceRatio(v, std::pow(2.0, rec.semi[v] / 12.0));
+        e.setVoices(rec.nActive);
+        const int n = SR;  // 1 s
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        std::vector<float> out(n, 0.0f);
+        e.process(in.data(), out.data(), n);
+        check(c, meas::allFinite(out.data(), out.size()), "non-finite output");
+        const int from = SR / 2;  // the settled second half
+        double minPartial = 1e9, maxBetween = 0.0;
+        for (int k = 1; k <= 16; ++k) {
+            const double a = goertzel(out, from, n, 220.0 * k, SR);
+            char key[32];
+            std::snprintf(key, sizeof(key), "partial_%d", k);
+            addValue(c, key, a);
+            minPartial = std::min(minPartial, a);
+        }
+        for (int k = 0; k < 8; ++k) {
+            // between-partials probes (275 + 550*k -- never on the series)
+            const double a = goertzel(out, from, n, 275.0 + 550.0 * k, SR);
+            maxBetween = std::max(maxBetween, a);
+        }
+        addValue(c, "min_partial_amp", minPartial);
+        addValue(c, "max_between_amp", maxBetween);
+        addValue(c, "partial16_over_between", minPartial / (maxBetween + 1e-12));
+        check(c, minPartial > 5e-4, "a series partial is missing (the wide-ratio law)");
+        check(c, maxBetween < minPartial / 12.0,
+              "energy off the harmonic series (a ratio did not land)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 4. r42_sixteen_voices_engine --------------------------------------------
+    if (harnSelected("r42_sixteen_voices_engine")) {
+        // THE LAW: the engine runs SIXTEEN active voices (the R42 capacity
+        // request) -- (a) 16 unison voices through the 1/n normalisation
+        // reproduce the input's RMS (the loudness law holds at any count);
+        // (b) the render is bit-deterministic (two runs identical); (c) a
+        // 16-voice Powerchord recipe applies and renders finite, with the
+        // unison line (220 Hz) the strongest component.
+        CaseResult c{"r42_sixteen_voices_engine"};
+        const int n = SR;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        // (a) 16 unison -- with every voice's base delay ALIGNED (the same
+        // ring read position), the 16 coherent voices through the 1/n
+        // normalisation reproduce the input's RMS exactly (the loudness law
+        // holds at any count; the motor's default per-voice delay diversity
+        // -- 256+32*v -- is a DIFFERENT, deliberate temporal-spread feature,
+        // not a normalisation defect: it is what the delay test below and
+        // the whole r15p1 matrix measure).
+        {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            e.setVoices(16);
+            for (int v = 0; v < 16; ++v) e.setVoiceBaseDelay(v, 256.0);
+            std::vector<float> out(n, 0.0f);
+            e.process(in.data(), out.data(), n);
+            double rmsIn = 0.0, rmsOut = 0.0;
+            for (int i = n / 2; i < n; ++i) {
+                rmsIn += (double)in[i] * in[i];
+                rmsOut += (double)out[i] * out[i];
+            }
+            rmsIn = std::sqrt(rmsIn / (n / 2));
+            rmsOut = std::sqrt(rmsOut / (n / 2));
+            const double db = 20.0 * std::log10((rmsOut + 1e-12) / rmsIn);
+            addValue(c, "unison16_rms_db", db);
+            check(c, std::abs(db) < 1.0,
+                  "16 unison voices do not preserve loudness (1/n law broken)");
+            // (b) bit-determinism
+            std::vector<float> out2(n, 0.0f);
+            AlignedDelayLine e2;
+            check(c, e2.prepare(cfg), "prepare 2 failed");
+            e2.setVoices(16);
+            for (int v = 0; v < 16; ++v) e2.setVoiceBaseDelay(v, 256.0);
+            e2.process(in.data(), out2.data(), n);
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (out[i] != out2[i]) ++diff;
+            addValue(c, "determinism_diffs", (double)diff);
+            check(c, diff == 0, "the 16-voice render is not deterministic");
+        }
+        // (c) the Powerchord Wall recipe (16 voices, unisons + fifths)
+        {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            const chord::ChordRecipe rec =
+                chord::chordRecipe(chord::PowerchordWall, 0);
+            for (int v = 0; v < 16; ++v) {
+                e.setVoiceRatio(v, std::pow(2.0, rec.semi[v] / 12.0));
+                e.setVoiceGain(v, rec.gain[v]);
+            }
+            e.setVoices(rec.nActive);
+            std::vector<float> out(n, 0.0f);
+            e.process(in.data(), out.data(), n);
+            check(c, meas::allFinite(out.data(), out.size()), "non-finite output");
+            const int from = n / 2;
+            const double a1 = goertzel(out, from, n, 220.0, SR);
+            const double a5 = goertzel(out, from, n, 330.0, SR);   // the fifth
+            const double a2 = goertzel(out, from, n, 440.0, SR);   // the octave
+            const double between = goertzel(out, from, n, 275.0, SR);
+            addValue(c, "wall_unison", a1);
+            addValue(c, "wall_fifth", a5);
+            addValue(c, "wall_octave", a2);
+            addValue(c, "wall_between", between);
+            check(c, a1 > 0.02 && a5 > 0.01 && a2 > 0.01,
+                  "the Powerchord wall's lines are missing");
+            check(c, between < a1 / 12.0, "energy off the wall's ratios");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 5. r42_spread_table_sixteen ---------------------------------------------
+    if (harnSelected("r42_spread_table_sixteen")) {
+        // THE LAW: the spread table extends to 16 voices -- rows 1..8 are
+        // BIT-UNCHANGED (the pre-R42 law), rows 9..16 carry the extension
+        // {+5, +9, +2, +14, -7, -10, +16, -14}. Every extended row is
+        // measured ALONE (the other 15 voices muted -- the r15p1 pattern)
+        // on a 16-voice engine: |cents| <= 1.0 per voice.
+        CaseResult c{"r42_spread_table_sixteen"};
+        const double extSemis[8] = {5.0, 9.0, 2.0, 14.0, -7.0, -10.0, 16.0, -14.0};
+        const double first8[8] = {0.0, 7.0, 4.0, 12.0, -5.0, -12.0, 3.0, -3.0};
+        const auto in = gen::tone(220.0, SR, 3 * SR, 0.5);
+        for (int v = 0; v < 16; ++v) {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = true;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            e.setVoices(16);
+            for (int j = 0; j < 16; ++j)
+                if (j != v) e.setVoiceMute(j, true);
+            std::vector<float> out(in.size(), 0.0f);
+            e.process(in.data(), out.data(), (int)in.size());
+            const double want = 220.0 * std::pow(2.0,
+                (v < 8 ? first8[v] : extSemis[v - 8]) / 12.0);
+            const double fm = meas::pitchFFT(out.data() + SR, 2 * SR, SR,
+                                             40.0, 4000.0);
+            const double cents = meas::centsBetween(fm, want);
+            char key[48];
+            std::snprintf(key, sizeof(key), "voice%d_cents", v + 1);
+            addValue(c, key, cents);
+            check(c, std::abs(cents) <= 1.0,
+                  "a spread-table voice missed its interval");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 6. r42_chord_switch_clickfree -------------------------------------------
+    if (harnSelected("r42_chord_switch_clickfree")) {
+        // THE LAW: a chord preset switch (the R42 recipe application -- all
+        // 16 slots re-written, then setVoices) is CLICK-FREE by
+        // construction: every re-target rides the motor's existing ramps
+        // (the per-voice ratio glide, the gain ramps, the activation/
+        // deactivation fades). The worst inter-sample step during the
+        // switch window is bounded by the steady state's own natural
+        // slew x 1.2 (the r41 count-change law's calibration).
+        CaseResult c{"r42_chord_switch_clickfree"};
+        const int n = 2 * SR;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        Config cfg;
+        cfg.max_voices = 16;
+        cfg.voices = 16;
+        cfg.spread = false;
+        AlignedDelayLine e;
+        check(c, e.prepare(cfg), "prepare failed");
+        auto applyRecipe = [&e](int mode, uint32_t seed) {
+            const chord::ChordRecipe r = chord::chordRecipe(mode, seed);
+            const double g = 1.0;  // global ratio unity (the wrapper's law)
+            for (int v = 0; v < 16; ++v) {
+                e.setVoiceRatio(v, g * std::pow(2.0, r.semi[v] / 12.0));
+                e.setVoiceGain(v, r.gain[v]);
+            }
+            e.setVoices(r.nActive);
+        };
+        // render in one pass; switch the recipe mid-stream, block-aligned
+        std::vector<float> out(n, 0.0f);
+        applyRecipe(chord::PowerchordWall, 0);
+        const int switchAt = SR;  // 1 s in
+        int i = 0;
+        while (i < n) {
+            const int len = std::min(64, n - i);
+            if (i + len / 2 >= switchAt && i < switchAt)
+                applyRecipe(chord::Subharmonic, 0);  // the widest switch (16->16, all ratios down)
+            e.process(in.data() + i, out.data() + i, len);
+            i += len;
+        }
+        // the steady-state slew (the last 0.5 s, fully settled on the sub recipe)
+        double steadyStep = 0.0;
+        for (int k = n - SR / 2; k + 1 < n; ++k)
+            steadyStep = std::max(steadyStep,
+                                  std::abs((double)out[k + 1] - out[k]));
+        // the switch window: 0.5 s around the switch (the glide + ramps)
+        double switchStep = 0.0;
+        for (int k = switchAt - SR / 2; k + 1 < switchAt + SR / 2; ++k)
+            switchStep = std::max(switchStep,
+                                  std::abs((double)out[k + 1] - out[k]));
+        addValue(c, "steady_max_step", steadyStep);
+        addValue(c, "switch_max_step", switchStep);
+        addValue(c, "switch_over_steady", switchStep / (steadyStep + 1e-12));
+        check(c, switchStep <= steadyStep * 1.2,
+              "the preset switch steps beyond the steady slew x 1.2 (a click)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R43 (16.8.0): the Chord Architecture II (the dynamic layer) -- the
+// Shepard glide + the seeded per-voice drift + the per-voice pan law, and
+// the per-channel voice-gain carrier they ride. The accepted plan's second
+// stage (R42 = the static layer; R43 = the dynamic; R44 = morphing).
+// ---------------------------------------------------------------------------
+static void casesR43(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+
+    // -- 1. r43_dynamics_shepard_law --------------------------------------------
+    if (harnSelected("r43_dynamics_shepard_law")) {
+        // THE LAWS: the Shepard glide rides a 4-octave window [0,48) with
+        // the tent envelope (0 at the edges, 1 at the center); the rate is
+        // 48*m*abs(m) st/s; the wrap is silent by construction; the
+        // inert gate (motion 0 or t 0) is BIT-NEUTRAL; everything is
+        // bit-exact deterministic.
+        CaseResult c{"r43_dynamics_shepard_law"};
+        using dynamics::shepardVoice;
+        // (a) the bit-neutrality gate: motion 0 -> the recipe value and
+        // envelope 1 EXACTLY (no arithmetic touches them). t 0 with
+        // motion != 0 is the HOME position (the wrapped semitone with its
+        // tent envelope) -- checked in (b2) below.
+        for (int mode = 0; mode <= chord::kRandomMode; ++mode) {
+            const chord::ChordRecipe rec = chord::chordRecipe(mode, 1234u);
+            for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                const auto a = shepardVoice(rec.semi[v], 0.0, 7.5);
+                check(c, a.semi == rec.semi[v] && a.env == 1.0,
+                      "motion 0 must be bit-neutral");
+            }
+        }
+        // (b2) the home law: t = 0 (and negative t, clamped) with motion
+        // != 0 lands on the wrapped home position with the tent envelope
+        // (a voice at semi 0 starts at the window edge, env 0; the
+        // Cathedrals -12 voice wraps to 36, env 0.5).
+        {
+            const auto e0 = shepardVoice(0.0, 1.0, 0.0);
+            const auto e0n = shepardVoice(0.0, 1.0, -3.0);
+            const auto e36 = shepardVoice(-12.0, 1.0, 0.0);
+            check(c, e0.semi == 0.0 && e0.env == 0.0,
+                  "the home edge must start at zero envelope");
+            check(c, e0n.semi == 0.0 && e0n.env == 0.0,
+                  "a negative t must clamp to the home position");
+            check(c, std::abs(e36.semi - 36.0) < 1e-9 &&
+                          std::abs(e36.env - 0.5) < 1e-9,
+                  "a negative recipe semitone must wrap into the window");
+        }
+        // (b) the window/envelope law at pinned points: m=1 (rate 48
+        // st/s), home semi 0: t=0.25 -> w=12 env=0.5; t=0.5 -> w=24
+        // env=1; t=1.0 -> w wraps to 0, env=0.
+        {
+            const auto s1 = shepardVoice(0.0, 1.0, 0.25);
+            const auto s2 = shepardVoice(0.0, 1.0, 0.5);
+            const auto s3 = shepardVoice(0.0, 1.0, 1.0);
+            addValue(c, "w_t025", s1.semi);
+            addValue(c, "env_t025", s1.env);
+            addValue(c, "w_t05", s2.semi);
+            addValue(c, "env_t05", s2.env);
+            addValue(c, "w_t10", s3.semi);
+            addValue(c, "env_t10", s3.env);
+            check(c, std::abs(s1.semi - 12.0) < 1e-9 && std::abs(s1.env - 0.5) < 1e-9,
+                  "t=0.25 must sit at w=12, env=0.5");
+            check(c, std::abs(s2.semi - 24.0) < 1e-9 && std::abs(s2.env - 1.0) < 1e-9,
+                  "t=0.5 must sit at the window center (w=24, env=1)");
+            check(c, s3.semi == 0.0 && s3.env == 0.0,
+                  "t=1.0 must wrap exactly home (w=0, env=0)");
+        }
+        // (c) the quadratic speed law: m=0.5 -> rate 12 st/s.
+        {
+            const auto s = shepardVoice(0.0, 0.5, 1.0);
+            addValue(c, "half_speed_w", s.semi);
+            check(c, std::abs(s.semi - 12.0) < 1e-9,
+                  "m=0.5 must glide at 12 st/s (the quadratic law)");
+        }
+        // (d) the direction law: m=-1 descends; floor keeps w in [0,48)
+        // in BOTH directions (home 0 at t=0.25 -> w=36).
+        {
+            const auto s = shepardVoice(0.0, -1.0, 0.25);
+            addValue(c, "fall_w_t025", s.semi);
+            check(c, std::abs(s.semi - 36.0) < 1e-9 && std::abs(s.env - 0.5) < 1e-9,
+                  "the descending law must wrap through the window floor");
+        }
+        // (e) the wrap continuity: both sides of a wrap carry env ~ 0
+        // (the inaudible crossing -- the Risset law).
+        {
+            const double eps = 1e-6;
+            const auto below = shepardVoice(0.0, 1.0, 1.0 - eps);
+            const auto above = shepardVoice(0.0, 1.0, 1.0 + eps);
+            addValue(c, "wrap_env_below", below.env);
+            addValue(c, "wrap_env_above", above.env);
+            check(c, below.env < 1e-4 && above.env < 1e-4,
+                  "the window wrap must cross at ~zero envelope");
+            check(c, below.semi > 47.9 && above.semi < 0.1,
+                  "the wrap must land on the opposite edge");
+        }
+        // (f) the domain law: 100k seeded draws -- w in [0,48), env in
+        // [0,1]; bit-exact re-computation.
+        {
+            gen::Lcg rng(4242);
+            int bad = 0;
+            for (int i = 0; i < 100000; ++i) {
+                const double semi = (rng.next() - 0.5) * 120.0;
+                const double m = (rng.next() - 0.5) * 2.0;
+                const double t = rng.next() * 40.0;
+                const auto s = shepardVoice(semi, m, t);
+                const auto s2 = shepardVoice(semi, m, t);
+                if (!(s.semi >= 0.0 && s.semi < dynamics::kWindowSt)) ++bad;
+                if (!(s.env >= 0.0 && s.env <= 1.0)) ++bad;
+                if (s.semi != s2.semi || s.env != s2.env) ++bad;
+            }
+            addValue(c, "domain_violations", (double)bad);
+            check(c, bad == 0, "the window/envelope domain or determinism broke");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r43_dynamics_drift_law ----------------------------------------------
+    if (harnSelected("r43_dynamics_drift_law")) {
+        // THE LAWS: the per-voice drift is a SEEDED triangle LFO -- the
+        // period (21..34 s) and the phase offset are integer splitmix64
+        // draws from the CHORD SEED (the same seed that fixes the recipe
+        // fixes its drift); the cents stay within +-50*drift; drift 0 is
+        // EXACTLY 0.0; everything is bit-exact deterministic and diverse.
+        CaseResult c{"r43_dynamics_drift_law"};
+        using dynamics::driftCents;
+        // (a) the bit-neutrality gate.
+        for (uint32_t seed = 0; seed < 8; ++seed)
+            for (int v = 0; v < 16; ++v)
+                check(c, driftCents(v, seed, 0.0, 100.0) == 0.0,
+                      "drift 0 must be exactly 0.0");
+        // (b) the law re-derived by hand: the same splitmix64 stream with
+        // the module's documented constants must reproduce the module's
+        // cents at every t (the provenance check -- the constants ARE the
+        // determinism).
+        {
+            const uint64_t kSalt = 0x5A17C0FFEE00D31FULL;
+            const uint32_t seed = 777u;
+            for (int v = 0; v < 16; ++v) {
+                uint64_t st = kSalt ^
+                              (static_cast<uint64_t>(seed) << 32) ^
+                              (static_cast<uint64_t>(v) *
+                               0x9E3779B97F4A7C15ULL);
+                const uint64_t a = chord::splitmix64(st);
+                const uint64_t b = chord::splitmix64(st);
+                const double period = 21.0 + 13.0 *
+                    (static_cast<double>(a >> 11) / 9007199254740992.0);
+                const double off =
+                    static_cast<double>(b >> 11) / 9007199254740992.0;
+                for (double t = 0.5; t < 60.0; t += 3.7) {
+                    const double phase = t / period + off;
+                    const double frac = phase - std::floor(phase);
+                    const double tri = 1.0 - std::fabs(1.0 - 2.0 * frac);
+                    const double want = 50.0 * 0.6 * (2.0 * tri - 1.0);
+                    const double got = driftCents(v, seed, 0.6, t);
+                    check(c, got == want,
+                          "the drift law diverged from its re-derivation");
+                }
+            }
+            addValue(c, "rederive_ok", 1.0);
+        }
+        // (c) the bounds: |cents| <= 50*drift at 100k seeded points.
+        {
+            gen::Lcg rng(99);
+            int bad = 0;
+            double maxAbs = 0.0;
+            for (int i = 0; i < 100000; ++i) {
+                const uint32_t seed =
+                    static_cast<uint32_t>(rng.next() * 4096.0);
+                const int v = static_cast<int>(rng.next() * 16.0);
+                const double d = rng.next();
+                const double t = rng.next() * 120.0;
+                const double cents = driftCents(v, seed, d, t);
+                if (!(std::fabs(cents) <= 50.0 * d + 1e-9)) ++bad;
+                maxAbs = std::max(maxAbs, std::fabs(cents));
+            }
+            addValue(c, "bound_violations", (double)bad);
+            addValue(c, "random_max_abs_cents", maxAbs);
+            check(c, bad == 0, "the drift exceeded its +-50*d ceiling");
+        }
+        // (c2) the extremes are REACHED: a dense t probe over the first
+        // 40 s (the triangle's +50c peak sits at frac = 0.5 of every
+        // period; the 0.5 ms grid lands within ~0.005c of it).
+        {
+            double best = -1e9;
+            for (uint32_t seed = 0; seed < 4; ++seed)
+                for (int v = 0; v < 16; ++v)
+                    for (double t = 0.0; t < 40.0; t += 0.0005)
+                        best = std::max(best, driftCents(v, seed, 1.0, t));
+            addValue(c, "targeted_max_cents", best);
+            check(c, best > 49.99,
+                  "the drift triangle never reached its +50c extreme");
+        }
+        // (d) determinism + diversity: the same (seed, voice) bit-exact;
+        // 64 seeds x 16 voices -> >= 900 distinct (period, offset) pairs
+        // (measured via the cents at a fixed t).
+        {
+            std::set<double> distinct;
+            int dupPairs = 0;
+            for (uint32_t seed = 0; seed < 64; ++seed)
+                for (int v = 0; v < 16; ++v) {
+                    const double x = driftCents(v, seed, 1.0, 12.345);
+                    const double y = driftCents(v, seed, 1.0, 12.345);
+                    check(c, x == y, "the drift is not bit-deterministic");
+                    if (!distinct.insert(x).second) ++dupPairs;
+                }
+            addValue(c, "distinct_cents_at_t", (double)distinct.size());
+            check(c, distinct.size() >= 900,
+                  "the seeded drift lacks diversity (colliding streams)");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 3. r43_dynamics_pan_law ------------------------------------------------
+    if (harnSelected("r43_dynamics_pan_law")) {
+        // THE LAWS: the per-voice pan is the equal-power-x2 law on two
+        // pinned 129-entry tables -- unity {1,1} EXACTLY at pan 0 (the
+        // bit-neutrality gate), gainL^2+gainR^2 == 2 (constant power: a
+        // panned voice keeps its energy), voice 0 leans LEFT / the last
+        // voice RIGHT, the tables match libm cos within 2e-6 (the
+        // provenance), and the field mirrors exactly.
+        CaseResult c{"r43_dynamics_pan_law"};
+        using dynamics::panGains;
+        // (a) the bit-neutrality gate: pan 0 (and the degenerate 1-slot
+        // layer) -> {1.0, 1.0} EXACTLY, both layer widths.
+        for (int v = 0; v < 16; ++v) {
+            const auto p16 = panGains(v, 16, 0.0);
+            const auto p8 = panGains(v, 8, 0.0);
+            const auto p1 = panGains(v, 1, 1.0);
+            check(c, p16.gainL == 1.0 && p16.gainR == 1.0,
+                  "pan 0 must be exactly unity (16 slots)");
+            check(c, p8.gainL == 1.0 && p8.gainR == 1.0,
+                  "pan 0 must be exactly unity (8 slots)");
+            check(c, p1.gainL == 1.0 && p1.gainR == 1.0,
+                  "a 1-slot layer cannot pan (unity by law)");
+        }
+        // (b) the extreme points: full spread -- voice 0 hard left
+        // (near 1.414214 / far 0), voice 15 hard right (the mirror).
+        {
+            const auto l = panGains(0, 16, 1.0);
+            const auto r = panGains(15, 16, 1.0);
+            addValue(c, "v0_L", l.gainL);
+            addValue(c, "v0_R", l.gainR);
+            addValue(c, "v15_L", r.gainL);
+            addValue(c, "v15_R", r.gainR);
+            check(c, std::abs(l.gainL - 1.414214) < 1e-6 && l.gainR == 0.0,
+                  "voice 0 must go hard left at full spread");
+            check(c, r.gainL == 0.0 && std::abs(r.gainR - 1.414214) < 1e-6,
+                  "the last voice must go hard right at full spread");
+        }
+        // (c) the constant-power-x2 law across the field (the energy
+        // invariant), and the monotone left->right walk.
+        {
+            double worst = 0.0;
+            gen::Lcg rng(7);
+            for (int i = 0; i < 2000; ++i) {
+                const int v = static_cast<int>(rng.next() * 16.0);
+                const double pan = rng.next();
+                const auto g = panGains(v, 16, pan);
+                worst = std::max(worst,
+                                 std::fabs(g.gainL * g.gainL +
+                                           g.gainR * g.gainR - 2.0));
+            }
+            addValue(c, "worst_power_dev", worst);
+            check(c, worst < 1e-3,
+                  "gainL^2+gainR^2 must stay 2 (constant power x2)");
+            for (double pan = 0.1; pan <= 1.0; pan += 0.1) {
+                double prevL = 1e9;
+                for (int v = 0; v < 16; ++v) {
+                    const auto g = panGains(v, 16, pan);
+                    check(c, g.gainL <= prevL + 1e-12,
+                          "gainL must walk monotonically down (L->R)");
+                    prevL = g.gainL;
+                }
+            }
+        }
+        // (d) the exact mirror: gainL(v) == gainR(n-1-v) BITWISE (the
+        // symmetric field -- the same |a|, the same table walk).
+        for (int v = 0; v < 16; ++v)
+            for (double pan = 0.0; pan <= 1.0001; pan += 0.125) {
+                const auto a = panGains(v, 16, pan);
+                const auto b = panGains(15 - v, 16, pan);
+                check(c, a.gainL == b.gainR && a.gainR == b.gainL,
+                      "the pan field must mirror exactly");
+            }
+        // (e) the libm provenance: the pinned tables vs cos() within
+        // 2e-6 at the interp nodes AND between them.
+        {
+            double worst = 0.0;
+            const double kC = std::cos(3.14159265358979323846 / 4.0);
+            for (int i = 0; i <= 500; ++i) {
+                const double dev = i / 500.0;  // in [0,1] -> angle dev*pi/4
+                const double ang = dev * (3.14159265358979323846 / 4.0);
+                const auto g = panGains(0, 16, dev);
+                const double wantNear = std::cos(3.14159265358979323846 / 4.0 - ang) / kC;
+                const double wantFar = std::cos(3.14159265358979323846 / 4.0 + ang) / kC;
+                worst = std::max(worst, std::max(std::fabs(g.gainL - wantNear),
+                                                 std::fabs(g.gainR - wantFar)));
+            }
+            addValue(c, "worst_libm_dev", worst);
+            check(c, worst < 1e-5,
+                  "the pinned tables diverged from the cos law");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 4. r43_setVoiceGainChannel ---------------------------------------------
+    if (harnSelected("r43_setVoiceGainChannel")) {
+        // THE LAWS: the new per-channel voice-gain carrier -- one
+        // channel's voice gain changes WITHOUT touching the other
+        // channel; an out-of-range channel is a defensive no-op; equal
+        // values on every channel reproduce the broadcast setVoiceGain
+        // bit-exactly (the R42 laws untouched by construction).
+        CaseResult c{"r43_setVoiceGainChannel"};
+        const int n = SR / 2;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        auto renderStereo = [&](MultichannelShifter& e) {
+            std::vector<float> L(n, 0.0f), Rr(n, 0.0f);
+            const float* src[2] = {in.data(), in.data()};
+            float* dst[2] = {L.data(), Rr.data()};
+            e.process(src, dst, 2, n);
+            return std::make_pair(L, Rr);
+        };
+        Config cfg;  // 1 voice, spread off, unity ratio: the voice at gain 1
+        cfg.voices = 1;
+        cfg.spread = false;
+        // (a) the isolation law: gain 0.25 on channel 0 ONLY -> the left
+        // engine quiets, the right stays at unity (post-ramp windows).
+        {
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            e.setVoiceGainChannel(0, 0, 0.25);
+            const auto out = renderStereo(e);
+            double rmsL = 0.0, rmsR = 0.0;
+            for (int i = n / 2; i < n; ++i) {
+                rmsL += (double)out.first[i] * out.first[i];
+                rmsR += (double)out.second[i] * out.second[i];
+            }
+            rmsL = std::sqrt(rmsL / (n / 2));
+            rmsR = std::sqrt(rmsR / (n / 2));
+            const double dbLR = 20.0 * std::log10((rmsL + 1e-12) / (rmsR + 1e-12));
+            addValue(c, "L_vs_R_db", dbLR);
+            check(c, std::abs(dbLR + 12.04) < 0.5,
+                  "a 0.25 gain on one channel must be ~-12 dB vs the other");
+        }
+        // (b) the defensive no-ops: out-of-range channels/voices never
+        // crash and never change the render.
+        {
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            e.setVoiceGainChannel(-1, 0, 0.25);
+            e.setVoiceGainChannel(2, 0, 0.25);
+            e.setVoiceGainChannel(0, -1, 0.25);
+            e.setVoiceGainChannel(0, 64, 0.25);
+            e.setVoiceGainChannel(99, 99, -1.0);
+            const auto out = renderStereo(e);
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (out.first[i] != out.second[i]) ++diff;
+            addValue(c, "noop_channel_diffs", (double)diff);
+            check(c, diff == 0,
+                  "an out-of-range channel/voice must be a strict no-op");
+        }
+        // (c) the broadcast equivalence: per-channel calls with the SAME
+        // value == the broadcast setVoiceGain (bit-exact).
+        {
+            MultichannelShifter a, b;
+            check(c, a.prepare(cfg, 2) && b.prepare(cfg, 2), "prepare failed");
+            a.setVoiceGain(0, 0.4);
+            b.setVoiceGainChannel(0, 0, 0.4);
+            b.setVoiceGainChannel(1, 0, 0.4);
+            const auto oa = renderStereo(a);
+            const auto ob = renderStereo(b);
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (oa.first[i] != ob.first[i] || oa.second[i] != ob.second[i])
+                    ++diff;
+            addValue(c, "broadcast_equiv_diffs", (double)diff);
+            check(c, diff == 0,
+                  "equal per-channel gains must reproduce the broadcast bit-exactly");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 5. r43_motion_engine_glide ---------------------------------------------
+    if (harnSelected("r43_motion_engine_glide")) {
+        // THE LAWS: the motion targets ride the motor's own per-voice
+        // ratio glide -- a block-scheduled Shepard lattice (the wrapper's
+        // exact tick: apply at the block's start phase, advance by the
+        // block length) produces a CONTINUOUS gliss (no step beyond the
+        // natural slew), the voice ratios RISE at the law's rate, the
+        // wrap is inaudible (the envelope crosses at ~zero gain), and the
+        // whole render is bit-deterministic.
+        CaseResult c{"r43_motion_engine_glide"};
+        const int n = 4 * SR;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        const int block = 480;  // 10 ms -- the wrapper's typical tick
+        const double motion = 0.5;  // 12 st/s
+        const double rate = dynamics::kMotionTopRate * motion * motion;
+        Config cfg;
+        cfg.max_voices = 16;
+        cfg.voices = 16;
+        cfg.spread = false;
+        const chord::ChordRecipe rec =
+            chord::chordRecipe(chord::PowerchordWall, 0);
+        auto run = [&](std::vector<float>& out, bool dyn) {
+            AlignedDelayLine eng;
+            check(c, eng.prepare(cfg), "prepare failed");
+            uint64_t phase = 0;
+            int i = 0;
+            double ratioEarly = 0.0, ratioLate = 0.0;
+            int blockIdx = 0;
+            while (i < n) {
+                const int len = std::min(block, n - i);
+                if (dyn) {
+                    // the wrapper's R43 tick: apply at the START phase,
+                    // then advance by the block length.
+                    const double t =
+                        static_cast<double>(phase) / SR;
+                    for (int v = 0; v < 16; ++v) {
+                        const auto sv = dynamics::shepardVoice(
+                            rec.semi[v], motion, t);
+                        eng.setVoiceRatio(v, std::pow(2.0, sv.semi / 12.0));
+                        eng.setVoiceGain(v, rec.gain[v] * sv.env);
+                    }
+                    eng.setVoices(rec.nActive);
+                    phase += static_cast<uint64_t>(len);
+                }
+                eng.process(in.data() + i, out.data() + i, len);
+                if (blockIdx == 40) ratioEarly = eng.voiceStats(5).ratio;
+                if (blockIdx == 80) ratioLate = eng.voiceStats(5).ratio;
+                ++blockIdx;
+                i += len;
+            }
+            return std::make_pair(ratioEarly, ratioLate);
+        };
+        std::vector<float> out(n, 0.0f);
+        const auto ratios = run(out, true);
+        // (a) the rise law: voice 5 (home semi 12) rises at 12 st/s. The
+        // measurement window sits in the CONVERGED region (blocks 40..80
+        // -- the cold-start glide from the engine's unison default has
+        // long settled; the glide's first-order lag cancels in the SLOPE,
+        // measured over the 0.40 s between the two block ends).
+        const double riseSt =
+            12.0 * std::log2(ratios.second / ratios.first);
+        addValue(c, "voice5_rise_st_over_04s", riseSt);
+        check(c, riseSt > rate * 0.40 * 0.7 && riseSt < rate * 0.40 * 1.15,
+              "the motion did not glide at the law's rate (12 st/s)");
+        // (b) continuity -- the LOCAL-OUTLIER click law: a discontinuity
+        // is a step much larger than its immediate neighbours; the
+        // gliss's own natural slew VARIES over the cycle (the envelope
+        // concentrates the energy near the window center -- the global
+        // max step legitimately swings ~2x across the cycle, measured),
+        // so the honest gate is local: every step above the audibility
+        // floor must stay within 3x of its neighbours' steps.
+        {
+            double worst = 0.0;
+            int worstAt = -1;
+            for (int k = 1; k + 2 < n; ++k) {  // out[k+2] must stay in range
+                const double d = std::abs((double)out[k + 1] - out[k]);
+                if (d < 3e-3) continue;  // below the audibility floor
+                const double nb =
+                    std::max(std::abs((double)out[k] - out[k - 1]),
+                             std::abs((double)out[k + 2] - out[k + 1]));
+                const double r = d / (nb + 1e-9);
+                if (r > worst) { worst = r; worstAt = k; }
+            }
+            addValue(c, "worst_local_outlier", worst);
+            addValue(c, "worst_outlier_at_s",
+                     worstAt < 0 ? -1.0 : (double)worstAt / SR);
+            check(c, worst < 3.0,
+                  "a step discontinuity survived the glide (a click)");
+        }
+        // (c) bit-determinism: the same block schedule twice.
+        {
+            std::vector<float> out2(n, 0.0f);
+            run(out2, true);
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (out[i] != out2[i]) ++diff;
+            addValue(c, "determinism_diffs", (double)diff);
+            check(c, diff == 0, "the motion render is not bit-deterministic");
+        }
+        // (d) finite + the moving energy: the Shepard lattice carries its
+        // energy THROUGH the window (no fixed line -- the RMS law).
+        check(c, meas::allFinite(out.data(), out.size()), "non-finite output");
+        double rms = 0.0;
+        for (int i = 0; i < n; ++i) rms += (double)out[i] * out[i];
+        rms = std::sqrt(rms / n);
+        addValue(c, "output_rms", rms);
+        check(c, rms > 0.02,
+              "the gliding wall lost its energy (the envelope starved)");
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 6. r43_pan_engine_stereo -----------------------------------------------
+    if (harnSelected("r43_pan_engine_stereo")) {
+        // THE LAWS: the pan law through the REAL multichannel engine --
+        // one voice, full-left pan: L = the unity reference x 1.414214
+        // (the near-side compensation), R ~ silent (the far side), and
+        // the pair's POWER equals the reference's power x2 (the constant-
+        // power law end-to-end). Mid pan: both sides measurable at the
+        // table's exact constants.
+        CaseResult c{"r43_pan_engine_stereo"};
+        const int n = SR;
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        Config cfg;
+        cfg.voices = 1;
+        cfg.spread = false;
+        // the unity reference (mono, gain 1)
+        std::vector<float> ref(n, 0.0f);
+        {
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            e.process(in.data(), ref.data(), n);
+        }
+        auto stereo = [&](double pan) {
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            const auto g = dynamics::panGains(0, 16, pan);
+            e.setVoiceGainChannel(0, 0, g.gainL);
+            e.setVoiceGainChannel(1, 0, g.gainR);
+            std::vector<float> L(n, 0.0f), R(n, 0.0f);
+            const float* src[2] = {in.data(), in.data()};
+            float* dst[2] = {L.data(), R.data()};
+            e.process(src, dst, 2, n);
+            return std::make_pair(L, R);
+        };
+        // (a) full-left: L = ref x sqrt(2), R < -60 dB.
+        {
+            const auto s = stereo(1.0);
+            double maxLdev = 0.0, rmsR = 0.0, rmsRef = 0.0;
+            for (int i = SR / 4; i < n; ++i) {
+                maxLdev = std::max(maxLdev,
+                    std::fabs((double)s.first[i] -
+                              (double)ref[i] * 1.4142135623730951));
+                rmsR += (double)s.second[i] * s.second[i];
+                rmsRef += (double)ref[i] * ref[i];
+            }
+            rmsR = std::sqrt(rmsR / (n - SR / 4));
+            rmsRef = std::sqrt(rmsRef / (n - SR / 4));
+            addValue(c, "hardL_max_dev", maxLdev);
+            addValue(c, "hardR_rms", rmsR);
+            addValue(c, "ref_rms", rmsRef);
+            check(c, maxLdev < 2e-3,
+                  "the hard-left voice must be the reference x sqrt(2)");
+            check(c, rmsR < rmsRef / 1000.0,
+                  "the hard-left far side must be silent (< -60 dB)");
+        }
+        // (b) mid pan (0.5): both sides at the table's constants
+        // (near 1.306563, far 0.619657 at dev 0.5 -- the pinned row 64).
+        {
+            const auto s = stereo(0.5);
+            const auto g = dynamics::panGains(0, 16, 0.5);
+            double maxLdev = 0.0, maxRdev = 0.0;
+            for (int i = SR / 4; i < n; ++i) {
+                maxLdev = std::max(maxLdev,
+                    std::fabs((double)s.first[i] - (double)ref[i] * g.gainL));
+                maxRdev = std::max(maxRdev,
+                    std::fabs((double)s.second[i] - (double)ref[i] * g.gainR));
+            }
+            addValue(c, "mid_L_const", g.gainL);
+            addValue(c, "mid_R_const", g.gainR);
+            addValue(c, "mid_L_max_dev", maxLdev);
+            addValue(c, "mid_R_max_dev", maxRdev);
+            check(c, maxLdev < 2e-3 && maxRdev < 2e-3,
+                  "the panned sides must be the reference x the table constants");
+        }
+        // (c) the constant-power pair: L^2 + R^2 ~= 2 x ref^2 at every
+        // pan (the end-to-end energy law).
+        {
+            double worst = 0.0;
+            for (double pan = 0.125; pan <= 1.0001; pan += 0.125) {
+                const auto s = stereo(pan);
+                double pl = 0.0, pr = 0.0, pf = 0.0;
+                for (int i = SR / 4; i < n; ++i) {
+                    pl += (double)s.first[i] * s.first[i];
+                    pr += (double)s.second[i] * s.second[i];
+                    pf += (double)ref[i] * ref[i];
+                }
+                worst = std::max(worst,
+                                 std::fabs((pl + pr) / (2.0 * pf) - 1.0));
+            }
+            addValue(c, "worst_power_dev", worst);
+            check(c, worst < 0.01,
+                  "the panned pair's power must equal 2x the reference");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 7. r43_dynamic_layer_bitexact ------------------------------------------
+    if (harnSelected("r43_dynamic_layer_bitexact")) {
+        // THE MASTER GATE: with the dynamic parameters inert (motion 0,
+        // drift 0, pan 0) the R43 chord application path is BIT-IDENTICAL
+        // to the R42 law -- the composed targets (window + drift + pan)
+        // reproduce the recipe's own values BIT FOR BIT, and the rendered
+        // audio through the composed path equals the R42 direct
+        // application exactly. The default surface (chord Off) is already
+        // gated by the r15 reference hashes + the wrapper's off gate.
+        CaseResult c{"r43_dynamic_layer_bitexact"};
+        // (a) the value-level gate: every mode, every voice, the composed
+        // inert path == the recipe bitwise.
+        for (int mode = 1; mode <= chord::kRandomMode; ++mode) {
+            const chord::ChordRecipe rec = chord::chordRecipe(mode, 4321u);
+            for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                const auto sv =
+                    dynamics::shepardVoice(rec.semi[v], 0.0, 123.0);
+                const double drift =
+                    dynamics::driftCents(v, 4321u, 0.0, 123.0) / 100.0;
+                const auto pg = dynamics::panGains(v, 16, 0.0);
+                const double semiEff = sv.semi + drift;
+                const double gainL = rec.gain[v] * pg.gainL;
+                const double gainR = rec.gain[v] * pg.gainR;
+                check(c, semiEff == rec.semi[v],
+                      "the inert composed semitone diverged (mode " +
+                          std::to_string(mode) + ")");
+                check(c, gainL == rec.gain[v] && gainR == rec.gain[v],
+                      "the inert composed gain diverged (mode " +
+                          std::to_string(mode) + ")");
+            }
+        }
+        // (b) the audio-level gate: the composed application sequence
+        // (the new applyChordToEngine's exact call shape at inert
+        // dynamics) vs the R42 direct law -- bit-identical renders.
+        {
+            const int n = 3 * SR;
+            const auto in = gen::tone(220.0, SR, n, 0.5);
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 16;
+            cfg.spread = false;
+            const chord::ChordRecipe rec =
+                chord::chordRecipe(chord::Cathedrals, 0);
+            const double g = std::pow(2.0, 3.0 / 12.0);  // a global pitch
+            std::vector<float> outA(n, 0.0f), outB(n, 0.0f);
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare A failed");
+                for (int v = 0; v < 16; ++v)
+                    e.setVoiceRatio(
+                        v, g * std::pow(2.0, rec.semi[v] / 12.0));
+                for (int v = 0; v < 16; ++v) e.setVoiceGain(v, rec.gain[v]);
+                e.setVoices(rec.nActive);
+                e.process(in.data(), outA.data(), n);
+            }
+            {
+                AlignedDelayLine e;
+                check(c, e.prepare(cfg), "prepare B failed");
+                // the R43 composed path, inert dynamics (the exact code
+                // shape of the extended applyChordToEngine)
+                double semiEff[16], gainEff[16];
+                for (int v = 0; v < 16; ++v) {
+                    const auto sv =
+                        dynamics::shepardVoice(rec.semi[v], 0.0, 0.0);
+                    const double dr =
+                        dynamics::driftCents(v, 0u, 0.0, 0.0) / 100.0;
+                    semiEff[v] = sv.semi + dr;
+                    gainEff[v] = rec.gain[v] * sv.env;
+                }
+                for (int v = 0; v < 16; ++v)
+                    e.setVoiceRatio(
+                        v, g * std::pow(2.0, semiEff[v] / 12.0));
+                const auto pg0 = dynamics::panGains(0, 16, 0.0);
+                if (pg0.gainL != 1.0 || pg0.gainR != 1.0) {
+                    check(c, false, "the pan gate is not unity");
+                }
+                for (int v = 0; v < 16; ++v) e.setVoiceGain(v, gainEff[v]);
+                e.setVoices(rec.nActive);
+                e.process(in.data(), outB.data(), n);
+            }
+            long diff = 0;
+            for (int i = 0; i < n; ++i)
+                if (outA[i] != outB[i]) ++diff;
+            addValue(c, "bitexact_diffs", (double)diff);
+            check(c, diff == 0,
+                  "the inert dynamic layer changed the chord audio");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
 }
 
 int main(int argc, char** argv) {
@@ -8118,6 +9538,8 @@ int main(int argc, char** argv) {
         {"r26", casesR26},                    {"r34", casesR34},
         {"r35", casesR35},                    {"r36", casesR36},
         {"r37", casesR37},                    {"r38", casesR38},
+        {"r41", casesR41},                    {"r42", casesR42},
+        {"r43", casesR43},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

@@ -48,6 +48,8 @@
 
 #include "octavox_params.h"
 
+#include "octavox/chord.hpp"
+#include "octavox/dynamics.hpp"  // R43: the chord dynamics module
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
 
@@ -143,13 +145,27 @@ private:
     MultichannelShifter engine_;
     Config cfg_{};            // the engine configuration (core defaults until
                               // a state restore carries others)
-    Surface surface_{};       // the live 39-value mirror; written ONLY from
+    Surface surface_{};       // the live 52-value mirror; written ONLY from
                               // process() (audio thread; authoritative) and
                               // from setState (host guarantees processing is
                               // paused -- documented reliance)
     int channels_ = 2;        // negotiated bus channel count (1 or 2)
     bool engineReady_ = false;
     bool active_ = false;
+
+    /// R42: the last applied chord recipe's active voice count (0 = no
+    /// chord applied). Feeds the telemetry poll's voice count in chord
+    /// mode (the manual Voices parameter is inert there). Audio thread.
+    int lastChordVoices_ = 0;
+
+    /// R43: the dynamic layer's phase -- the number of stream samples
+    /// processed since the cycle's last home position. The block tick
+    /// applies the motion/drift targets at the block's START phase and
+    /// then advances by the block length (the phase law, pinned by the
+    /// wrapper suite). Reset to 0 on every layer-defining edit (mode,
+    /// seed, motion, drift: the cycle restarts at the recipe's home
+    /// position). Audio thread.
+    uint64_t dynSamplePos_ = 0;
 
     // -- R31: m02-style telemetry (poller + dirty bits; see telemetry.hpp) --
     TelemetryPoller telemetry_;
@@ -172,8 +188,45 @@ private:
                                         ? static_cast<double>(processSetup.sampleRate)
                                         : cfg_.sample_rate; }
     double globalRatio() const;
+    /// R42: is the chord layer active (surface chord mode > 0)?
+    bool chordActive() const { return surface_.chordMode >= 0.5; }
+    /// R43: is the DYNAMIC layer active (a chord mode AND at least one of
+    /// motion/drift nonzero)? When false the block tick touches the
+    /// engine ZERO times (the default surface is bit-identical to the
+    /// pre-R43 behaviour -- the master neutrality law).
+    bool dynamicsActive() const {
+        return chordActive() && (surface_.chordMotion != 0.0 ||
+                                 surface_.chordDrift > 0.0);
+    }
+    /// R43: is the PAN layer engaged (pan > 0 on a stereo configuration)?
+    /// Mono ignores the pan (one channel = no field; the broadcast gain
+    /// path is used unchanged).
+    bool panActive() const {
+        return surface_.chordPan > 0.0 && channels_ > 1;
+    }
+    /// Push `n` per-voice layer gains through the pan law: pan inactive ->
+    /// the BROADCAST setVoiceGain (the R42 call, bit-identical); active ->
+    /// per-channel setVoiceGainChannel with layer_gain * pan_gain (the
+    /// equal-power-x2 law; the engine's own ramps carry the transition).
+    /// nSlots selects the pan grid (16 chord slots / 8 manual slots).
+    void pushVoiceGains(const double* gains, int n, int nSlots);
+    /// R43: re-apply the MANUAL layer's gains through the pan law (the
+    /// pan parameter's manual-mode handler -- ratios/mutes/delays are
+    /// untouched; only the gains move).
+    void applyManualGains();
+    /// R42: apply the chord recipe (mode, seed) to the engine's voice
+    /// layer: all kEngineVoiceCapacity slots get ratio + gain (no stale
+    /// state can survive a preset switch), then setVoices(nActive) -- the
+    /// motor's activation/gain/normalisation ramps make the switch
+    /// click-free by construction.
+    void applyChordToEngine();
+    /// R42: re-apply the MANUAL surface's voice layer (the chord->Off
+    /// transition: the manual values were mirroring all along).
+    void applyManualVoices();
     /// setSpread/setRatio clear the per-voice overrides (core contract), so
-    /// the wrapper re-applies every non-zero voice offset after them.
+    /// the wrapper re-applies every non-zero voice offset after them; in
+    /// chord mode the recipe is re-applied on top (the chord owns the
+    /// voice layer -- the Pitch glide carries the whole chord).
     void retargetRatios();
     void applyVoiceRatio(int v);
     /// Apply ONE parameter (plain value) to the surface mirror + the engine.

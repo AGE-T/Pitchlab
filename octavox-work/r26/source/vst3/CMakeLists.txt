@@ -156,6 +156,16 @@ add_library(octavox_core_vst3 STATIC
     # contract; MultichannelShifter owns one, running BEFORE the width
     # stage).
     ../src/low_end.cpp
+    # R42: the Chord Architecture recipe module -- the 13 fixed chord
+    # presets + the seeded splitmix64 random generator (the static layer;
+    # include/octavox/chord.hpp carries the full contract; the wrapper's
+    # chord layer applies the recipes through the direct motor API).
+    ../src/chord.cpp
+    # R43: the Chord Architecture's DYNAMIC layer -- the Shepard glide +
+    # the seeded per-voice drift + the per-voice pan law (pure pinned-
+    # constant arithmetic; include/octavox/dynamics.hpp carries the full
+    # contract; the wrapper's block scheduler drives it).
+    ../src/dynamics.cpp
 )
 target_include_directories(octavox_core_vst3 PUBLIC ../include ../src)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86|x86)$")
@@ -415,6 +425,101 @@ if(NOT MSVC)
     target_compile_options(octavox_r40_coexistence PRIVATE -Wall -Wextra)
 endif()
 add_dependencies(octavox_r40_coexistence octavoxnative)
+
+# ---------------------------------------------------------------------------
+# R41: the deep-harmonics coexistence probe (R40 vs R41 bundles: default
+# lockstep bit-exact + the E3-ceiling fix measured on both real modules).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r41_coexistence
+    octavox_r41_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r41_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r41_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r41_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r41_coexistence PRIVATE sdk sdk_hosting)
+target_include_directories(octavox_r41_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r41_coexistence PRIVATE -Wall -Wextra)
+endif()
+add_dependencies(octavox_r41_coexistence octavoxnative)
+
+# ---------------------------------------------------------------------------
+# R42: the chord-architecture coexistence probe (R41 vs R42 bundles: the
+# append law in the surface, default lockstep bit-exact (the chord Off
+# gate), the 16-partial Harmonic Series recipe measured on the real module,
+# the R button's seed law, and the v6/v5 state compatibility chain).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r42_coexistence
+    octavox_r42_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r42_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r42_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r42_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r42_coexistence PRIVATE sdk sdk_hosting)
+target_include_directories(octavox_r42_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r42_coexistence PRIVATE -Wall -Wextra)
+endif()
+add_dependencies(octavox_r42_coexistence octavoxnative)
+
+# ---------------------------------------------------------------------------
+# R43: the chord-dynamics coexistence probe (R42 vs R43 bundles: the append
+# law in the surface, default lockstep bit-exact (the 0/0/0 gates), the
+# motion/drift/pan laws measured on the real module, the v7/v6 state chain).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r43_coexistence
+    octavox_r43_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r43_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r43_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r43_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r43_coexistence PRIVATE sdk sdk_hosting)
+target_include_directories(octavox_r43_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r43_coexistence PRIVATE -Wall -Wextra)
+endif()
+add_dependencies(octavox_r43_coexistence octavoxnative)
+
+# ---------------------------------------------------------------------------
+# R42: the factory preset pack generator (18 hand-tuned programs as
+# .vstpreset files -- the "nagyobb preset pack" delivery).
+# ---------------------------------------------------------------------------
+add_executable(octavox_preset_pack
+    octavox_preset_pack.cpp
+    octavox_params.cpp)
+target_compile_definitions(octavox_preset_pack PRIVATE ${OCTAVOX_VST3_VARIANT_DEF})
+target_link_libraries(octavox_preset_pack PRIVATE octavox_core_vst3 sdk)
+target_include_directories(octavox_preset_pack PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_preset_pack PRIVATE -Wall -Wextra)
+endif()
 
 # ---------------------------------------------------------------------------
 # R33: the minimal-editor logic + renderer test suite (platform-free model

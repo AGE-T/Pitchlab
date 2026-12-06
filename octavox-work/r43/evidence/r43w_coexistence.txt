@@ -1,0 +1,62 @@
+R43 CHORD-DYNAMICS COEXISTENCE PROBE
+  new (this round) : /home/z/my-project/octavox-work/r26/source/vst3/build_r43w/bin/Release/../../VST3/Release/PitchLab_Lagrange6_Balanced_R43.vst3
+  old (previous)   : /tmp/r42bundle/PitchLab_Lagrange6_Balanced_R42.vst3
+
+[1] simultaneous load + factory identity
+  R43 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43: exactly one Audio Module Class with the expected id
+  R42 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42: exactly one Audio Module Class with the expected id
+
+[2] the side-by-side identity laws + the append law
+  [ok] the two processor class FUIDs differ (distinct plug-ins for the host)
+  [ok] the new factory registers the round-tagged name (... R43)
+  [ok] the old factory registers the previous round's name (... R42)
+  [ok] the names differ exactly by the round tag (R43 vs R42)
+  param counts: R43 = 55, R42 = 52
+  [ok] the append law: R43 exposes 55 parameters (the three dynamic-layer slots appended), R42 its own 52 -- no id renumbered
+
+[3] DEFAULT-surface lockstep (mode 0 + motion/drift/pan 0: the gates)
+  144000 samples, 0 differing
+  [ok] the DEFAULT surfaces' audio is BIT-IDENTICAL (R43's dynamic layer is inert at 0/0/0 -- the pre-R43 matrices untouched by construction)
+
+[4a] THE MOTION, measured on the real module (mode 9 + id 52 = +0.5)
+  motion 0 vs +0.5 (12 st/s): 144000 / 144000 samples differ
+  [ok] the Shepard glide is LIVE on the shipped module (the whole lattice rides the window)
+  R43(fresh A) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43(fresh A): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state A)
+  R43(fresh B) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43(fresh B): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state B)
+  the same motion schedule, fresh pair: 0 differing
+  [ok] the block-tick scheduler is DETERMINISTIC on the shipped module (the same schedule, bit-identical)
+
+[4b] THE DRIFT, measured (motion 0, id 53 = 0.6, two seeds)
+  drift on, seed 7 vs 8: 144000 / 144000 samples differ
+  [ok] the seeded drift rides the CHORD SEED (one identity, one behavior -- the seeds' wander differs)
+
+[4c] THE PAN, measured in stereo (id 54 = 1.0, full spread)
+  [ok] the new module negotiates stereo
+  pan 0: 0 L/R differences; pan 1: 144000
+  power: rmsL 0.03026 rmsR 0.00657 vs the dual-mono ref 0.02181 (L^2+R^2 / 2ref^2 = 1.0079)
+  [ok] at pan 0 the stereo output is bit-exact dual-mono
+  [ok] the full-spread chord decorrelates L/R (voice 0 hard left, the last voice hard right)
+  [ok] the panned pair's power equals 2x the dual-mono reference (the equal-power-x2 law, end to end)
+  [ok] the new module returns to mono
+
+[5] state round-independence (the R40 law, in the R43 direction)
+  R43(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R43" id 204236E4C3A226F663EF3E1135F521E7 version 1.6.0
+  [ok] R43(fresh): exactly one Audio Module Class with the expected id
+  R42(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42(fresh): exactly one Audio Module Class with the expected id
+  [ok] both modules reload (fresh state for the lockstep)
+  [ok] both instances save state
+  blob sizes: new 592 bytes ('OVR1' v7), old 568 bytes ('OVR1' v6)
+  [ok] the v7 blob is the v6 + 24 bytes (the three appended doubles)
+  [ok] the old round's v6 blob restores into the new instance
+  [ok] the old round's blob restores into the old instance too
+  post-restore lockstep (old session in the new round): 0 differing
+  [ok] the restored old session drives the new round's engine BIT-IDENTICALLY (the dynamic slots at their defaults)
+
+r43-coexistence: ALL LAWS HOLD (0 failures)

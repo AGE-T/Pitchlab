@@ -53,6 +53,8 @@
 #include <unistd.h>
 #endif
 
+#include "octavox/chord.hpp"   // R43: the recipe (the dyn bench rows)
+#include "octavox/dynamics.hpp"  // R43: the dynamic laws (the dyn bench rows)
 #include "octavox/dsp.hpp"
 
 using namespace octavox;
@@ -220,7 +222,7 @@ static bool parseSimdMode(const std::string& s, simd::Mode& out) {
 void runCase(const std::string& name, int voices, int channels, int block,
              int detection_interval, int audio_seconds, int repeats,
              std::vector<BenchRow>& rows, int sample_rate = 48000,
-             bool surface = false) {
+             bool surface = false, bool dyn = false) {
     const int sr = sample_rate;
     const int n = audio_seconds * sr;
     // identical input for every channel (deterministic LCG, seed 2025)
@@ -245,6 +247,10 @@ void runCase(const std::string& name, int voices, int channels, int block,
     cfg.sample_rate = sample_rate;
     cfg.ratio = std::pow(2.0, 400.0 / 1200.0);  // +4 st (non-trivial path)
     cfg.voices = voices;
+    // R42: the 16-voice cases carry the Chord Architecture's engine
+    // capacity (max_voices 16 -- the wrapper's kEngineVoiceCapacity law);
+    // every pre-R42 case keeps the core default 8.
+    cfg.max_voices = (voices > 8) ? 16 : 8;
     cfg.detection_interval = detection_interval;
     cfg.simd = g_simd;  // R24
 
@@ -286,8 +292,35 @@ void runCase(const std::string& name, int voices, int channels, int block,
         const double t0 = nowSec();
         int done = 0;
         int rampStage = 0;
+        uint64_t dynPhase = 0;  // R43: the tick's phase clock
         while (done < n) {
             const int k = std::min(block, n - done);
+            if (dyn) {
+                // R43: the dynamic layer's block tick -- the wrapper's
+                // EXACT per-block application (the recipe + the motion
+                // window + the drift + the pan, pushed between process()
+                // calls; measured as part of the RT path, like the R15-P2
+                // surface retargets).
+                const double t = static_cast<double>(dynPhase) / sample_rate;
+                const chord::ChordRecipe rec =
+                    chord::chordRecipe(chord::HarmonicSeries, 0);
+                for (int v = 0; v < 16; ++v) {
+                    const dynamics::ShepardVoice sv =
+                        dynamics::shepardVoice(rec.semi[v], 0.5, t);
+                    const double driftC =
+                        dynamics::driftCents(v, 77u, 0.5, t);
+                    m.setVoiceRatio(v, std::pow(2.0,
+                        (sv.semi + driftC / 100.0) / 12.0));
+                    const dynamics::PanGains pg =
+                        dynamics::panGains(v, 16, 1.0);
+                    const double g = rec.gain[v] * sv.env;
+                    m.setVoiceGainChannel(0, v, g * pg.gainL);
+                    if (channels > 1)
+                        m.setVoiceGainChannel(1, v, g * pg.gainR);
+                }
+                m.setVoices(rec.nActive);
+                dynPhase += static_cast<uint64_t>(k);
+            }
             m.process(inP.data(), outP.data(), channels, k);
             done += k;
             if (surface && done == n / 4) {
@@ -339,6 +372,9 @@ struct CaseSpec {
     int voices, channels, block, detection_interval;
     int audio_seconds, repeats, sample_rate;
     bool surface;
+    bool dyn = false;  // R43: the dynamic layer's per-block tick (the
+                       // wrapper's exact application: 16 ratios + gains
+                       // re-pushed between process() calls, every block)
 };
 
 static const CaseSpec kBenchCases[] = {
@@ -360,6 +396,23 @@ static const CaseSpec kBenchCases[] = {
     {"mono_8v_b128_96k_ctrl512", 8, 1, 128, 512, 5, 3, 96000, false},
     // R15-P2: per-voice-surface overhead case (48 kHz, surface ACTIVE)
     {"mono_8v_b128_surface", 8, 1, 128, 64, 5, 3, 48000, true},
+    // R42 (Chord Architecture I): the 16-voice capacity rows -- the
+    // engine runs SIXTEEN active voices (the chord recipes' domain) at
+    // 48 kHz and 96 kHz, mono and stereo. The R24 measurement law
+    // re-run for the record: the voice loop is the dominant per-sample
+    // cost, so the expectation is ~2x the 8-voice rows.
+    {"mono_16v_b128", 16, 1, 128, 64, 5, 3, 48000, false},
+    {"stereo_16v_b128", 16, 2, 128, 64, 5, 3, 48000, false},
+    {"mono_16v_b128_96k", 16, 1, 128, 64, 5, 3, 96000, false},
+    // R43 (Chord Architecture II): the dynamic layer's rows -- the SAME
+    // 16-voice configurations with the block tick ACTIVE (the motion
+    // window + the drift + the full pan re-pushed EVERY block through the
+    // motor API -- the heaviest legal dynamic schedule; the expectation:
+    // the tick's ~50 setter calls per 128-sample block are noise against
+    // the voice loop's 16*128 reads).
+    {"mono_16v_b128_dyn", 16, 1, 128, 64, 5, 3, 48000, false, true},
+    {"stereo_16v_b128_dyn", 16, 2, 128, 64, 5, 3, 48000, false, true},
+    {"mono_16v_b128_dyn_96k", 16, 1, 128, 64, 5, 3, 96000, false, true},
 };
 static const int kBenchCaseCount =
     static_cast<int>(sizeof(kBenchCases) / sizeof(kBenchCases[0]));
@@ -1008,7 +1061,8 @@ int main(int argc, char** argv) {
                     (int)rows.size() + 1, (int)wanted.size());
         std::fflush(stdout);
         runCase(s.name, s.voices, s.channels, s.block, s.detection_interval,
-                s.audio_seconds, s.repeats, rows, s.sample_rate, s.surface);
+                s.audio_seconds, s.repeats, rows, s.sample_rate, s.surface,
+                s.dyn);
     }
 
     std::printf("%-26s %5s %3s %5s %5s %6s %3s %12s %10s %10s %8s\n",
@@ -1023,9 +1077,9 @@ int main(int argc, char** argv) {
                     r.steady_allocs);
     }
     std::printf("%s\n%s\n", std::string(110, '-').c_str(), versionString());
-    std::printf("# note: %d cases -- R16-P2 adds mono_8v_b128_96k_ctrl512 "
-                "(detector-cost isolation at 96 kHz); the delivered "
-                "round-15 bench had 12 cases\n",
+    std::printf("# note: %d cases -- R43 adds the dynamic-tick rows (the block "
+                "scheduler: motion + drift + pan re-pushed every block); R42 "
+                "added the 16-voice rows; the round-15 bench had 12 cases\n",
                 (int)rows.size());
 
     if (!jsonPath.empty()) {

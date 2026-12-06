@@ -92,3 +92,17 @@ octavox-work/r40/stage/
 octavox-work/r40/r38_reference/
 # agent scratch (subagent work records)
 agent-ctx/
+# R41: fresh build dirs (the round's gates ran from them; not evidence)
+octavox-work/r26/source/build_r41/
+octavox-work/r26/source/build_r41_asan/
+octavox-work/r26/source/vst3/build_r41/
+# the R41 delivery stage (local assembly; the shipped artifact is public/PitchLab_R41_DeepHarmonics_VST3.zip)
+octavox-work/r41/stage/
+octavox-work/r26/source/vst3/dual_nulltest_out/
+# the R38 reference bundle extracted for the R41+ coexistence probes (re-extract
+# from public/PitchLab_R38_RealMaterial_VST3.zip; local only)
+octavox-work/r38/PitchLab_Lagrange6_Balanced.vst3/
+# R43: the delivery package staging trees (the shipped artifacts are
+# public/PitchLab_R43_ChordDynamics_VST3.zip and _Windows_x64.zip)
+octavox-work/r43/pkg/
+octavox-work/r43/pkg_win/

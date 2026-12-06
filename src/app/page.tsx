@@ -1,4 +1,157 @@
-// R40 (current round): VERSIONED NAMES — the round-tagged plugin identity,
+// R43 (current round): CHORD ARCHITECTURE II — the dynamic layer, delivered
+// on the accepted plan's second stage (R42 = static, R43 = THIS, R44 =
+// morphing): the SHEPARD GLIDE (Chord Motion, id 52, [-1,+1], default 0 =
+// off — every recipe voice rides a 4-octave window [0,+48] st with a tent
+// envelope; the lattice glides at 48*m*|m| st/s; a voice crossing an edge
+// wraps at ZERO envelope, the inaudible Risset crossing — the chord keeps
+// its intervals mod 4 octaves forever; on the octave-spaced recipes this
+// is the TRUE Shepard-tone illusion), the SEEDED DRIFT (Chord Drift, id
+// 53, [0,1], default 0 — per-voice triangle LFOs, periods 21..34 s, the
+// periods + phases are integer splitmix64 draws from the CHORD SEED: the
+// same seed that fixes the recipe fixes its drift), and the PER-VOICE PAN
+// (Chord Pan, id 54, [0,1], default 0 — the voices spread evenly across
+// the field on the equal-power-x2 law gainL^2+gainR^2=2 over two pinned
+// 129-entry cos tables, carried by the NEW setVoiceGainChannel core API;
+// works in BOTH layers, mono ignores it). All three laws are pure
+// pinned-constant arithmetic (no libm transcendental at runtime — bit-
+// exact on every platform). THE SCHEDULER: the wrapper's per-process()
+// block tick applies the moving targets through the SAME one-bit-exact
+// ratio path and advances the phase; the motor's own glide (0.9995/sample)
+// + gain ramps make the motion CLICK-FREE by construction (worst
+// local-outlier step ratio measured 1.12). Same (surface, block sequence)
+// -> bit-identical audio (measured on the real module: a fresh instance
+// pair renders 0 differing samples). THE SURFACE (append-only): ids
+// 52/53/54; kNumParams 52 -> 55; state blob v6 -> v7 (v7 = v6 + 3 plain
+// doubles; every v1..v6 blob restores with the dynamic slots at 0/0/0 —
+// the default audio is BIT-IDENTICAL to R42, proven 144000/144000 on the
+// real bundles). THE PRESET PACK grows 18 -> 24 (six dynamic-layer
+// programs: Risset Rise, Falling Cathedral, Ever-Rising Cloud, Drifting
+// Cluster, Panoramic Wall, Shepard Bells). Core 16.7.0 -> 16.8.0 (one API
+// addition, zero behavior change), identity 1.5.0 -> 1.6.0, R43 FUIDs
+// minted ({204236E4-...}). Editor: the CHORD panel's second row
+// (MOTION/DRIFT/PAN), 784x624 -> 784x656, golden re-pin
+// 0x0a28770ffe17a931 -> 0x963dd137d244d82a. Matrix: core 163/163 Release
+// AND ASan/UBSan (7 new r43 gates), wrapper 30/30, module 19/19, UI 13/13,
+// validator 47/47, dual-nulltest PASS, coexistence probe R42 vs R43 ALL
+// LAWS HOLD; CPU: the full dynamic tick costs 2.3% (mono 16v+dyn 24.38x
+// realtime). Delivery: PitchLab_R43_ChordDynamics_VST3.zip.
+//
+// R43-W (the platform-port follow-up, delivered on the user's request
+// "Buildeljünk majd egy friss windows vst3-at is."): the SAME R43 feature
+// set cross-built for WINDOWS x64 (the recorded zig 0.13.0 toolchain
+// deviation, re-acquired after the sandbox reset) — a genuine PE32+ x86-64
+// DLL (712 192 bytes, MS x64 ABI) with the 55-parameter surface, blob v7,
+// the IPitchTelemetry vendor interface, the 24-preset pack in the bundle,
+// and the Win32 editor layer's FIRST SHIPPED BINARY (user32+gdi32). The
+// verification: the fresh Linux twin's FULL matrix (core 163/163 Release
+// AND ASan/UBSan, wrapper 30/30, module 19/19, validator 47/47, UI 13/13,
+// the R42-vs-R43 coexistence probe ALL LAWS HOLD, preset regeneration
+// 24/24 byte-identical) + the Windows module's machine-code + structural
+// record (ymm=275 vfmadd=26 cpuid=3 xgetbv=1 — IDENTICAL counts to the
+// R32-W record; 119/123 kernel byte-sequences; 12 Windows system DLL
+// imports only; the R43 FUID + the telemetry IID found; moduleinfo.json
+// byte-identical to the twin's). Delivery:
+// PitchLab_R43_ChordDynamics_Windows_x64.zip.
+
+// R42 (previous round): CHORD ARCHITECTURE I — the static layer, delivered
+// on the user's requests ("Szeretném kipróbálni 16 hanggal is." + "A chord
+// mód egy R gomb megnyomására mindig egy új chordot adjon random." +
+// "Ezeket össze kellene rakni egy nagyobb preset packból."): the engine's
+// voice capacity opens to SIXTEEN (the wrapper prepares max_voices 16 —
+// capacity is plumbing: at chord Off the processing prefix never exceeds
+// the manual count, so the default audio is BIT-IDENTICAL to R41, proven
+// 144000/144000 on the real bundles), 13 fixed chord presets + the seeded
+// RANDOM mode address all 16 slots through the DIRECT motor API (the
+// recipe semitones may exceed the manual +-24 st surface: the 16th
+// harmonic is +48 st, the 16th subharmonic -48; ONE bit-exact ratio path —
+// the same formula as the manual offsets), and the inharmonic families
+// carry their exact laws as pinned constants (Harmonic Series 12*log2(n)
+// gain 1/n; Subharmonic -12*log2(n) gain 1/sqrt(n) — the R41 acoustic
+// recede doctrine; Bell Cloud the uniform-beam stretched-partial law
+// 12*log2(((2n+1)/3)^2) — partial 2 at 2.78x, partial 3 at 5.44x, the
+// measured 2.76x/5.4x family; Natural Harmonic = the user's original
+// 8-voice +36 st table). THE R BUTTON: the seed steps (seed+1) mod 4096
+// and the mode switches to Random — every press is a NEW DETERMINISTIC
+// chord (splitmix64, integer decisions only: structure family x scale x
+// octave dispersion x gain family; every semitone on the integer grid in
+// [0, +47 st] — the anti-aliasing domain law); pinned: 128/128 seed steps
+// differ, the same seed bit-identical, 256 seeds >= 230 distinct recipes.
+// THE SURFACE (append-only): id 50 Chord Mode (0..14, default 0 = Off —
+// the chord layer is INERT, bit-neutral), id 51 Chord Seed (0..4095);
+// kNumParams 50 -> 52; the state blob rolls v5 -> v6 (v6 = v5 + 2 plain
+// doubles; every v1..v5 blob restores with the chord slots at their
+// bit-neutral defaults). The spread table extends 8 -> 16 (rows 1..8
+// BIT-UNCHANGED — the whole pre-R42 matrix untouched). The editor gained
+// the CHORD panel (784x520 -> 784x624; the mode cycler, the seed field,
+// the R button, the live recipe voice count; golden re-pin
+// 0xad367e7b63b86c71 -> 0x0a28770ffe17a931). THE PRESET PACK: 18
+// hand-tuned factory programs as .vstpreset files (the SDK's documented
+// format, our 'OVR1' v6 blob as both the component and the controller
+// chunk) — the 13 chord presets as full instruments + Random Cloud (seed
+// 1977) + 4 combinations (Deep Powerchord, Wide Cathedrals, Subharmonic
+// Bass Stack, Bell Shimmer), shipped in the bundle's Resources/Presets +
+// the delivery zip's PresetPack. Core 16.6.1 -> 16.7.0, identity 1.4.0 ->
+// 1.5.0, FUIDs re-minted per the R40 law (processor
+// {873F1EDC-CA01-DD3E-E016-3EB3085A469D}). THE CROWN PROOF
+// (vst3/octavox_r42_coexistence.cpp): the real shipped R41 and R42
+// bundles loaded side by side — the append law visible (52 vs 50
+// parameters, no id renumbered), default lockstep BIT-IDENTICAL, the
+// 16-partial Harmonic Series measured on the real module (the 3520 Hz
+// partial-16 line = the +48 st wide-ratio law), the R button's seed law
+// (seed 7 vs 8: 144000/144000 samples differ; the same seed on a fresh
+// pair: bit-identical), and the v6/v5 state chain (the old round's blob
+// restores into the new instance, bit-identical lockstep). Matrix: core
+// 150 -> 156 Release AND ASan/UBSan (6 new r42 gates), wrapper 23 -> 26,
+// module 19/19, UI 13/13 under real X11, validator 47/47, dual-nulltest
+// PASS, machine-code record identical SIMD counts to the R35-R41 twins,
+// CPU: mono 16v 48k 24.96x realtime / 96k 12.36x (the Balanced build —
+// comfortably real-time). Delivery: PitchLab_R42_ChordArchitecture_VST3.zip
+// (Linux bundle + the 18-preset pack + report + README + logs + the probe
+// output + screenshots).
+
+// R41 (previous round): DEEP HARMONICS — the E3 ceiling law, delivered on
+// the user's bug report ("A harmonikus generátór 5-6 harmonikust generál E3
+// feletti zónában. A harmonikus generátornak egy mély hangot kellene
+// generálnia. Nem a közép tartományban kellene ezt előállítani. Jó lenne
+// ennek utánamenni, máshol ezt hogyan oldaják meg."). THE DIAGNOSIS
+// (measured in the shipped 16.6.0): the R35 harmonic bank generated five
+// partials (n = 2..6) at the tracked pitch UNCONDITIONALLY — a 70 Hz note
+// put its stack at 140..420 Hz (four of five partials above E3), an E2
+// note at E3..B4 entirely — and the bank's high-pass sat AT the crossover
+// (the missing-fundamental school), filtering out exactly the deep
+// partials it should have kept. THE RESEARCH (the request's explicit
+// ask): three industry classes — psychoacoustic replacement (MaxxBass,
+// RBass: harmonics deliberately above the band edge — what we had),
+// subharmonic synthesis (LoAir/Lowender/Submarine: below f0 — our SUB
+// section), bass saturation (order-limited low harmonics of the low band).
+// THE LAW: nothing the bank generates may land above the E3 line
+// (kDeepCeilingHz = 165.0 Hz): the partial count is floor(E3/f0) per
+// block (E1 -> {82.5, 123.75, 165}; A1 -> {110, 165}; B1..E2 -> the
+// single deep octave line; above E2 the bank stays closed — the mid-range
+// buzz is impossible BY CONSTRUCTION), the bank's HP2 moves to a 20 Hz
+// infrasonic guard, the recipe re-normalizes over the active count (the
+// deep line measures 2.4x louder — the energy concentrates), and count
+// changes ride a click-free dip (the sub's octave-switch law mirrored).
+// Core 16.6.0 -> 16.6.1, identity 1.3.0 -> 1.4.0, FUIDs re-minted per the
+// R40 law (processor {EA63B8B2-D8DA-4EDD-9D0F-147F84126DBD}). THE CROWN
+// PROOF (vst3/octavox_r41_coexistence.cpp): the real shipped R40 and R41
+// bundles loaded side by side, a 65 Hz bass with Harmonics ON — R41's
+// layer is the deep 130 Hz line at 0.034 amplitude with every above-E3
+// probe below 2% of it; R40's layer carries the full 195..390 Hz stack
+// (the reported bug, quantified on the shipped module). Default-surface
+// audio BIT-IDENTICAL between the rounds (144000/144000), state blobs
+// byte-identical, cross-restorable. Matrix: core 147 -> 150 Release AND
+// ASan/UBSan (3 new r41 gates; two r35 cases revised to the new law; one
+// r38 S3 gate recalibrated with the probe-measured justification — the
+// estimate stream is bit-identical pre/post R41, the wander is a metric
+// anchoring difference of the single-line layer, not engine instability),
+// wrapper 23/23, module 19/19, UI 13/13 under real X11 (golden re-pin
+// 0x9574cf7dcb479c22 -> 0xad367e7b63b86c71 for the round tag), validator
+// 47/47, machine-code record identical SIMD counts to the R35-R40 twins.
+// Delivery: PitchLab_R41_DeepHarmonics_VST3.zip (Linux bundle + report +
+// README + logs + the coexistence probe output + screenshots).
+
+// R40 (previous round): VERSIONED NAMES — the round-tagged plugin identity,
 // delivered on the user's request ("PitchLab_Lagrange6_Balanced.vst3 -
 // szeretném, ha bevezetnénk egy vst verziózást a névbe. A probléma az, hogy
 // mindig felül kell írjam a régit és a vst sem jelenik meg ugyanazzal a
@@ -290,6 +443,20 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
+const R43_REPORT =
+  "/home/z/my-project/OCTAVOX_R43_CHORD_DYNAMICS.md";
+const R43_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R43_CHORD_DYNAMICS.md");
+// R43-W: the Windows-build round report (the same round's platform port:
+// the toolchain restoration, the twin gates, the machine-code record).
+const R43W_REPORT =
+  "/home/z/my-project/octavox-work/r43/OCTAVOX_R43_WINDOWS_BUILD.md";
+const R43W_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R43_WINDOWS_BUILD.md");
+const R42_REPORT =
+  "/home/z/my-project/OCTAVOX_R42_CHORD_ARCHITECTURE.md";
+const R42_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R42_CHORD_ARCHITECTURE.md");
+const R41_REPORT =
+  "/home/z/my-project/OCTAVOX_R41_DEEP_HARMONICS.md";
+const R41_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R41_DEEP_HARMONICS.md");
 const R40_REPORT =
   "/home/z/my-project/OCTAVOX_R40_VERSIONED_NAMES.md";
 const R40_REPORT_LOCAL = path.join(process.cwd(), "OCTAVOX_R40_VERSIONED_NAMES.md");
@@ -354,7 +521,21 @@ const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 const ZIP_NAME = "Octavox_RE_evidence_round23.zip";
 const R22_ZIP_NAME = "Octavox_RE_evidence_round22.zip";
 const R21_ZIP_NAME = "Octavox_RE_evidence_round21.zip";
-// R40: the versioned-names round build (the current delivery: Linux; the
+// R43-W: the chord-dynamics round's WINDOWS x64 build (the user's request
+// "Buildeljünk majd egy friss windows vst3-at is." — the full R43 surface
+// cross-built with the recorded zig 0.13.0 deviation, the Win32 editor
+// layer's first shipped binary, the 24-preset pack, machine-code verified).
+const R43_WIN_ZIP = "PitchLab_R43_ChordDynamics_Windows_x64.zip";
+// R43: the chord-dynamics round build (the Linux delivery of the same
+// round — the Windows build above is its platform twin).
+const R43_DEMO_ZIP = "PitchLab_R43_ChordDynamics_VST3.zip";
+// R42: the chord-architecture round build (the previous delivery: Linux; the
+// Windows twin built by CI — no Zig toolchain in this environment).
+const R42_DEMO_ZIP = "PitchLab_R42_ChordArchitecture_VST3.zip";
+// R41: the deep-harmonics round build (the previous delivery: Linux; the
+// Windows twin built by CI — no Zig toolchain in this environment).
+const R41_DEMO_ZIP = "PitchLab_R41_DeepHarmonics_VST3.zip";
+// R40: the versioned-names round build (the previous delivery: Linux; the
 // Windows twin built by CI — no Zig toolchain in this environment).
 const R40_DEMO_ZIP = "PitchLab_R40_VersionedNames_VST3.zip";
 // R38: the real-material round build (the previous delivery: Linux; the
@@ -387,6 +568,10 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r43Report = readFirstExisting([R43_REPORT, R43_REPORT_LOCAL]);
+  const r43wReport = readFirstExisting([R43W_REPORT, R43W_REPORT_LOCAL]);
+  const r42Report = readFirstExisting([R42_REPORT, R42_REPORT_LOCAL]);
+  const r41Report = readFirstExisting([R41_REPORT, R41_REPORT_LOCAL]);
   const r40Report = readFirstExisting([R40_REPORT, R40_REPORT_LOCAL]);
   const r38Report = readFirstExisting([R38_REPORT, R38_REPORT_LOCAL]);
   const r37Report = readFirstExisting([R37_REPORT, R37_REPORT_LOCAL]);
@@ -414,8 +599,36 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r43Report)
+    parts.push(r43Report.trim()); // R43 first (current round) — keeps the page H1
+  if (r43wReport)
+    parts.push(
+      "\n\n---\n\n" +
+        r43wReport
+          .replace(/^# /m, "## ") // demote the R43-W H1 (the R43 report keeps the page H1)
+          .trim(),
+    );
+  if (r42Report)
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r42Report
+          .replace(/^# /m, "## ") // demote the R42 H1 (one page, one H1)
+          .trim(),
+    );
+  if (r41Report)
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r41Report
+          .replace(/^# /m, "## ") // demote the R41 H1 (one page, one H1)
+          .trim(),
+    );
   if (r40Report)
-    parts.push(r40Report.trim()); // R40 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r40Report
+          .replace(/^# /m, "## ") // demote the R40 H1 (one page, one H1)
+          .trim(),
+    );
   if (r38Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
@@ -549,7 +762,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

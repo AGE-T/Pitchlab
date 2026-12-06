@@ -391,6 +391,17 @@ static void caseHitMapCoverage(CaseResult& c) {
         {490, 227, kLowDuck},     // duck track
         {600, 228, kLowXover},    // crossover field
         {660, 227, kLowSolo},     // R38: the solo cycler
+        // R42: the CHORD panel (the mode cycler, the seed field, the R
+        // button -- the R hit carries param kChordSeed and the gesture
+        // ALSO edits kChordMode; both are in this list).
+        {33, 284, octavox::vst3wrap::kChordMode},    // the mode cycler box
+        {430, 286, octavox::vst3wrap::kChordSeed},   // the seed value field
+        {672, 289, octavox::vst3wrap::kChordSeed},   // the R button
+        // R43: the dynamic layer's row 2 (the MOTION / DRIFT / PAN value
+        // fields -- the range-field pattern).
+        {52, 328, octavox::vst3wrap::kChordMotion},  // the motion field
+        {288, 328, octavox::vst3wrap::kChordDrift},   // the drift field
+        {528, 328, octavox::vst3wrap::kChordPan},     // the pan field
     };
     for (const auto& t : pts) {
         m.press(t.x, t.y);
@@ -409,7 +420,9 @@ static void caseHitMapCoverage(CaseResult& c) {
     }
     // The per-voice controls: transpose/gain/delay/mute for all 8 voices.
     // (R35: the voice panel shifted down by 104 px with the Low End panel
-    // above it -- the deliberate re-pin.)
+    // above it. R42: another +104 px with the CHORD panel. R43: +32 px
+    // with the CHORD panel's second row -- the deliberate re-pin of the
+    // round.)
     MockHandler mh2;
     p->setComponentHandler(&mh2);
     MinimalUiModel m2(p, p, "V");
@@ -419,7 +432,7 @@ static void caseHitMapCoverage(CaseResult& c) {
         const int cx = 24 + v * 93;
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
                                    voiceDelayId(v), voiceMuteId(v)};
-        const int ys[] = {286, 307, 324, 347};
+        const int ys[] = {422, 441, 458, 481};
         for (int k = 0; k < 4; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
@@ -557,7 +570,7 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // V1 transpose field: drag UP by 50 px == +1.00 st (0.02/px).
     // (Consecutive gestures on the same control are spaced > 4 px apart so
     // the model's double-click detector does not fire between them.)
-    const int cx = 24 + 42, cy = 286;
+    const int cx = 24 + 42, cy = 422;  // R43: +32
     m.press(cx, cy);
     m.dragTo(cx, cy - 50);
     m.release(cx, cy - 50);
@@ -578,9 +591,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 324);
-    m.dragTo(cx, 324 - 25);
-    m.release(cx, 324 - 25);
+    m.press(cx, 460);
+    m.dragTo(cx, 460 - 25);
+    m.release(cx, 460 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -602,8 +615,8 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 347);
-    m.release(24 + 42, 347);
+    m.press(24 + 42, 483);
+    m.release(24 + 42, 483);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
                  mh.ev[b0 + 2].kind == 2,
@@ -665,10 +678,10 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m6(p, p, "V");
     m6.tick();
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
-    m6.press(24 + 42, 347);
-    m6.release(24 + 42, 347);
-    m6.press(24 + 42, 347);
-    m6.release(24 + 42, 347);
+    m6.press(24 + 42, 483);
+    m6.release(24 + 42, 483);
+    m6.press(24 + 42, 483);
+    m6.release(24 + 42, 483);
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
           "rapid mute pair flips twice, back to 1 (no reset stick)");
 
@@ -717,10 +730,10 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 324);
-    m.release(cx5, 324);
-    m.press(cx5, 324);
-    m.release(cx5, 324);
+    m.press(cx5, 460);
+    m.release(cx5, 460);
+    m.press(cx5, 460);
+    m.release(cx5, 460);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
 }
@@ -1022,7 +1035,31 @@ static void caseGoldenRender(CaseResult& c) {
     // Balanced R40" -- right-aligned at x=768, y=6; no other pixel row
     // touched) -- the frame hash changed consciously from the R38 pin
     // 0x6ea5817f05d2f2a9 to 0x9574cf7dcb479c22.
-    const uint64_t kGolden = 0x9574cf7dcb479c22ULL;
+    // R41 re-pin (DELIBERATE identity change, documented): the header's
+    // round tag rolled R40 -> R41 (the deep-harmonics round; the label is
+    // build::kPluginDisplayName -- no other pixel row touched, the round
+    // tag re-pin is the R40 law's designed consequence) -- the frame hash
+    // changed consciously from the R40 pin 0x9574cf7dcb479c22 to
+    // 0xad367e7b63b86c71.
+    // R42 re-pin (DELIBERATE layout + identity change, documented): the
+    // CHORD panel joined between the Low End and Voice panels (the mode
+    // cycler + the seed field + the R button + the state line; frame
+    // (16,256,752,96)), the view grew 784x520 -> 784x624, the voice /
+    // telemetry panels + the footer shifted down by 104 px, the footer
+    // identity line reads "R42 - FIXED 784x624", and the header's round
+    // tag rolled R41 -> R42 (the Chord Architecture round) -- the frame
+    // hash changed consciously from the R41 pin 0xad367e7b63b86c71 to
+    // 0x0a28770ffe17a931.
+    // R43 re-pin (DELIBERATE layout + identity change, documented): the
+    // CHORD panel's SECOND row joined (the dynamic layer's MOTION / DRIFT
+    // / PAN value fields; the panel grew (16,256,752,96) ->
+    // (16,256,752,128)), the view grew 784x624 -> 784x656, the voice /
+    // telemetry panels + the footer shifted down by 32 px, the footer
+    // identity line reads "R43 - FIXED 784x656", and the header's round
+    // tag rolled R42 -> R43 (the Chord Dynamics round) -- the frame hash
+    // changed consciously from the R42 pin 0x0a28770ffe17a931 to the new
+    // pin below.
+    const uint64_t kGolden = 0x963dd137d244d82aULL;  // the R43 pin (tag + panel)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1090,7 +1127,7 @@ static void caseViewLifecycle(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize");
     check(c, vr.right - vr.left == MinimalUiModel::kWidth &&
                  vr.bottom - vr.top == MinimalUiModel::kHeight,
-          "size 784x520 (the R35 re-pin)");
+          "size 784x656 (the R43 re-pin)");
     // attached without a frame / with a bogus type must fail cleanly.
     check(c, view->attached((void*)0x1234, "Bogus") == kResultFalse,
           "bogus platform type refused");

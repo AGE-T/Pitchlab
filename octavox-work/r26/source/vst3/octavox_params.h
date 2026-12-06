@@ -57,14 +57,22 @@ namespace vst3wrap {
 // Sizes / constants
 //--------------------------------------------------------------------------
 
-/// The core's default max_voices (Config::max_voices == 8).
+/// The MANUAL voice surface's depth (the per-voice host parameters cover
+/// voices 1..8 -- the pre-R42 instrument; unchanged by R42: a manual
+/// extension to 16 is a recorded R43+ decision point).
 constexpr int kMaxVoices = 8;
+/// The ENGINE voice capacity (R42, Chord Architecture I): the wrapper
+/// prepares the core with max_voices = 16; the chord recipes address all
+/// 16 slots. Capacity is engine plumbing, NOT a host parameter.
+constexpr int kEngineVoiceCapacity = 16;
 /// Total exposed parameters: 6 global + 4 per voice * 8 voices + 1 (R34)
-/// + 10 (R35: the Low End section -- sub + harmonics + duck + crossover)
-/// + 1 (R38: the Low End solo/audition mode).
-constexpr int kNumParams = 50;
+/// + 10 (R35: the Low End section) + 1 (R38: the Low End solo/audition
+/// mode) + 2 (R42: the Chord Architecture -- Chord Mode + Chord Seed)
+/// + 3 (R43: the Chord Architecture's dynamic layer -- Chord Motion +
+/// Chord Drift + Chord Pan).
+constexpr int kNumParams = 55;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (49 here), so 64 can never bind (documented).
+/// per parameter id (54 here), so 64 can never bind (documented).
 constexpr int kMaxQueues = 64;
 
 //--------------------------------------------------------------------------
@@ -120,7 +128,65 @@ enum ParamId : uint32_t {
     /// (the "listen to the generators as standalone effects" request).
     /// APPENDED after every pre-R38 id (0..48 unchanged: DAW automation
     /// compatibility).
-    kLowSolo = 49
+    kLowSolo = 49,
+
+    // -- R42 (Chord Architecture I, the static layer; ids 50..51; see
+    // include/octavox/chord.hpp + PITCHLAB_ROUND42_FINDINGS.md). Both
+    // APPENDED: every pre-R42 id (0..49) is unchanged (DAW automation
+    // compatibility). Default mode 0 = Off: the chord layer is INERT
+    // (BIT-NEUTRAL -- the pre-R42 matrices are untouched by construction).
+    /// The chord mode: 0 Off (default) · 1..13 the fixed chord presets
+    /// (Powerchord Wall, Cathedrals, Suspended, Maj9, Quartal, Polychord,
+    /// Altered, Cluster, Harmonic Series, Subharmonic, Bell Cloud, Chord
+    /// Cloud, Natural Harmonic) · 14 Random (the seeded generator). In a
+    /// nonzero mode the CHORD LAYER OWNS the voice layer (ratios, gains,
+    /// active count, up to 16 voices, placed directly through the engine
+    /// API -- preset semitones may exceed the manual +-24 st surface); the
+    /// global layer stays live (Pitch transposes the whole chord).
+    kChordMode = 50,
+    /// The Random mode's seed, 0..4095 (inert unless mode = 14). Every
+    /// seed is a different DETERMINISTIC chord (the splitmix64 decision
+    /// tree; bit-exact reproducible). The UI's R button steps the seed:
+    /// every press is a new random chord.
+    kChordSeed = 51,
+
+    // -- R43 (Chord Architecture II, the dynamic layer; ids 52..54; see
+    // include/octavox/dynamics.hpp + PITCHLAB_ROUND43_FINDINGS.md). All
+    // three APPENDED: every pre-R43 id (0..51) and every domain is
+    // unchanged (DAW automation compatibility). All three defaults are
+    // the bit-neutral 0 (the dynamic layer touches the engine ZERO
+    // times at the default surface -- the pre-R43 matrices untouched by
+    // construction, gated by the wrapper suite).
+    /// The Shepard glide: [-1,+1] continuous, default 0 = off. The sign
+    /// is the DIRECTION (rising / falling), the magnitude the SPEED via
+    /// the quadratic law rate = 48*|m|*m st/s (|m| = 1: the full
+    /// 4-octave window per second; 0.5: 12 st/s; 0.25: 3 st/s). Active
+    /// only in a chord mode (inert at Off): every recipe voice rides the
+    /// 4-octave window [0,+48] st with the tent envelope (0 at the
+    /// edges, full at the center) -- a voice crossing an edge wraps to
+    /// the other side at ZERO envelope (the inaudible Risset crossing),
+    /// so the chord keeps its interval content mod 4 octaves while the
+    /// whole lattice glides forever. Automatable (a motion ramp is a
+    /// musical gesture); the glide rides the engine's own per-voice
+    /// ratio glide (click-free by construction).
+    kChordMotion = 52,
+    /// The per-voice drift: [0,1] continuous, default 0 = off. Each
+    /// voice wanders up to +-50*drift cents on its own SEEDED triangle
+    /// LFO (periods 21..34 s and phase offsets drawn from the CHORD
+    /// SEED by the same splitmix64 family as the random recipe -- the
+    /// seed that fixes the chord fixes its drift). Active only in a
+    /// chord mode; bit-exact deterministic everywhere.
+    kChordDrift = 53,
+    /// The per-voice pan spread: [0,1] continuous, default 0 = every
+    /// voice dead center at UNITY gain (bit-neutral). > 0: the voices
+    /// sit evenly across the stereo field (voice 1 full left, the last
+    /// voice full right; the 16-slot chord grid or the 8-slot manual
+    /// grid) on the equal-power-x2 law -- gainL^2 + gainR^2 = 2 (a
+    /// panned voice keeps its energy; the center carries unity gain, a
+    /// hard-panned side carries sqrt(2) vs 0). Works in BOTH layers
+    /// (chord AND manual) -- the pan is a voice-layer law; mono
+    /// configurations ignore it (one channel = no field).
+    kChordPan = 54
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
@@ -132,6 +198,7 @@ constexpr uint32_t voiceDelayId(int v) { return kVoiceDelayBase + 4 * v; }
 enum UnitIds : Steinberg::Vst::UnitID {
     kUnitGlobal = 1,  ///< "Global"
     kUnitLowEnd = 2,  ///< "Low End" (R35: the sub + harmonics section)
+    kUnitChord = 3,   ///< "Chord" (R42: the Chord Architecture section)
     kUnitVoiceBase = 10 ///< + v: "Voice v+1"
 };
 
@@ -210,6 +277,20 @@ struct Surface {
     // R38 (param id 49) -- the Low End solo/audition mode (default 0 =
     // the normal bit-neutral mix)
     double lowSolo;            ///< 0..3 (off / sub / harm / layers)
+
+    // R42 (param ids 50..51) -- the Chord Architecture static layer
+    // (defaults = Off/0: the chord layer is INERT, bit-neutral)
+    double chordMode;          ///< 0..14 (0 Off, 1..13 presets, 14 Random)
+    double chordSeed;          ///< 0..4095 (the Random recipe's seed)
+
+    // R43 (param ids 52..54) -- the Chord Architecture's dynamic layer
+    // (defaults = 0/0/0: the dynamic layer is INERT, bit-neutral)
+    double chordMotion;        ///< [-1,+1] (the Shepard glide; sign =
+                              ///< direction, |m|*m = speed law)
+    double chordDrift;         ///< [0,1] (the seeded per-voice wander,
+                              ///< +-50c ceiling)
+    double chordPan;           ///< [0,1] (the per-voice equal-power pan
+                              ///< spread; 0 = unity center, bit-neutral)
 };
 
 /// The default surface: every value is the core's own default (see header
@@ -228,7 +309,18 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s);
 /// only this wrapper configuration layer selects the variant kernel),
 /// with sampleRate substituted at prepare time. All timbre/buffer fields
 /// stay at the core defaults unless a restored state blob carries others.
-inline Config defaultConfig() { return build::referenceConfig(); }
+/// R42: the engine voice capacity is normalised to kEngineVoiceCapacity
+/// (16 -- the Chord Architecture's recipes address all 16 slots). Capacity
+/// is plumbing, not musical state: the ACTIVE voice count (voices, 1..8
+/// manual) keeps the core default, and with the default surface (chord
+/// Off) the engine's processing prefix never exceeds the manual count --
+/// the default audio is BIT-IDENTICAL to pre-R42 (the R42 coexistence
+/// probe's law).
+inline Config defaultConfig() {
+    Config c = build::referenceConfig();
+    c.max_voices = kEngineVoiceCapacity;
+    return c;
+}
 
 //--------------------------------------------------------------------------
 // Versioned binary state blob ('OVR1' version 1) -- exact layout in
@@ -239,11 +331,11 @@ struct StateData {
     Config cfg;      ///< full engine config (cfg.sample_rate = the rate the
                      ///< engine is to be prepared at)
     int32_t channels;///< informational: bus channel count at save time
-    Surface surface; ///< the 50 plain values
+    Surface surface; ///< the 55 plain values
 };
 
-/// Write magic + version + Config(21 fields) + channels + 50 plain doubles
-/// (v5; see the version history at the layout constants).
+/// Write magic + version + Config(21 fields) + channels + 55 plain doubles
+/// (v7; see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 
@@ -295,7 +387,7 @@ struct ParamSpec {
     Steinberg::Vst::UnitID unitId;
 };
 
-/// The 50 parameter specifications, indexed by parameter id (0..49).
+/// The 55 parameter specifications, indexed by parameter id (0..54).
 const ParamSpec& paramSpec(uint32_t id);
 
 /// R21-P0: static per-parameter help text (one ASCII line per id; explains

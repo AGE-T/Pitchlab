@@ -138,11 +138,13 @@ public:
     uint32_t gestureParam() const { return gesture_.param; }
 
     /// The fixed view size (identical on every platform). R35: the height
-    /// grew 416 -> 520 for the Low End panel (the deliberate golden-frame
-    /// re-pin of R35 -- documented like R34's; every panel below the global
-    /// panel shifted down by 104 px).
+    /// grew 416 -> 520 for the Low End panel. R42: the height grew
+    /// 520 -> 624 for the CHORD panel. R43: the height grew 624 -> 656
+    /// for the CHORD panel's second row (the dynamic layer's MOTION /
+    /// DRIFT / PAN fields -- the deliberate golden-frame re-pin of R43;
+    /// every panel below the CHORD panel shifted down by 32 px).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 520;
+    static constexpr int kHeight = 656;
 
 private:
     struct Rect {
@@ -161,7 +163,10 @@ private:
     };
 
     /// Interactive control kinds (hit-test result).
-    enum class Ctl { Miss, SliderAbs, ValueRel, StepMinus, StepPlus, Toggle };
+    enum class Ctl { Miss, SliderAbs, ValueRel, StepMinus, StepPlus, Toggle,
+                     ChordRandom };  ///< R42: the R button (seed step +
+                                     ///<  switch-to-Random -- one gesture,
+                                     ///<  two parameter edits)
 
     void beginGestureAt(uint32_t param, bool relative, const Rect& map, int x,
                         int y);

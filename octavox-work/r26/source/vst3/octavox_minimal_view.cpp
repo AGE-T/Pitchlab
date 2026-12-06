@@ -17,6 +17,8 @@
 
 #include "octavox_build_config.h"
 
+#include "octavox/chord.hpp"  // R42: chordModeName + the recipe (the panel's state line)
+
 #include "base/source/fobject.h"
 
 #include <chrono>
@@ -81,22 +83,49 @@ constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
 constexpr int kLeXoverX = 580;                       // crossover field
 constexpr int kLeSoloX = 652;                        // R38: solo cycler
 constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
-// Voice panel: frame(16,256,752,116); 8 columns of 85 px, 8 px gaps.
-constexpr int kVoicePanelY = 256, kVoicePanelH = 116;
+// Voice panel: frame(16,392,752,116) -- R43: shifted down by 32 px for
+// the CHORD panel's second row (the golden-frame re-pin of the round).
+constexpr int kVoicePanelY = 392, kVoicePanelH = 116;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 262;
-constexpr int kVoOffY = 280;    // transpose value field (h 13)
-constexpr int kVoGainY = 302;   // gain bar (h 10)
-constexpr int kVoDelayY = 318;  // delay value field (h 13)
-constexpr int kVoMuteY = 340;   // mute button (h 14)
+constexpr int kVoHdrY = 398;
+constexpr int kVoOffY = 416;   // transpose value field (h 13)
+constexpr int kVoGainY = 438;  // gain bar (h 10)
+constexpr int kVoDelayY = 454; // delay value field (h 13)
+constexpr int kVoMuteY = 476;  // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,380,752,112).
-constexpr int kTelPanelY = 380, kTelPanelH = 112;
-constexpr int kTelTitleY = 386, kTelRuleY = 400;
-constexpr int kTelHzY = 410, kTelCentsY = 426, kTelConfY = 442,
-              kTelRatioY = 456;
-// Footer: rule at 500 + one faint line.
-constexpr int kFtrRuleY = 500, kFtrTextY = 506;
+// Telemetry panel: frame(16,516,752,112) -- R43: +32 px.
+constexpr int kTelPanelY = 516, kTelPanelH = 112;
+constexpr int kTelTitleY = 522, kTelRuleY = 536;
+constexpr int kTelHzY = 546, kTelCentsY = 562, kTelConfY = 578,
+              kTelRatioY = 592;
+// Footer: rule at 636 + one faint line (R43: +32 px).
+constexpr int kFtrRuleY = 636, kFtrTextY = 642;
+
+// CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
+// layer): frame(16,256,752,128) -- sits between the Low End panel and
+// the Voice panel (the chord layer is the VOICE layer's macro -- visually
+// above the per-voice columns). Row 1: the mode cycler (box + the mode
+// name) left, the seed value field middle, the R button right. Row 2
+// (R43): the MOTION / DRIFT / PAN value fields (the dynamic layer's
+// three controls).
+constexpr int kChPanelY = 256, kChPanelH = 128;
+constexpr int kChRowLabelY = 264, kChRowBoxY = 278, kChRowFieldY = 280;
+constexpr int kChModeX = 24;                       // the cycler box
+constexpr int kChModeNameX = 50;                    // the mode name text
+constexpr int kChSeedX = 400, kChSeedW = 60;        // the seed value field
+constexpr int kChRndX = 640, kChRndW = 64, kChRndH = 22;  // the R button
+// R43 row 2: the dynamic layer's value fields.
+constexpr int kChRow2LabelY = 308, kChRow2FieldY = 322;
+constexpr int kChMotionX = 24, kChDriftX = 260, kChPanX = 500;
+constexpr int kChDynFieldW = 56;                    // the value-field width
+constexpr int kChStateY = 256 + 110;                // the state line
+// The seed drag sensitivity: 2 seeds per pixel (a full 0..4095 sweep in
+// ~40 px of vertical drag -- the range-field convention).
+constexpr double kSeedPerPx = 2.0;
+// R43 drag sensitivities: full sweeps in ~125-170 px of vertical drag.
+constexpr double kMotionPerPx = 0.016;  // +-1 in ~125 px
+constexpr double kDriftPerPx = 0.006;   // 0..1 in ~167 px
+constexpr double kPanPerPx = 0.006;     // 0..1 in ~167 px
 
 // Drag sensitivities (relative value fields).
 constexpr double kOffsetStPerPx = 0.02;  // 50 px = 1 semitone
@@ -104,8 +133,8 @@ constexpr double kDelayMsPerPx = 0.4;    // 25 px = 10 ms
 constexpr double kRangeHzPerPx = 0.25;   // 4 px = 1 Hz (R35 sub range)
 constexpr double kXoverHzPerPx = 1.0;    // 5 px = 5 Hz (R35 crossover)
 
-constexpr int kDoubleClickMs = 400;
-constexpr int kDoubleClickRadius = 4;
+constexpr double kDoubleClickMs = 400;
+constexpr double kDoubleClickRadius = 4;
 
 /// A local rect shorthand (mirrors the model's private Rect; member code
 /// uses the nested type, file-local helpers use this one).
@@ -250,6 +279,33 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
         return set(Ctl::Toggle, kLowSolo,
                    R{kLeSoloX, kLeRowDBoxY, kVoBoxW, kVoBoxH});
 
+    // CHORD panel (R42): the mode cycler (box + name), the seed value
+    // field, and the R button (the randomiser -- one gesture, two edits).
+    if (contains(R{kChModeX - 4, kChRowBoxY - 6, 380, kVoBoxH + 12}, x, y))
+        return set(Ctl::Toggle, kChordMode,
+                   R{kChModeX, kChRowBoxY, kVoBoxW, kVoBoxH});
+    if (contains(R{kChSeedX - 4, kChRowFieldY - 4, kChSeedW + 8, 21}, x, y))
+        return set(Ctl::ValueRel, kChordSeed,
+                   R{kChSeedX, kChRowFieldY, kChSeedW, kLeFieldH});
+    if (contains(R{kChRndX - 6, kChRowBoxY - 8, kChRndW + 12, kChRndH + 16},
+                 x, y))
+        return set(Ctl::ChordRandom, kChordSeed,
+                   R{kChRndX, kChRowBoxY, kChRndW, kChRndH});
+    // R43 row 2: the dynamic layer's three value fields (the MOTION /
+    // DRIFT / PAN range-field pattern).
+    if (contains(R{kChMotionX - 4, kChRow2FieldY - 4, kChDynFieldW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kChordMotion,
+                   R{kChMotionX, kChRow2FieldY, kChDynFieldW, kLeFieldH});
+    if (contains(R{kChDriftX - 4, kChRow2FieldY - 4, kChDynFieldW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kChordDrift,
+                   R{kChDriftX, kChRow2FieldY, kChDynFieldW, kLeFieldH});
+    if (contains(R{kChPanX - 4, kChRow2FieldY - 4, kChDynFieldW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kChordPan,
+                   R{kChPanX, kChRow2FieldY, kChDynFieldW, kLeFieldH});
+
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
         const int c = colX(v);
@@ -366,15 +422,36 @@ void MinimalUiModel::press(int x, int y) {
         case Ctl::Toggle:
             // The bool toggles flip 0/1; the R35 Sub Octaves control is a
             // TWO-VALUE discrete control (1 | 2) -- every click flips it;
-            // the R38 Low End Solo cycles its four states.
+            // the R38 Low End Solo cycles its four states; the R42 Chord
+            // Mode cycles its fifteen states (Off -> 13 presets -> Random
+            // -> Off).
             if (param == kSubOctaves)
                 discreteEdit(param, plain_[param] >= 1.5 ? 1.0 : 2.0);
             else if (param == kLowSolo)
                 discreteEdit(param, plain_[param] >= 2.5
                                        ? 0.0
                                        : plain_[param] + 1.0);
+            else if (param == kChordMode)
+                discreteEdit(param, plain_[param] >= 13.5
+                                       ? 0.0
+                                       : plain_[param] + 1.0);
             else
                 discreteEdit(param, plain_[param] > 0.5 ? 0.0 : 1.0);
+            break;
+        case Ctl::ChordRandom:
+            // R42: the R button -- EVERY press is a new random chord. The
+            // gesture edits TWO parameters in the host-legal way (each
+            // with its own begin/perform/end triplet): first the seed
+            // steps (+1, wrapping at 4096), then the mode switches to
+            // Random (a no-op edit if it already is -- the host sees an
+            // idempotent performEdit). Deterministic, automatable,
+            // undoable: the exact requested behaviour.
+            {
+                const double newSeed =
+                    (plain_[kChordSeed] >= 4094.5) ? 0.0 : plain_[kChordSeed] + 1.0;
+                discreteEdit(kChordSeed, newSeed);
+                discreteEdit(kChordMode, 14.0);
+            }
             break;
         case Ctl::StepMinus:
             discreteEdit(param, plain_[param] - 1.0);
@@ -398,6 +475,14 @@ void MinimalUiModel::dragTo(int x, int y) {
             sens = kRangeHzPerPx;  // R35: the sub range fields (1 Hz steps)
         else if (gesture_.param == kLowXover)
             sens = kXoverHzPerPx;  // R35: the crossover field (5 Hz steps)
+        else if (gesture_.param == kChordSeed)
+            sens = kSeedPerPx;     // R42: the seed field (2 seeds per px)
+        else if (gesture_.param == kChordMotion)
+            sens = kMotionPerPx;   // R43: the motion field (+-1 in ~125 px)
+        else if (gesture_.param == kChordDrift)
+            sens = kDriftPerPx;    // R43: the drift field
+        else if (gesture_.param == kChordPan)
+            sens = kPanPerPx;      // R43: the pan field
         const double plain =
             gesture_.startPlain + static_cast<double>(gesture_.startY - y) * sens;
         applyPlain(gesture_.param, plain);
@@ -656,6 +741,80 @@ void MinimalUiModel::render(UiRenderer& r) const {
         }
     }
 
+    // ---- chord panel (R42: the Chord Architecture I) ---------------------
+    r.rect(16, kChPanelY, 752, kChPanelH, C::kColPanel);
+    r.frame(16, kChPanelY, 752, kChPanelH, C::kColLine);
+    r.textRight(760, kChRowLabelY, "CHORD", C::kColText);
+    {
+        const int mode = static_cast<int>(plain_[kChordMode] + 0.5);
+        const bool chordOn = mode > 0;
+        const bool isRandom = mode >= 14;
+        // The mode cycler (box + the mode name -- the solo-cycler pattern).
+        r.text(kChModeX, kChRowLabelY, "MODE", C::kColDim);
+        r.rect(kChModeX, kChRowBoxY, kVoBoxW, kVoBoxH,
+               chordOn ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kChModeX, kChRowBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kChModeNameX, kChRowBoxY + 4, chord::chordModeName(mode),
+               chordOn ? C::kColAccent : C::kColDim);
+        // The recipe's voice count (the recipe is deterministic and pure;
+        // the render may consult the module directly).
+        if (chordOn) {
+            const chord::ChordRecipe rec = chord::chordRecipe(
+                mode, static_cast<uint32_t>(plain_[kChordSeed] + 0.5) %
+                          chord::kSeedRange);
+            std::snprintf(buf, sizeof(buf), "%d voices", rec.nActive);
+            r.text(kChModeNameX + 200, kChRowBoxY + 4, buf, C::kColText);
+        }
+        // The seed value field (the range-field pattern; dimmed unless in
+        // Random mode -- the seed is inert in the fixed presets).
+        r.text(kChSeedX, kChRowLabelY, "SEED", C::kColDim);
+        r.frame(kChSeedX, kChRowFieldY, kChSeedW, kLeFieldH, C::kColLine);
+        std::snprintf(buf, sizeof(buf), "%04d",
+                      static_cast<int>(plain_[kChordSeed] + 0.5));
+        r.textCenter(kChSeedX + kChSeedW / 2, kChRowFieldY + 3, buf,
+                     isRandom ? C::kColAccent : C::kColDim);
+        // The R button (highlighted in Random mode).
+        r.text(kChRndX, kChRowLabelY, "RANDOM", C::kColDim);
+        r.rect(kChRndX, kChRowBoxY, kChRndW, kChRndH,
+               isRandom ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kChRndX, kChRowBoxY, kChRndW, kChRndH, C::kColLine);
+        r.textCenter(kChRndX + kChRndW / 2, kChRowBoxY + 7, "R",
+                     C::kColAccent);
+        // R43 row 2: the dynamic layer's three value fields. MOTION /
+        // DRIFT are chord-gated (dimmed at mode Off -- they are inert
+        // there); PAN is a voice-layer law (always live).
+        const bool dynLive = chordOn;
+        r.text(kChMotionX, kChRow2LabelY, "MOTION", C::kColDim);
+        r.frame(kChMotionX, kChRow2FieldY, kChDynFieldW, kLeFieldH,
+               C::kColLine);
+        std::snprintf(buf, sizeof(buf), "%+.2f", plain_[kChordMotion]);
+        r.textCenter(kChMotionX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
+                     (dynLive && plain_[kChordMotion] != 0.0) ? C::kColAccent
+                                                             : C::kColDim);
+        r.text(kChDriftX, kChRow2LabelY, "DRIFT", C::kColDim);
+        r.frame(kChDriftX, kChRow2FieldY, kChDynFieldW, kLeFieldH,
+               C::kColLine);
+        std::snprintf(buf, sizeof(buf), "%.2f", plain_[kChordDrift]);
+        r.textCenter(kChDriftX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
+                     (dynLive && plain_[kChordDrift] > 0.0) ? C::kColAccent
+                                                          : C::kColDim);
+        r.text(kChPanX, kChRow2LabelY, "PAN", C::kColDim);
+        r.frame(kChPanX, kChRow2FieldY, kChDynFieldW, kLeFieldH, C::kColLine);
+        std::snprintf(buf, sizeof(buf), "%.2f", plain_[kChordPan]);
+        r.textCenter(kChPanX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
+                     plain_[kChordPan] > 0.0 ? C::kColAccent : C::kColDim);
+        // The state line (row 3): the precedence law, made visible.
+        r.text(kChModeX, kChStateY,
+               chordOn
+                   ? "chord layer owns the voice layer -- Pitch transposes "
+                     "the whole chord; Motion / Drift ride the recipe, Pan "
+                     "spreads the voices; Feedback / Mix / Width / Low End stay live"
+                   : "OFF -- manual voice layer governs (Voices, Transpose, "
+                     "Gain, Mute, Delay, Harmony Map); Pan still spreads the "
+                     "manual voices",
+               C::kColFaint);
+    }
+
     // ---- voice panel -----------------------------------------------------
     r.rect(16, kVoicePanelY, 752, kVoicePanelH, C::kColPanel);
     r.frame(16, kVoicePanelY, 752, kVoicePanelH, C::kColLine);
@@ -748,7 +907,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R35 - FIXED 784x520", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R43 - FIXED 784x656", C::kColFaint);
 }
 
 //==========================================================================

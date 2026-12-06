@@ -243,9 +243,17 @@ namespace octavox {
 namespace {
 
 // ---------------------------------------------------------------------------
-// Musical spread table (reference parity: poc/octavox_offline.py)
+// Musical spread table (reference parity: poc/octavox_offline.py).
+// R42 (Chord Architecture I): the table extends to 16 voices. The FIRST 8
+// entries are UNCHANGED (bit-exact for every max_voices <= 8 configuration
+// -- the whole pre-R42 matrix); the extension continues the table's own
+// diatonic logic into the second octave (P4, M6, M2, M9, P5-, m7-, M10,
+// M9-), so a 16-voice chord stack spreads musically instead of piling up
+// in unison. Voices beyond 16 keep the 0.0 fallback (the guard below).
 // ---------------------------------------------------------------------------
-constexpr double kSpreadSemitones[8] = {0.0, 7.0, 4.0, 12.0, -5.0, -12.0, 3.0, -3.0};
+constexpr double kSpreadSemitones[16] = {0.0,  7.0,  4.0,   12.0, -5.0,  -12.0,
+                                        3.0,  -3.0, 5.0,   9.0,  2.0,   14.0,
+                                        -7.0, -10.0, 16.0, -14.0};
 
 // ---------------------------------------------------------------------------
 // Interpolator tables -- R26: MOVED to src/simd_dispatch.cpp (interp::tables())
@@ -1746,7 +1754,8 @@ void AlignedDelayLine::reset() {
         if (v.ratio_override && v.ratio_ov > 0.0) {
             v.ratio_t = v.ratio_ov;
         } else {
-            const double off = (m.cfg.spread && i < 8) ? kSpreadSemitones[i] : 0.0;
+            const double off =
+                (m.cfg.spread && i < 16) ? kSpreadSemitones[i] : 0.0;
             v.ratio_t = std::pow(2.0, (st + off) / 12.0);
         }
         v.ratio = v.ratio_t;  // cold-start law: gliding ratio AT its target
@@ -1807,7 +1816,8 @@ void AlignedDelayLine::setRatio(double ratio) {
     for (int i = 0; i < m.cfg.max_voices; ++i) {
         VoiceState& v = m.vs[i];
         v.ratio_override = false;  // re-derivation clears every override
-        const double off = (m.cfg.spread && i < 8) ? kSpreadSemitones[i] : 0.0;
+        const double off =
+            (m.cfg.spread && i < 16) ? kSpreadSemitones[i] : 0.0;
         m.retargetVoice(v, std::pow(2.0, (st + off) / 12.0));
     }
     m.cfg.ratio = ratio;
@@ -1838,7 +1848,7 @@ void AlignedDelayLine::setSpread(bool on) {
     for (int i = 0; i < m.cfg.max_voices; ++i) {
         VoiceState& v = m.vs[i];
         v.ratio_override = false;  // re-derivation clears every override
-        const double off = (on && i < 8) ? kSpreadSemitones[i] : 0.0;
+        const double off = (on && i < 16) ? kSpreadSemitones[i] : 0.0;
         m.retargetVoice(v, std::pow(2.0, (st + off) / 12.0));
     }
 }
@@ -2233,6 +2243,21 @@ void MultichannelShifter::setVoiceGain(int v, double gain) {
     if (!mimpl_) return;
     for (auto* e : mimpl_->engines) e->setVoiceGain(v, gain);
 }
+// R43 (Chord Architecture II): the PER-CHANNEL voice gain -- the per-voice
+// pan law's carrier. The channel engines are independent mono AlignedDelay-
+// Lines, so a voice that must sit left of center carries a different gain
+// in engine 0 (L) than in engine 1 (R); the wrapper composes
+//   gain_channel = layer_gain(voice) * pan_gain(channel, voice)
+// and pushes each side through THIS entry point. Identical values on both
+// channels reproduce the broadcast setVoiceGain() EXACTLY (the same under-
+// lying per-engine calls, the same ramps -- the R42 laws are untouched by
+// construction: nothing in the pre-R43 paths calls this).
+void MultichannelShifter::setVoiceGainChannel(int channel, int v, double gain) {
+    if (!mimpl_) return;
+    if (channel < 0 || channel >= static_cast<int>(mimpl_->engines.size()))
+        return;  // out-of-range channel: a no-op (defensive, like the voice)
+    mimpl_->engines[static_cast<size_t>(channel)]->setVoiceGain(v, gain);
+}
 void MultichannelShifter::setVoiceMute(int v, bool mute) {
     if (!mimpl_) return;
     for (auto* e : mimpl_->engines) e->setVoiceMute(v, mute);
@@ -2406,6 +2431,6 @@ double AlignedDelayLine::trackedHz() const {
     return impl_ ? impl_->control.diagnostics().tracked_hz : 0.0;
 }
 
-const char* versionString() { return "octavox-native 16.6.0"; }
+const char* versionString() { return "octavox-native 16.8.0"; }
 
 }  // namespace octavox

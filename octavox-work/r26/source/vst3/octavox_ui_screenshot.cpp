@@ -259,6 +259,14 @@ int main(int argc, char** argv) {
         addParam(kSubOctaves, 1.0);
         addParam(kSubRangeLo, 20.0);
         addParam(kSubRangeHi, 60.0);
+        // R43: the Chord Architecture's dynamic layer demo state -- the
+        // Cathedrals recipe gliding up (motion 0.32), drifting on seed
+        // 4242, spread across the field.
+        addParam(octavox::vst3wrap::kChordMode, 2.0);       // Cathedrals
+        addParam(octavox::vst3wrap::kChordSeed, 4242.0);
+        addParam(octavox::vst3wrap::kChordMotion, 0.32);    // ~4.9 st/s rising
+        addParam(octavox::vst3wrap::kChordDrift, 0.35);
+        addParam(octavox::vst3wrap::kChordPan, 0.60);
         addParam(kHarmEnable, 1.0);
         addParam(kHarmLevel, 0.0);
         addParam(kHarmShape, 0.35);

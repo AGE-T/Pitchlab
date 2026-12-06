@@ -53,6 +53,11 @@ constexpr ParamDomain kDomShape{0.0, 1.0, 0.0};      // harmonic recipe
 constexpr ParamDomain kDomDuck{0.0, 1.0, 0.0};       // low-band crossfade
 constexpr ParamDomain kDomXover{40.0, 400.0, 5.0};   // crossover (Hz)
 constexpr ParamDomain kDomSolo{0.0, 3.0, 1.0};       // R38: solo mode
+constexpr ParamDomain kDomChordMode{0.0, 14.0, 1.0}; // R42: Off..Random
+constexpr ParamDomain kDomChordSeed{0.0, 4095.0, 1.0}; // R42: the seed grid
+constexpr ParamDomain kDomChordMotion{-1.0, 1.0, 0.0}; // R43: the Shepard glide
+constexpr ParamDomain kDomChordDrift{0.0, 1.0, 0.0};   // R43: the seeded wander
+constexpr ParamDomain kDomChordPan{0.0, 1.0, 0.0};     // R43: the pan spread
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -146,12 +151,23 @@ const ParamSpec kSpecs[kNumParams] = {
     {kLowXover,   "Low Crossover", "Xover",    "Hz",     kDomXover,   100.0, kAutomate, kUnitLowEnd},
     // -- R38 (id 49): the Low End solo/audition mode ----------------------
     {kLowSolo,    "Low End Solo",  "Solo",     "",       kDomSolo,    0.0, kAutomate, kUnitLowEnd},
+    // -- R42 (ids 50..51): the Chord Architecture static layer -------------
+    // (the chord presets address up to 16 engine voices through the direct
+    // motor API; mode 0 = Off = the chord layer is INERT, bit-neutral)
+    {kChordMode,  "Chord Mode",    "Chord",    "",       kDomChordMode, 0.0, kAutomate, kUnitChord},
+    {kChordSeed,  "Chord Seed",    "Seed",     "",       kDomChordSeed, 0.0, kAutomate, kUnitChord},
+    // -- R43 (ids 52..54): the Chord Architecture's dynamic layer ------
+    // (all three defaults 0 = the dynamic layer is INERT, bit-neutral)
+    {kChordMotion,"Chord Motion",  "Motion",   "",       kDomChordMotion, 0.0, kAutomate, kUnitChord},
+    {kChordDrift, "Chord Drift",   "Drift",    "",       kDomChordDrift, 0.0, kAutomate, kUnitChord},
+    {kChordPan,   "Chord Pan",     "Pan",      "",       kDomChordPan, 0.0, kAutomate, kUnitChord},
     // clang-format on
 };
 
 static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
                   kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48 &&
-                  kLowSolo == 49,
+                  kLowSolo == 49 && kChordMode == 50 && kChordSeed == 51 &&
+                  kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -275,10 +291,52 @@ const char* const kParamHelp[kNumParams] = {
     "dry muted): the audition mode -- hear each generator as a standalone "
     "effect. The dry fades with the 5 ms gate-slew law; a soloed-out "
     "layer's gate closes. Does not enable a disabled section. Default 0.",
+    // R42 (ids 50..51): the Chord Architecture static layer
+    "Chord Mode (0=Off, 1..13 the fixed presets, 14=Random): the static "
+    "chord layer. In a nonzero mode the chord OWNS the voice layer -- up "
+    "to 16 engine voices placed through the direct motor API (preset "
+    "semitones may exceed the manual +-24 st surface: the 16th harmonic is "
+    "+48 st, the 16th subharmonic is -48 st); the Global Pitch Shift "
+    "transposes the whole chord; Feedback/Mix/Width/Low End stay live. "
+    "The manual voice parameters (Voices, Transpose, Gain, Mute, Base "
+    "Delay, Harmony Map) mirror their values and take effect again the "
+    "moment the mode returns to Off. Default 0 = Off: the chord layer is "
+    "inert (bit-neutral).",
+    "Chord Seed (0..4095; meaningful only in Random mode): the seeded "
+    "random recipe's seed. Every seed is a different DETERMINISTIC chord "
+    "(the splitmix64 integer decision tree -- voice count, structure "
+    "family, scale, octave dispersion, gain family; bit-exact "
+    "reproducible, automatable). The editor's R button steps the seed "
+    "+1 (and switches the mode to Random): every press is a new random "
+    "chord.",
+    // R43 (ids 52..54): the Chord Architecture's dynamic layer
+    "Chord Motion ([-1,+1], default 0 = off; R43): the Shepard glide. "
+    "The sign is the direction (rising/falling), the magnitude the speed "
+    "via the quadratic law rate = 48*|m|*m st/s (1: the full 4-octave "
+    "window per second; 0.5: 12 st/s; 0.25: 3 st/s). In a chord mode every "
+    "recipe voice rides the 4-octave window [0,+48] st with the tent "
+    "envelope (silent at the edges, full at the center); a voice crossing "
+    "an edge wraps to the other side at ZERO envelope (the inaudible "
+    "crossing), so the lattice glides forever while the chord keeps its "
+    "intervals mod 4 octaves. The glide rides the engine's own per-voice "
+    "ratio glide -- click-free by construction. Inert at chord Off.",
+    "Chord Drift ([0,1], default 0 = off; R43): the seeded per-voice slow "
+    "detune wander, up to +-50*drift cents per voice. Each voice's "
+    "triangle LFO (period 21..34 s) and phase are integer draws from the "
+    "CHORD SEED (the splitmix64 family -- the seed that fixes the chord "
+    "fixes its drift). Active only in a chord mode; bit-exact "
+    "deterministic everywhere.",
+    "Chord Pan ([0,1], default 0 = every voice dead center at unity gain "
+    "-- bit-neutral; R43): the per-voice pan spread. > 0: the voices sit "
+    "evenly across the stereo field (voice 1 full left, the last voice "
+    "full right -- the 16-slot chord grid or the 8-slot manual grid) on "
+    "the equal-power-x2 law: gainL^2+gainR^2 = 2, so a panned voice keeps "
+    "its energy (a hard-panned side carries sqrt(2) vs 0). Works in BOTH "
+    "layers (chord AND manual); mono configurations ignore it.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 50 parameters");
+              "help text table must cover all 55 parameters");
 
 }  // namespace
 
@@ -376,6 +434,15 @@ Surface defaultSurface() {
     s.lowDuck = 0.0;
     s.lowXoverHz = 100.0;
     s.lowSolo = 0.0;  // R38: the normal mix (bit-neutral)
+    // R42: the Chord Architecture defaults (mode 0 = Off: the chord layer
+    // is INERT -- bit-neutral; seed 0)
+    s.chordMode = 0.0;
+    s.chordSeed = 0.0;
+    // R43: the dynamic layer defaults (0/0/0 = the layer is INERT,
+    // bit-neutral -- the pre-R43 matrices untouched by construction)
+    s.chordMotion = 0.0;
+    s.chordDrift = 0.0;
+    s.chordPan = 0.0;
     return s;
 }
 
@@ -416,6 +483,11 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
     out[kLowDuck] = s.lowDuck;
     out[kLowXover] = s.lowXoverHz;
     out[kLowSolo] = s.lowSolo;
+    out[kChordMode] = s.chordMode;
+    out[kChordSeed] = s.chordSeed;
+    out[kChordMotion] = s.chordMotion;
+    out[kChordDrift] = s.chordDrift;
+    out[kChordPan] = s.chordPan;
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -445,6 +517,11 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
     s.lowDuck = clampPlain(kLowDuck, in[kLowDuck]);
     s.lowXoverHz = clampPlain(kLowXover, in[kLowXover]);
     s.lowSolo = clampPlain(kLowSolo, in[kLowSolo]);
+    s.chordMode = clampPlain(kChordMode, in[kChordMode]);
+    s.chordSeed = clampPlain(kChordSeed, in[kChordSeed]);
+    s.chordMotion = clampPlain(kChordMotion, in[kChordMotion]);
+    s.chordDrift = clampPlain(kChordDrift, in[kChordDrift]);
+    s.chordPan = clampPlain(kChordPan, in[kChordPan]);
 }
 
 //--------------------------------------------------------------------------
@@ -470,7 +547,19 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // R38: version 5 appends the Low End Solo double (param id 49). Version
 // 1/2/3/4 blobs remain READABLE: the solo takes the bit-neutral default 0
 // (a restored pre-R38 session is bit-identical to a pre-R38 build).
-constexpr int32_t kStateVersion = 5;
+// R42: version 6 appends the two Chord Architecture doubles (param ids
+// 50..51: Chord Mode + Chord Seed). Version 1..5 blobs remain READABLE:
+// the chord slots take the bit-neutral defaults (mode 0 = Off, seed 0 --
+// a restored pre-R42 session is bit-identical to a pre-R42 build: the
+// chord layer is INERT at mode 0).
+// R43: version 7 appends the three dynamic-layer doubles (param ids
+// 52..54: Chord Motion + Chord Drift + Chord Pan). Version 1..6 blobs
+// remain READABLE: the dynamic slots take the bit-neutral defaults
+// (0/0/0 -- a restored pre-R43 session is bit-identical to a pre-R43
+// build: the dynamic layer is INERT at 0/0/0).
+constexpr int32_t kStateVersion = 7;
+constexpr int32_t kStateVersionLegacy6 = 6;
+constexpr int32_t kStateVersionLegacy5 = 5;
 constexpr int32_t kStateVersionLegacy4 = 4;
 constexpr int32_t kStateVersionLegacy3 = 3;
 constexpr int32_t kStateVersionLegacy2 = 2;
@@ -559,7 +648,7 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The 49 plain values, fixed order (slot i == parameter id i)
+    // The plain values, fixed order (slot i == parameter id i; v7 = 55)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
@@ -574,14 +663,18 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy4 &&
+        (version != kStateVersion && version != kStateVersionLegacy6 &&
+         version != kStateVersionLegacy5 &&
+         version != kStateVersionLegacy4 &&
          version != kStateVersionLegacy3 &&
          version != kStateVersionLegacy2 && version != kStateVersionLegacy1))
         return false;
     const bool v2 = (version >= kStateVersionLegacy2);
     const bool v3 = (version >= kStateVersionLegacy3);
     const bool v4 = (version >= kStateVersionLegacy4);
-    const bool v5 = (version >= kStateVersion);
+    const bool v5 = (version >= kStateVersionLegacy5);
+    const bool v6 = (version >= kStateVersionLegacy6);
+    const bool v7 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -618,16 +711,23 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     double vals[kNumParams];
     // v1/v2 blobs carry 38 plain doubles (ids 0..37); v3 appends the R34
     // Stereo Width (id 38); v4 appends the 10 R35 Low End doubles (ids
-    // 39..48); v5 appends the R38 Low End Solo (id 49). Pre-fill the whole
-    // array with the DEFAULT surface so a v1/v2/v3/v4 read leaves every
-    // missing slot at its bit-neutral default (width 1.0, both Low End
-    // sections off, duck 0, solo off).
+    // 39..48); v5 appends the R38 Low End Solo (id 49); v6 appends the two
+    // R42 Chord Architecture doubles (ids 50..51); v7 appends the three
+    // R43 dynamic-layer doubles (ids 52..54). Pre-fill the whole array
+    // with the DEFAULT surface so a v1..v6 read leaves every missing slot
+    // at its bit-neutral default (width 1.0, both Low End sections off,
+    // duck 0, solo off, chord mode Off, motion/drift/pan 0).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v5 ? kNumParams : (v4 ? 49 : (v3 ? 39 : 38));
+    const int blobCount = v7   ? kNumParams
+                          : v6 ? 52
+                          : v5 ? 50
+                          : v4  ? 49
+                          : v3  ? 39
+                                : 38;
     if (!r.readDoubleArray(vals, blobCount))
         return false;
 
@@ -768,6 +868,7 @@ void registerUnits(Steinberg::Vst::EditControllerEx1& controller) {
     };
     addUnit(kUnitGlobal, "Global", Steinberg::Vst::kRootUnitId);
     addUnit(kUnitLowEnd, "Low End", Steinberg::Vst::kRootUnitId);  // R35
+    addUnit(kUnitChord, "Chord", Steinberg::Vst::kRootUnitId);     // R42
     for (int v = 0; v < kMaxVoices; ++v) {
         char name[32];
         std::snprintf(name, sizeof(name), "Voice %d", v + 1);

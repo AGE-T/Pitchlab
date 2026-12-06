@@ -663,6 +663,17 @@ public:
     void setVoiceGain(int v, double gain);
     void setVoiceMute(int v, bool mute);
     void setVoiceBaseDelay(int v, double delay);
+    /// R43 (16.8.0, Chord Architecture II): ONE CHANNEL's voice gain --
+    /// the per-voice pan law's carrier (the engines are independent mono
+    /// AlignedDelayLines, so a panned voice carries a different gain in
+    /// engine 0 (L) than in engine 1 (R): gain_channel = layer_gain *
+    /// pan_gain(channel, voice), pushed per side through this entry
+    /// point). Identical values on every channel reproduce the broadcast
+    /// setVoiceGain() EXACTLY (the same per-engine calls and ramps); an
+    /// out-of-range channel is a defensive no-op. Nothing in the pre-R43
+    /// paths calls this -- the R42 laws are untouched by construction.
+    /// See include/octavox/dynamics.hpp (the pan law) + the R43 record.
+    void setVoiceGainChannel(int channel, int v, double gain);
     void setWetDry(double wet);
     void setBypass(bool on);
     /// R34 (16.4.0): stereo image width at the CHAIN END, w in [0,1]

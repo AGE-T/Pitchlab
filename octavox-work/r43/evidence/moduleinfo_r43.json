@@ -1,0 +1,32 @@
+{
+  "Name": "PitchLab_Lagrange6_Balanced_R43",
+  "Version": "1.6.0",
+  "Factory Info": {
+    "Vendor": "PitchLab Project",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true,
+      "Classes Discardable": false,
+      "Component Non Discardable": false,
+    },
+  },
+  "Classes": [
+    {
+      "CID": "204236E4C3A226F663EF3E1135F521E7",
+      "Category": "Audio Module Class",
+      "Name": "PitchLab Harmonizer Lagrange6 Balanced R43",
+      "Vendor": "PitchLab Project",
+      "Version": "1.6.0",
+      "SDKVersion": "VST 3.7.12",
+      "Sub Categories": [
+        "Fx",
+        "Pitch Shift",
+      ],
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+  ],
+}

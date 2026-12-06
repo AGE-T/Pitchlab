@@ -1,0 +1,25 @@
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Powerchord Wall.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Cathedrals.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Suspended.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Maj9.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Quartal Stack.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Polychord.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Altered.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Cluster.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Harmonic Series.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Subharmonic.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Bell Cloud.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Chord Cloud.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Natural Harmonic.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Random Cloud.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Deep Powerchord.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Wide Cathedrals.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Subharmonic Bass Stack.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Bell Shimmer.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Risset Rise.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Falling Cathedral.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Ever-Rising Cloud.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Drifting Cluster.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Panoramic Wall.vstpreset
+wrote /tmp/r43w_presets/PitchLab Harmonizer Lagrange6 Balanced R43 - Shepard Bells.vstpreset
+24 / 24 presets written

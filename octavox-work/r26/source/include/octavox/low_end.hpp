@@ -1,4 +1,4 @@
-// OCTAVOX independent native DSP core -- R35 low-end stage (16.6.0)
+// OCTAVOX independent native DSP core -- R41 deep-ceiling revision (16.6.1)
 // ============================================================================
 // R38 REAL-MATERIAL ROUND (the user report: "the harmonics generator
 // produces a strange mid-range noise" + "I cannot solo the sub and the
@@ -161,16 +161,46 @@
 //     An octave switch (1 <-> 2) closes the sub gate for one ramp time and
 //     re-opens it (a ~10 ms level dip; click-free frequency change).
 //
-//   HARMONICS section (Option E -- the pitch-tracked harmonic bank):
-//     theta += 2*pi*f0/fs, output  g_harm * env * gate * HP2( sum_{n=2..6}
-//     g_n * sin(n*theta) ),  g_n = lerp(1/n, 1, shape) / rms-normalised.
-//     The missing-fundamental psychoacoustics need exactly this: a
-//     HARMONIC-ONLY series at the tracked f0 (the anti-IMD guarantee the
-//     waveshaper family cannot give -- research §3 D), controllable shape
-//     (0 = the 1/n saw-ish recipe, 1 = equal brightness), high-passed at
-//     the crossover (2nd-order) so no generated energy lands in the ducked
-//     low band. Range gate: f0 <= crossover (the R-Bass-class band-edge
-//     semantics: only the below-crossover note drives the generator).
+//   HARMONICS section (Option E -- the pitch-tracked harmonic bank;
+//     R41 DEEP-CEILING REVISION):
+//     theta += 2*pi*f0/fs, output  g_harm * env * gate * HP2( sum_{n=2..N}
+//     g_n * sin(n*theta) ),  g_n = lerp(1/n, 1, shape) / rms-normalised
+//     over the ACTIVE n only.
+//     THE R41 LAW (the user report: "a harmonikus generátor 5-6 harmonikust
+//     generál E3 feletti zónában ... egy mély hangot kellene generálnia"):
+//     NOTHING the bank generates may land above the E3 line
+//     (kDeepCeilingHz = 165.0 Hz). The partial COUNT is derived per block
+//     as N = floor(E3 / f0), clamped to [0, kMaxHarmonic]: the bank plays
+//     only the partials 2f0..N*f0 that fit BELOW the ceiling. The R35
+//     design bounded the INPUT (f0 <= crossover) and the BOTTOM (the bank
+//     HP2 sat AT the crossover -- the missing-fundamental school) but let
+//     the TOP run to 6*f0 unbounded -- every note near the crossover put
+//     its whole 5-partial stack into the E3..B4 mid range (a 70 Hz note:
+//     140..420 Hz, four of five partials above E3; an E2 note: E3..B4
+//     entirely). The R41 law makes the mid-range buzz impossible BY
+//     CONSTRUCTION: at f0 = 55 Hz the bank is {110, 165}; at 61.7..82.4 Hz
+//     it is the single deep octave line {2f0}; above ~82.4 Hz (E2) no
+//     partial fits below E3 and the bank stays closed. The low notes get
+//     richer reinforcement exactly as they get deeper. (Through the ENGINE
+//     path the consumed f0 >= f0_min = 60 Hz, so the shipped plugin's bank
+//     is the single 120..165 Hz octave line; the full stack law is
+//     reachable through any direct pitch feed -- the stage API's domain.)
+//     THE HP2 MOVES to a 20 Hz infrasonic guard (was: the crossover): the
+//     deep partials of low notes (2*E1 = 82.4 Hz) ARE the point now and
+//     must NOT be filtered out; the filter only removes envelope
+//     sideband/DC drift below the audible floor. The DUCK interplay: the
+//     duck thins the TRUE low band while the bank adds deep partials --
+//     duck = 0 (the default) is the additive-deep mode, duck > 0 is the
+//     thin-and-replace mode (both documented, both musical).
+//     COUNT CHANGES (a glide crossing an E3/n boundary swaps N) re-
+//     normalise every partial's gain -- an audible step under an open
+//     gate. The swap rides the SUB'S DIP LAW mirrored: the gate closes for
+//     one ramp time (2 x kRampSeconds), the recipe swaps once the gate has
+//     settled at 0, then it re-opens (harmDip_ / harmNMaxPending_).
+//     A harmonic-ONLY series at the tracked f0 remains the anti-IMD
+//     guarantee (research §3 D), shape stays 0 = the 1/n recipe,
+//     1 = equal-brightness over the ACTIVE partials. Range gate: f0 <=
+//     crossover (unchanged; the R-Bass-class band-edge semantics).
 //     PHASE RE-SEED ON RE-LOCK: when the tracker (re)acquires lock, theta
 //     is re-seeded from the key band's measured phase -- a Goertzel
 //     correlation over the last tracked period of the key history (the
@@ -405,8 +435,18 @@ public:
     /// the GENERATED layers' amplitude rides the smoothed copy -- the
     /// silence gate + envelope() keep the raw follower).
     static constexpr double kAMSeconds = 0.015;
-    /// Highest generated harmonic (n = 2..kMaxHarmonic).
+    /// Highest POSSIBLE generated harmonic (n = 2..kMaxHarmonic); the
+    /// ACTIVE top is harmNMax_ = floor(kDeepCeilingHz / f0) (R41).
     static constexpr int kMaxHarmonic = 6;
+    /// R41 DEEP-CEILING LAW: nothing the bank generates may land above
+    /// the E3 line. E3 = 164.81 Hz in 12-TET; the constant is 165.0 so a
+    /// 55 Hz root's 3rd partial (165.0 Hz = E3 + 2 cents) and E1's 4th
+    /// (165.0 = E3 + 2 cents against 4 x 41.25) sit inside the law --
+    /// the boundary is the user's own reported line ("E3 felett").
+    static constexpr double kDeepCeilingHz = 165.0;
+    /// R41: the bank HP2's infrasonic guard corner (was: the crossover --
+    /// the R35 missing-fundamental placement the deep law retires).
+    static constexpr double kHarmRumbleHz = 20.0;
     /// Key-history length for the Goertzel re-seed (samples; covers one
     /// period of f0 >= 11.7 Hz at 48 kHz).
     static constexpr int kKeyHistory = 4096;
@@ -448,6 +488,9 @@ private:
     double keyPhaseEstimate(double f0) const;
     /// R38: the median of the rolling estimate ring (0 = empty).
     double medianOfRing() const;
+    /// R41: rebuild harmN_ over the ACTIVE partials 2..harmNMax_ (the
+    /// lerp(1/n, 1, shape) recipe, RMS-normalised over the active count).
+    void recomputeHarmRecipe();
 
     LowEndParams params_{};   ///< targets (post-clamp)
     bool bypass_ = false;     ///< bypass gate
@@ -456,7 +499,7 @@ private:
     // -- control-path derived constants ------------------------------------
     double subGain_ = 1.0;    ///< linear from subLevelDb
     double harmGain_ = 1.0;   ///< linear from harmLevelDb
-    double harmN_[kMaxHarmonic + 1] = {};  ///< g_n for n = 2..6 (0,1 unused)
+    double harmN_[kMaxHarmonic + 1] = {};  ///< g_n for the ACTIVE n (0,1 unused)
     double attEma_ = 0.0;     ///< envelope attack one-pole gain (Euler law)
     double relEma_ = 0.0;     ///< envelope release one-pole gain (Euler law)
     double amEma_ = 0.0;      ///< R38: the layer AM-smoother one-pole gain
@@ -483,6 +526,9 @@ private:
     double theta_ = 0.0;      ///< harmonic accumulator, wrapped [0, 2*pi)
     double duckEff_ = 0.0;    ///< slewed duck target (duck * harm gate)
     int subDip_ = 0;          ///< samples left of the octave-switch dip
+    int harmDip_ = 0;         ///< R41: samples left of the count-change dip
+    int harmNMax_ = 0;        ///< R41: ACTIVE top partial (0 = none, else 2..kMaxHarmonic)
+    int harmNMaxPending_ = -1;///< R41: count swap waiting for the gate to settle at 0
     double subHz_ = 0.0;      ///< diagnostics: generating sub frequency
     double harmHz_ = 0.0;     ///< diagnostics: tracked f0 in harm gate
     double smoothHz_ = 0.0;   ///< R38: the stabilizer's consumed f0

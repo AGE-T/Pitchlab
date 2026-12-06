@@ -1,0 +1,80 @@
+R43-W MACHINE-CODE & STRUCTURAL VERIFICATION (Windows x64 cross-build, zig 0.13.0)
+==================================================================================
+Date (UTC): 2026-12-05T18:40:52Z
+
+1) PER-TU COMPILER FLAGS (Ninja rules, build_win_r43w):
+   dsp.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   pitch_control.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   simd_dispatch.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   telemetry.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   stereo_width.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   low_end.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   chord.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   dynamics.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17
+   simd_avx2.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17 -mavx2 -ffp-contract=off
+   simd_fma.cpp: -Wno-multichar -O3 -DNDEBUG -std=c++17 -mavx2 -mfma -ffp-contract=off
+
+2) OBJECT-LEVEL INSTRUCTION SCAN (objdump -d, pe-x86-64):
+   dsp.cpp.obj: ymm=0 vfmadd=0
+   pitch_control.cpp.obj: ymm=0 vfmadd=0
+   simd_dispatch.cpp.obj: ymm=0 vfmadd=0
+   telemetry.cpp.obj: ymm=0 vfmadd=0
+   stereo_width.cpp.obj: ymm=0 vfmadd=0
+   low_end.cpp.obj: ymm=0 vfmadd=0
+   chord.cpp.obj: ymm=0 vfmadd=0
+   dynamics.cpp.obj: ymm=0 vfmadd=0
+   simd_avx2.cpp.obj: ymm=207 vfmadd=0
+   simd_fma.cpp.obj: ymm=68 vfmadd=26
+   octavox_telemetry_interface.cpp.obj: ymm=0 vfmadd=0
+
+3) FINAL DLL SCAN (objdump -d on the shipped module):
+   PitchLab_Lagrange6_Balanced_R43.vst3: ymm=275 vfmadd=26 cpuid=3 xgetbv=1
+
+   ymm arithmetic: 275 = 207 (simd_avx2.obj) + 68 (simd_fma.obj)
+   -> EVERY 256-bit instruction in the final DLL originates from the two
+      ISA kernel units; the baseline code (incl. the R42 chord + R43
+      dynamics modules) contributes ZERO mandatory AVX2/FMA.
+   vfmadd arithmetic: 26 = 26 (simd_fma.obj only).
+   cpuid + xgetbv = the R24-W explicit Windows detection path
+   (src/simd_cpuid_explicit.h; zig/windows-gnu provides no compiler-rt
+    cpu_model, so __builtin_cpu_supports cannot link there).
+
+4) KERNEL PRESENCE (distinctive ymm instruction byte-sequences from
+   simd_avx2.obj found verbatim in the final DLL; link-independent):
+   119/123 distinctive simd_avx2 ymm byte-sequences found verbatim in the final DLL
+   (misses are relocation-adjusted encodings; the instruction count
+    accounting in 3) is the authoritative gate)
+
+5) STRUCTURAL CHECKS:
+   format: PE32+ executable for MS Windows 6.00 (DLL), x86-64, 11 sections
+   size: 712192 bytes
+   exports:
+   GetPluginFactory export present: 1 mention(s) in the export table
+   imports:
+     	DLL Name: USER32.dll
+     	DLL Name: GDI32.dll
+     	DLL Name: KERNEL32.dll
+     	DLL Name: api-ms-win-crt-math-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-private-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-runtime-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-string-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-heap-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-stdio-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-environment-l1-1-0.dll
+     	DLL Name: api-ms-win-crt-time-l1-1-0.dll
+     	DLL Name: ole32.dll
+   -> 12 DLLs imported (all Windows system: kernel32/crt api-sets +
+      USER32 + ole32; no toolchain or third-party DLLs)
+
+6) IDENTITY GUIDs (Windows COM little-endian layout, raw byte search):
+   processor FUID 204236E4-C3A2-26F6-63EF-3E11-35F521E7 (R43 mint): FOUND (3x)
+   IPitchTelemetry IID D1A60F31-8C4B-4E39-9A67-31D1-8E4F5A21: FOUND (1x)
+
+7) moduleinfo.json: byte-compare vs the Linux twin
+   byte-identical to the Linux twin's (compile-time factory metadata;
+   copied via the documented moduleinfotool host bridge)
+
+8) R42 chord module + R43 dynamics reachability (string evidence):
+   'OVR1': 1 occurrence(s)
+   'R43 - FIXED 784x656': 1 occurrence(s)
+   'Chord': 2 occurrence(s)

@@ -1767,3 +1767,199 @@ validator 47 + the machine-code record, 121 s), windows-vst3 (the Zig 0.13.0
 cross-build + the machine-code gates + the moduleinfo twin byte-identity,
 200 s -- the Windows PE32+ twin the sandbox could not rebuild, built AND
 machine-code-verified by CI with the round-tagged identity).
+
+## R42 — CHORD ARCHITECTURE I (the static layer): 16 voices, 13+1 chord presets, the R button, the 18-program factory preset pack
+
+**The user's three requests, verbatim:** „Szeretném kipróbálni 16 hanggal
+is." · „A chord mód egy R gomb megnyomására mindig egy új chordot adjon
+random." · „Ezeket össze kellene rakni egy nagyobb preset packból." — the
+accepted Chord Architecture split (R42 static / R43 dynamic / R44 morphing)
+put this round on the static layer, and all three requests landed in it.
+
+**The engine work was FREE (measured, not built).** Config::max_voices
+validates [1,64] and every per-voice API is capacity-generic; the wrapper
+now prepares max_voices=16 ALWAYS (kEngineVoiceCapacity; a restored pre-R42
+blob's 8 is normalised up — capacity is plumbing, the ACTIVE count restores
+as saved). THE BIT-EXACTNESS LAW: at chord Off the processing prefix never
+exceeds the manual voice count — the default surface's audio is
+BIT-IDENTICAL to R41, measured 144000/144000 on the real shipped bundles
+(the R42 coexistence probe's crown gate). The spread table extends 8 -> 16
+(rows 1..8 BIT-UNCHANGED — the whole pre-R42 matrix untouched; the 6 new
+r42 core cases measure every row alone at |cents| <= 1.0).
+
+**The chord recipe module (octavox/chord.hpp/.cpp, the R21 harmony-module
+pattern).** ChordRecipe {nActive, semi[16], gain[16]}; the application law
+is setVoiceRatio(v, globalRatio * 2^(semi/12)) — the SAME formula as the
+manual offset path: ONE bit-exact ratio path through the whole plugin, and
+the preset semitones may exceed the manual +-24 st surface (the 16th
+harmonic +48 st = ratio 16, the 16th subharmonic -48). The 13 fixed presets
+are compile-time tables; the inharmonic families carry their exact laws as
+6-decimal constants, re-derived and pinned by the core test at 0.001 st
+(Harmonic Series 12*log2(n) gain 1/n; Subharmonic -12*log2(n) gain 1/sqrt(n)
+— the R41 acoustic recede doctrine applied to the subharmonic series; Bell
+Cloud the uniform-beam stretched-partial law 12*log2(((2n+1)/3)^2) — the
+measured 2.76x/5.4x family; Natural Harmonic = the user's original 8-voice
++36 st table). Random (mode 14) is a SEEDED, INTEGER-ONLY decision tree
+(splitmix64: nActive 6..16 x structure family x scale x octave dispersion x
+gain family; every semitone on the integer grid in [0, +47 st] — the
+anti-aliasing domain law: the 1200 Hz input ceiling keeps the widest recipe
+under Nyquist at every supported rate). A mid-implementation bug was caught
+by the test-first design: the original quartal walk let the DEGREE climb
+past the octave (voice 15 of a quartal stack = +113 st = ratio 645 — an
+aliasing bomb); the fix makes the structure walk PITCH CLASSES and the
+octave position comes ONLY from the dispersion draw.
+
+**The surface (append-only; ids 0..49 and every domain UNCHANGED).** id 50
+Chord Mode (0..14, default 0 = Off = the chord layer INERT — bit-neutral,
+gated by the chord_off_bitexact wrapper case: an explicit mode-0 automation
+event vs the untouched default renders bit-identical), id 51 Chord Seed
+(0..4095). kNumParams 50 -> 52; the state blob rolls v5 -> v6 (v6 = v5 + 2
+plain doubles; every v1..v5 blob restores with the chord slots at their
+bit-neutral defaults — the read chain gated end to end, including a
+hand-crafted v5 view of a v6 blob). The Chord unit (id 3) registered in
+registerUnits (the validator's IUnitInfo gate caught the omission — the
+build's own validator, 46/47, fixed before anything shipped).
+
+**The processor integration (the precedence laws).** applyChordToEngine():
+all 16 slots get ratio + gain (a preset switch can never leave stale state
+from a previously-wider recipe), LAST setVoices(nActive) — the motor's
+activation/gain/normalisation ramps make the switch click-free by
+construction (measured: the switch window's worst inter-sample step is
+0.994x the steady slew). In chord mode the chord layer OWNS the voice layer
+(ratios, gains, count, delays); the GLOBAL layer stays live (Pitch
+transposes the whole chord through the glide — retargetRatios re-applies
+the recipe on top; Feedback/Mix/Width/Low End untouched); the manual voice
+parameters mirror their values and take effect the moment the mode returns
+to Off (applyManualVoices). The telemetry poll's voice count follows the
+chord's nActive (clamped to the 8-frame table).
+
+**The UI (the CHORD panel + the R button).** A new panel between Low End
+and Voice (frame(16,256,752,96); the view grows 784x520 -> 784x624, the
+voice/telemetry/footer panels shift +104 px): the mode cycler (15 states,
+the solo-cycler pattern), the seed value field (drag, 2 seeds/px; dimmed
+unless Random), THE R BUTTON (highlighted in Random mode; a press performs
+the two-parameter edit — seed step + switch-to-Random — through
+begin/perform/end, the host-legal path), the recipe's live voice count
+(the render consults the pure recipe module directly), and the precedence
+state line. Golden frame re-pinned 0xad367e7b63b86c71 -> 0x0a28770ffe17a931
+(the pin-lineage law: documented deliberate layout + identity change). The
+UI test suite's hit-map coordinates re-pinned (+104 on the voice rows; the
+3 new chord hit points added); the screenshot pair regenerated (784x624);
+the VLM visual check confirms the panel renders correctly.
+
+**The preset pack (the "nagyobb preset pack").** 18 hand-tuned factory
+programs as .vstpreset files (the SDK's documented format: the 'VST3'
+header + the ASCII class id + the chunk list, carrying our 'OVR1' v6 blob
+as BOTH the component and the controller chunk — the single-component law):
+the 13 chord presets as full instruments, Random Cloud (seed 1977), and 4
+combinations (Deep Powerchord + sub; Wide Cathedrals; Subharmonic Bass
+Stack — the maximum-depth R41-doctrine configuration; Bell Shimmer).
+Generated by the new octavox_preset_pack tool; all 18 files structurally
+validated (header + 3 chunks + 568-byte v6 blobs + the R42 class mint);
+shipped in the bundle's Contents/Resources/Presets/PitchLab/ AND the
+delivery zip's PresetPack/ folder.
+
+**The full matrix (all green; octavox-work/r42/evidence/):** core **156/156
+Release (28.2 s) AND 156/156 ASan/UBSan (31.8 s)** — the four r15 hashes
+and every pre-R42 pin UNCHANGED; 6 new r42 cases. Wrapper **26/26** (the
+params+conversions+meta case, the v6 blob round-trip + the v5 back-compat,
+the chord apply law through the telemetry voice frames, the chord-off
+bit-exactness). Module integration **19/19** on the shipped .so (the
+52-parameter count + the 784x624 editor re-pinned). UI **13/13** under a
+real X server. Steinberg validator **47/47**. Dual-nulltest **PASS** (the
+R42 Lagrange6 + ObsKernel6 twins — the minted FUID constants re-minted).
+The coexistence probe **ALL LAWS HOLD**. Machine-code record ymm=230
+vfmadd=11 cpuid=13 xgetbv=1 X11=1 — IDENTICAL counts to the R35-R41 twins
+(size 507664 -> 515858: the chord module + the panel). CPU (the bench's 3
+new 16-voice rows): mono 16v @48k **24.96x realtime** (835 ns/frame; the 8v
+row 36.10x), stereo 16v 12.48x, mono 16v @96k **12.36x** — the Balanced
+(Decimated) build is comfortably real-time at every rate.
+
+**The crown proof (vst3/octavox_r42_coexistence.cpp, on the REAL bundles).**
+The delivered R41 zip's module and this round's, loaded simultaneously: the
+append law visible (R42 = 52 parameters, R41 = 50 — no id renumbered; the
+FUIDs differ; the names differ exactly by the tag), the default lockstep
+BIT-IDENTICAL (144000/144000), the 16-partial Harmonic Series measured on
+the real module (the n*f0 lines through partial 16 at 3520 Hz — the +48 st
+wide-ratio law; the between-row leakage below the weakest on-series line;
+the gate calibration documented against the 1/n * 1/16 recipe expectation),
+the R button's law (seed 7 vs 8: 144000/144000 samples differ; the same
+seed on a FRESH INSTANCE PAIR bit-identical — the determinism contract is
+the same-fresh-state law, a session that has already rendered carries the
+motor's own state history, the R41 probe's own recorded lesson), and the
+v6/v5 state chain (the blobs 568 vs 552 bytes; the old round's blob
+restores into the new instance and drives it BIT-IDENTICALLY on the
+unchanged surface).
+
+**Web round bump:** the page header/badges -> 42. kör, the R42 report is
+the new page H1 (the R41 demoted), the R42 delivery card first (with the
+full three-request narrative), the meta table rewritten (the Kör /
+korona-bizonyíték / kompatibilitás / ellenőrzés rows), the delivery chain
+indices shifted, layout.tsx metadata. Browser-verified (agent-browser,
+headless): title/header/badge, the R42 zip serving 200 with 307761 bytes
+byte-exact, NO horizontal overflow at 390 px and 1280 px, the only console
+message the pre-existing R37-documented dev-mode key warning, screenshots
+saved (browser_mobile/desktop.png; the VLM visual check on both).
+
+**Delivery:** public/PitchLab_R42_ChordArchitecture_VST3.zip (307 761
+bytes; 59 files: the Linux PitchLab_Lagrange6_Balanced_R42.vst3 bundle WITH
+the 18 presets in Contents/Resources/Presets/PitchLab/, the PresetPack
+folder, README, the R42 report, the full verification logs incl. the
+coexistence probe's output + source, the bench JSON, the machine-code
+record, the editor screenshots) + the .sha256 sidecar
+(43050282f3a3a60ac0c4dedd6df6aa432c22921cacf019e7d4f741619e2e556d).
+
+**Deliberately not done (recorded for R43/R44):** the dynamic layer
+(Shepard glide, chord drift, per-voice pan — R43; the gain-ramp
+infrastructure the recipes warm is exactly the path they will ride), the
+morphing layer (A/B/C matrices, a continuous Morph parameter — R44, state
+v7), the manual-voice surface extension to 16 host parameters (the recorded
+R43+ decision point — the chord layer already drives all 16 engine voices),
+and the IUnitInfo program-list interface (the .vstpreset pack serves every
+host with zero interface risk today).
+
+---
+Task ID: R43
+Agent: Z.ai Code (main agent)
+Task: PitchLab R43 — CHORD ARCHITECTURE II: the dynamic layer (the accepted plan's second stage: the Shepard glide + the seeded per-voice drift + the per-voice pan), the full test matrix, the coexistence proof, the 24-program preset pack, and the R43 delivery
+
+Work Log:
+- Mapped the R42 state: the chord module (chord.cpp: 13 presets + splitmix64 random), the wrapper surface (ids 50/51, blob v6, kNumParams 52), the motor's ramp infrastructure (the per-voice geometric glide 0.9995/sample + the 15 ms gain ramps — the documented carrier the dynamic layer rides), and the R42 closure's own R43 scope record (Shepard glide, drift, per-voice pan; R44 = morphing).
+- Wrote the core dynamics module include/octavox/dynamics.hpp + src/dynamics.cpp: three PURE laws with pinned-constant arithmetic (no libm transcendental at runtime): shepardVoice (the 4-octave window [0,48) + the tent envelope; rate 48*m*|m| st/s signed; the wrap at zero envelope; bit-neutral at m=0), driftCents (per-voice triangle LFOs, periods 21..34 s + phase offsets from the CHORD SEED via splitmix64 with an independent salt; +-50c ceiling; exactly 0.0 at drift 0), panGains (the even position grid with an integer numerator for bitwise mirroring; two pinned 129-entry cos(pi/4 -+ dev)/cos(pi/4) tables; unity {1,1} exactly at pan 0; constant power x2). Generated the pan tables by script (6-decimal constants; constant-power deviation 8.9e-16 at the nodes).
+- Added the ONE core API the pan needs: MultichannelShifter::setVoiceGainChannel (per-channel voice gain through the independent mono engines; equal values reproduce the broadcast bit-exactly; out-of-range = defensive no-op); core 16.7.0 -> 16.8.0; wired src/dynamics.cpp into both CMake trees.
+- Wrote 7 new core cases (group r43): the shepard law (pinned points + direction + wrap continuity + 100k domain battery + bit-neutrality), the drift law (hand re-derivation of the splitmix64 stream + the targeted 49.99999c peak + bounds + determinism/diversity 1024/1024), the pan law (unity gate, extremes sqrt(2)/0, constant power 2e-5, monotonicity, bitwise mirror, libm provenance 7e-6), the per-channel carrier (isolation, no-ops, broadcast equivalence), the motion engine glide (the block-tick simulation: rise measured 4.80 st / 0.40 s = exactly the 12 st/s law; the LOCAL-OUTLIER click law 1.12 -- the first global-slew gate design was wrong for a continuous gliss, diagnosed with a step-position probe: the natural slew legitimately swings ~2x over the cycle; bit-determinism), the pan through the real stereo engine (L = ref*sqrt(2) to 2.5e-7; the power pair 6.2e-7), and the master bit-exact gate (the composed inert path == the R42 law, value-level for all 15 modes + audio-level, 0 differing samples). Fixed two real bugs the tests caught: the m^2 direction loss (-> m*|m|) and the 1-ulp mirror break in the position grid (-> integer numerator); ASan caught an out-of-bounds read in my own outlier scan (fixed). Suite: 163/163 Release (29.4 s) AND 163/163 ASan/UBSan (162.8 s); the four r15 hashes and every pre-R43 pin unchanged.
+- Extended the wrapper: kNumParams 52 -> 55 with ids 52/53/54 (Chord Motion [-1,+1] / Chord Drift [0,1] / Chord Pan [0,1], all defaults 0 = the dynamic layer touches the engine ZERO times); blob v6 -> v7 (+3 doubles; every v1..v6 blob restores at 0/0/0); the block tick in process() (AFTER the offset-0 events -- the first design placed it before and the apply-law test caught the first block never advancing the phase; the fix is the documented law: layer-defining edits land first, the tick re-applies at the home phase and starts the clock) with the phase reset on every layer-defining edit; the pan-aware gain push (pushVoiceGains: the broadcast path at pan 0 -- the exact R42 call sequence bit-identical; per-channel at pan > 0) threaded through applyChordToEngine/applyManualVoices/applyFullSurface/the manual gain handler; the extended applyChordToEngine composes semiEff = shepard.semi + drift/100 and gainEff = recipe.gain*env with plain-copy identity when inert. Updated the pre-existing wrapper tests to the 55-param surface (state_full_surface's plainVals[52]->[55] + the three new events; the blob self-check v6->v7; the future-version probe 7->8; the chord blob case -> v7 + the v6 back-compat).
+- Wrote 4 new wrapper cases: chord_dynamics_apply_law (mode 9 + motion 0.5 through the REAL processor: voice 1's telemetry ratio 2.000 -> 4.757 = the exact window targets; the recipe's voice count stays live), chord_dynamics_bitexact (explicit zero events on 52/53/54 vs the untouched default AND an active chord with zero dynamics vs no dynamic events -- both bit-identical), chord_pan_stereo (dual-mono at pan 0; 46952/48000 decorrelated at full spread; the manual layer pans too; mono ignores the pan), chord_motion_determinism (the same 8-block schedule on a fresh pair bit-identical; different motion/seed differ). Wrapper suite: 30/30.
+- Extended the editor: the CHORD panel's second row (MOTION/DRIFT/PAN value fields, the range-field pattern with per-field drag sensitivities, bipolar motion display, chord-gated dimming), panel 96 -> 128, view 784x624 -> 784x656 (voice/telemetry/footer +32), footer identity "R43 - FIXED 784x656". Updated the UI tests (the three new hit zones, the +32 coordinates, the size check) and re-pinned the golden frame 0x0a28770ffe17a931 -> 0x963dd137d244d82a (measured after the round-tag roll; the tag-in-header first gave an intermediate hash 0x2c0e35b9 that the final tag+identity roll superseded). UI suite: 13/13 under real X11 (Xvfb :99).
+- Rolled the identity: OCTAVOX_BUILD_TAG_STR "R43", the mint script's R43 FUID matrix pasted into octavox_build_config.h (processor {204236E4-C3A2-26F6-63EF-3E11-35F521E7} for the Balanced), kPluginVersion 1.6.0, the dual-nulltest constants re-pointed, the module-integration parameter count 52 -> 55. Full rebuilds (Lagrange6 + ObsKernel6 twins): validator 47/47, module integration 19/19 (fixed the editor-size pin 784x656), dual-nulltest PASS.
+- Wrote the coexistence probe octavox_r43_coexistence.cpp (R42 vs R43, the REAL bundles -- the delivered R42 zip's module + this round's): the append law (55 vs 52 params), the default lockstep BIT-IDENTICAL (144000/144000), the motion measured on the real module (every sample differs from motion 0; the same schedule on a fresh pair 0 differing = the block-tick determinism), the drift (seed 7 vs 8: 144000/144000 differ), the pan in stereo (dual-mono at 0; 144000/144000 decorrelated at full spread; the power law (L^2+R^2)/(2*ref^2) = 1.0079 -- the first draft gated on rms BALANCE and failed: the Harmonic Series' own 1/n gain profile puts the loud low partials left; the honest law is POWER PRESERVATION per voice, re-designed and measured), and the v7/v6 state chain (592 vs 568 bytes; the old blob restores and drives bit-identically). ALL LAWS HOLD.
+- Extended the preset pack 18 -> 24 (six dynamic-layer programs: Risset Rise, Falling Cathedral, Ever-Rising Cloud, Drifting Cluster, Panoramic Wall, Shepard Bells); fixed the pack's hardcoded R42 name prefix to build::kPluginDisplayName (the single identity authority); all 24 structurally validated (R43 CID + 3 chunks + twin 592-byte v7 blobs; the Risset Rise surface decodes to mode 1 / motion 0.35); installed into the bundle's Contents/Resources/Presets/PitchLab/.
+- Added three bench rows (the dynamic-tick cases: the full motion+drift+pan re-push every 128-sample block): mono 16v+dyn 854 ns/frame = 24.38x realtime (vs the static row's 835 = the tick costs 2.3%), stereo 12.23x, 96k 12.23x. Captured the machine-code record (identical SIMD counts ymm=230 vfmadd=11 cpuid=13 xgetbv=1 X11=1; size 515856 -> 528176) and the moduleinfo evidence (R43 name, 1.6.0).
+- Wrote OCTAVOX_R43_CHORD_DYNAMICS.md (the round doc) + PITCHLAB_ROUND43_FINDINGS.md (the design protocol: the three laws, the scheduler, the two wrong-first-gate lessons -- the global-slew click gate and the rms-balance pan gate -- and the R44 inheritance record); assembled the delivery package (bundle + PresetPack + report + README + logs + probe source + screenshots + core-suite JSONs) -> public/PitchLab_R43_ChordDynamics_VST3.zip (71 files, sha256 c0e547acf1c7ac024b179db69c73b279f190c97cffc2585d971b9b4a398116a9).
+- Updated the web delivery page: the R43 current-round comment + report (first, keeps the page H1), the R42 report demoted, the delivery list with R43 first, layout.tsx title/descriptions, report-viewer's META cards + header + the delivery label/description chains (found and fixed a greedy-regex renumbering bug that dropped the R41 card -- the browser check caught it: 14 cards with a duplicated R21; re-verified 15 cards R43..R21 in order), the R43 editor screenshots in the delivery card (784x656), the badge line. bun run lint clean.
+- Browser-verified with agent-browser: title + H1 "Octavox Research -- 43. kor", all 15 delivery cards in order with the R43 first (Shepard/pan/Risset content, the r43 editor images at natural 784x656, the sha256 badge), the zip serves (200, 322997 bytes), no page errors (only the pre-existing react-markdown key warning), no horizontal overflow at 390px, TOC anchor navigation works (scrollY 25945), desktop + mobile screenshots saved.
+
+Stage Summary:
+- R43 delivered: the Chord Architecture's dynamic layer -- the Shepard glide (the 4-octave window + the tent envelope + the inaudible Risset wrap, riding the motor's own glide), the seeded per-voice drift (the splitmix64 triangle LFOs from the CHORD SEED), and the per-voice pan (the equal-power-x2 law on pinned tables, carried by the new setVoiceGainChannel core API) -- all pure pinned-constant arithmetic, all bit-neutral at the defaults (the default audio BIT-IDENTICAL to R42, 144000/144000 on the real bundles), the block-tick scheduler deterministic (same schedule, bit-identical).
+- Matrix: core 163/163 Release AND ASan/UBSan (7 new r43 gates; the four r15 hashes unchanged), wrapper 30/30, module 19/19, UI 13/13 (golden re-pin 0x963dd137d244d82a), validator 47/47, dual-nulltest PASS, coexistence R42-vs-R43 ALL LAWS HOLD, machine-code identical SIMD counts, CPU: the full dynamic tick 2.3% (24.38x realtime).
+- Delivery: PitchLab_R43_ChordDynamics_VST3.zip (Linux bundle + the 24-preset pack + report + findings + probe + logs + screenshots; sha256 c0e547ac...); core 16.8.0, identity 1.6.0, FUIDs re-minted per round; blob v7 (every v1..v6 blob restores).
+- Next (R44, the recorded third stage): morphing -- A/B/C recipe matrices in a v8 blob + the continuous Morph parameter; the dynamics module's pure-function shape is exactly the surface a morph interpolates.
+---
+Task ID: R43-W
+Agent: Z.ai Code (main agent)
+Task: PitchLab R43-W — the user's request "Buildeljünk majd egy friss windows vst3-at is.": the complete R43 Chord Dynamics delivery cross-built for WINDOWS x64 (the recorded zig 0.13.0 deviation), the full Linux-twin verification matrix, the machine-code + structural record, the 24-preset pack in the Windows bundle, the delivery zip, and the web round bump
+
+Work Log:
+- Mapped the R43 state (the worklog's own R43 closure: the Linux delivery complete; the Windows twin "built by CI" per the old page note — the user asked for the fresh Windows build now). Found the Zig toolchain lost again with the sandbox reset (the R32 pattern); re-downloaded Zig 0.13.0 from ziglang.org (47 MB tar.xz -> ~/toolchains/zig-linux-x86_64-0.13.0, outside the repo) — the env-driven r24/win-zig wrappers worked unchanged. cmake 4.5.1 + ninja re-acquired via uv pip (the venv had lost them).
+- Built the FRESH Linux twin (no cache reuse): core Release 163/163 (29.0 s) AND ASan/UBSan 163/163 zero reports (206 s); wrapper 30/30; module integration 19/19 on the fresh bundle (55 params, 592-byte v7 blob, bit-exact process, latency 2304); Steinberg validator 47/47; UI 13/13 under a real X server (Xvfb :99); the explicit-cpuid cross-check AGREE (avx2=1 fma=1 both paths — the R24-W Windows detection algorithm vs the compiler resolver); the R43 coexistence probe on the REAL bundles (the delivered R42 zip's module vs the fresh R43 twin) ALL LAWS HOLD (append law, default lockstep bit-identical, motion/drift/pan laws, the v7/v6 state chain); the preset pack regenerated 24/24 byte-identical to the delivered R43 pack.
+- Cross-built the Windows x64 module (build_win_r43w, Ninja, LAGRANGE6+DECIMATED, the moduleinfotool host bridge with OCTAVOX_TWIN_MODULEINFO pointing at the fresh twin's moduleinfo.json, host-shims/attrib). ONE environment defect found+fixed: the attrib shim had lost its execute bit in the sandbox copy — the SDK post-build (attrib +s) failed with "Permission denied" AFTER the module had linked; chmod +x restored it (recorded so the next restoration checks the bit first).
+- The machine-code + structural verification (verify_win_r43w.sh, the R32-W method): per-TU flags exact (simd_avx2 -mavx2, simd_fma -mavx2 -mfma, everything else baseline); object scan — chord.cpp/dynamics.cpp/low_end.cpp/stereo_width.cpp all ymm=0 vfmadd=0; FINAL DLL ymm=275 vfmadd=26 cpuid=3 xgetbv=1 — the arithmetic closes exactly (207 simd_avx2 + 68 simd_fma; IDENTICAL counts to the R32-W record and every R35-R43 Linux twin — the R42 chord + R43 dynamics modules add ZERO mandatory AVX2/FMA); 119/123 kernel byte-sequences verbatim; PE32+ x86-64 DLL 712192 bytes; single GetPluginFactory export; imports = 12 Windows system DLLs only (kernel32 + ucrt api-sets + USER32 + GDI32 + ole32 — GDI32 is NEW vs R32-W: the R33 minimal editor's Win32 platform layer, its FIRST SHIPPED BINARY); the R43 processor FUID {204236E4-...} FOUND 3x; the IPitchTelemetry IID FOUND; the 'OVR1' blob tag + the "R43 - FIXED 784x656" editor identity string present; moduleinfo.json byte-identical to the twin's.
+- Assembled + delivered: the Windows bundle (Contents/x86_64-win/ module + PDB, Contents/Resources/moduleinfo.json + Presets/PitchLab/ with all 24 programs, PlugIn.ico, desktop.ini) + the standalone PresetPack + README (install, preset locations, verification short form, toolchain honesty) + the R43 round report + the NEW OCTAVOX_R43_WINDOWS_BUILD.md (the R43-W report: the third toolchain restoration, the two R32-W defect classes verified absent, the GDI32/editor note, the honest limits) + the full verification logs (12 files) -> public/PitchLab_R43_ChordDynamics_Windows_x64.zip (1888819 bytes, 77 entries; sha256 363b94b48bce9b7402dc93f547b4b0941eccf827de4196826e7b1bb2e53d4b04) + the .sha256 sidecar. The first zip attempt had pkg_win/ as the root (re-packed clean-rooted); the shipped DLL byte-identical to the build tree's; all 24 presets byte-compared against the delivered pack.
+- Web round bump: page.tsx (the R43-W comment block, the R43W report consts + the markdown chain insert after the R43 report with the demoted H1, R43_WIN_ZIP first in the delivery list); report-viewer (the header badge ROUND 42 -> ROUND 43 · KÉSZ + WIN — a stale leftover from the R43 delivery, the header subtitle's Windows note, a NEW "Windows build (R43-W)" META row, the new Windows delivery card FIRST, all three di-indexed chains renumbered — and TWO PRE-EXISTING DISPLAY DEFECTS FOUND+FIXED: the h2 chain's di-13 gap (the R22 card had been showing the R21 label — my own first edit sequence created+then resolved it, the final chain is complete 0..14) and the badge chain's 4-card misalignment (the R42/R41/R40/R38 insertions had never renumbered it — the R42 card was showing the R37 badge text; the chain is rebuilt 0..14 with correct per-round texts), the screenshots moved to the Linux card (di 1)); layout.tsx metadata (both descriptions append the Windows delivery). bun run lint clean.
+- Browser-verified (agent-browser): the title + H1 "Octavox Research — 43. kör" with the badge "ROUND 43 · KÉSZ + WIN"; ALL 16 delivery cards in order with the Windows R43 first (R43-W, R43, R42, R41, R40, R38, R37, R36, R35, R34.1, R33, R32, R31, R23, R22, R21 — the R22 card now properly labeled); the badge chain aligned (R42 card -> the R42 badge text, etc.); the R43-W report renders in the page (the demoted H1 + sections 0-5); the zip serves 200 with 1888819 bytes + the sha256 sidecar; the download button href OK; NO horizontal overflow at 390px (scrollW == clientW == 390); the header-geometry probe at 390px proves NO h1/badge overlap (x=16 w=179 vs x=207, gap 12px — the VLM's overlap reading was the small-size misread; the truncate/line-clamp is the designed responsive behavior); the only console message the pre-existing R37-documented react-markdown key warning (the "1 Issue" pill is the Next.js dev overlay, absent in production); screenshots saved (browser_mobile/desktop.png; the VLM visual check on both).
+
+Stage Summary:
+- R43-W delivered: the user's fresh Windows VST3 — the COMPLETE R43 Chord Dynamics surface (Shepard glide + seeded drift + per-voice pan + the 16-voice chord layer + the R button + blob v7 + telemetry) as a genuine PE32+ x86-64 DLL (712192 bytes, MS x64 ABI, zig 0.13.0 cross-build), WITH the Win32 editor layer's first shipped binary and the 24-preset pack in the bundle.
+- Matrix: the Linux twin full gates (core 163/163 Release AND ASan/UBSan, wrapper 30/30, module 19/19, validator 47/47, UI 13/13 X11, cpuid AGREE, coexistence ALL LAWS HOLD, presets 24/24 byte-identical) + the Windows structural record (ymm=275 vfmadd=26 cpuid=3 xgetbv=1 identical counts, 119/123 kernels, 12 system DLLs, FUID+IID found, moduleinfo twin-identical).
+- Delivery: PitchLab_R43_ChordDynamics_Windows_x64.zip (1888819 bytes; sha256 363b94b4...) + sidecar; the web page carries the Windows card first; two pre-existing delivery-chain display defects fixed along the way.
+- Next: R44 (the recorded third stage) — morphing: A/B/C recipe matrices in a v8 blob + the continuous Morph parameter.

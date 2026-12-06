@@ -1,0 +1,62 @@
+R42 CHORD-ARCHITECTURE COEXISTENCE PROBE
+  new (this round) : VST3/Release/PitchLab_Lagrange6_Balanced_R42.vst3
+  old (previous)   : ../build_r41/VST3/Release/PitchLab_Lagrange6_Balanced_R41.vst3
+
+[1] simultaneous load + factory identity
+  R42 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42: exactly one Audio Module Class with the expected id
+  R41 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R41" id EA63B8B2D8DA4EDD9D0F147F84126DBD version 1.4.0
+  [ok] R41: exactly one Audio Module Class with the expected id
+
+[2] the side-by-side identity laws + the append law
+  [ok] the two processor class FUIDs differ (distinct plug-ins for the host)
+  [ok] the new factory registers the round-tagged name (... R42)
+  [ok] the old factory registers the previous round's name (... R41)
+  [ok] the names differ exactly by the round tag (R42 vs R41)
+  param counts: R42 = 52, R41 = 50
+  [ok] the append law: R42 exposes 52 parameters (the two Chord slots appended), R41 its own 50 -- no id renumbered
+
+[3] DEFAULT-surface lockstep (chord mode 0 = Off: the bit-neutral gate)
+  144000 samples, 0 differing
+  [ok] the DEFAULT surfaces' audio is BIT-IDENTICAL (R42's chord layer is inert at mode 0; the 16-voice capacity changes nothing at the manual voice count)
+
+[4] THE CHORD, measured on the real module (220 Hz, Harmonic Series = the 16-partial recipe)
+    220.0 Hz  (on the series)     amp  0.37502
+    440.0 Hz  (on the series)     amp  0.00763
+    660.0 Hz  (on the series)     amp  0.00342
+    880.0 Hz  (on the series)     amp  0.00072
+   1320.0 Hz  (on the series)     amp  0.00019
+   1760.0 Hz  (on the series)     amp  0.00047
+   2640.0 Hz  (on the series)     amp  0.00027
+   3520.0 Hz  (on the series)     amp  0.00035
+    275.0 Hz  (between rows)      amp  0.00007
+    550.0 Hz  (between rows)      amp  0.00004
+  [ok] R42: the 16-partial harmonic series is present (incl. partial 16 at 3520 Hz -- the +48 st wide-ratio law)
+  [ok] R42: nothing between the recipe's rows (the ratios landed exactly)
+
+[5] THE R BUTTON'S LAW, measured (Random mode, two seeds)
+  seed 7 vs seed 8 (one R press): 144000 / 144000 samples differ
+  [ok] every R press is a NEW chord (the seeds' recipes differ)
+  R42(fresh A) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42(fresh A): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state A)
+  R42(fresh B) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42(fresh B): exactly one Audio Module Class with the expected id
+  [ok] the new module reloads (fresh state B)
+  [ok] the same seed renders BIT-IDENTICALLY on a fresh instance pair (deterministic)
+
+[6] state round-independence (the R40 law, in the R42 direction)
+  R42(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R42" id 873F1EDCCA01DD3EE0163EB3085A469D version 1.5.0
+  [ok] R42(fresh): exactly one Audio Module Class with the expected id
+  R41(fresh) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R41" id EA63B8B2D8DA4EDD9D0F147F84126DBD version 1.4.0
+  [ok] R41(fresh): exactly one Audio Module Class with the expected id
+  [ok] both modules reload (fresh state for the lockstep)
+  [ok] both instances save state
+  blob sizes: new 568 bytes ('OVR1' v6), old 552 bytes ('OVR1' v5)
+  [ok] the v6 blob is the v5 + 16 bytes (the two appended doubles)
+  [ok] the old round's v5 blob restores into the new instance
+  [ok] the old round's blob restores into the old instance too
+  post-restore lockstep (old session in the new round): 0 differing
+  [ok] the restored old session drives the new round's engine BIT-IDENTICALLY (the chord slots at their defaults)
+
+r42-coexistence: ALL LAWS HOLD (0 failures)

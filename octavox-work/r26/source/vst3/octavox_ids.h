@@ -77,11 +77,19 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.3.0";  // R40: the versioned-build
-// round -- every delivery carries its round tag in the names and its own
-// minted class identity (side-by-side A/B in the host); the 16.6.0 DSP core
-// and the 49-parameter surface are UNCHANGED from the R38/R39 builds. State
-// blobs remain compatible across every round ('OVR1' v5 restores with the
+constexpr const char* kPluginVersion = "1.6.0";  // R43: the Chord
+// Architecture II (the dynamic layer) -- the Shepard glide (the 4-octave
+// window + the tent envelope, riding the motor's ratio glide), the seeded
+// per-voice drift (the splitmix64 triangle LFO from the CHORD SEED), and
+// the per-voice equal-power pan law (the pinned 129-entry tables, carried
+// by the new setVoiceGainChannel core API); the DSP core bumps 16.7.0 ->
+// 16.8.0 (the dynamics module + the per-channel voice-gain carrier; the
+// default configuration is BIT-UNCHANGED).
+// Two appended parameters (ids 50/51: Chord Mode + Chord Seed; default
+// mode 0 = Off = the chord layer is INERT, bit-neutral). The state blob
+// rolls v5 -> v6 (the two appended plain doubles; every older blob
+// restores with the chord slots at their bit-neutral defaults). State
+// blobs remain compatible across every round ('OVR1' v6 restores with the
 // build's compile-time detector/interpolation selections, which stay
 // authoritative -- the blob is round-INDEPENDENT).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";

@@ -280,6 +280,110 @@ double OctavoxNativeProcessor::globalRatio() const {
     return std::pow(2.0, surface_.pitchSemi / 12.0);
 }
 
+void OctavoxNativeProcessor::applyChordToEngine() {
+    // R42 (Chord Architecture I) + R43 (II, the dynamic layer): the
+    // recipe application. All 16 slots get ratio + gain (a switch between
+    // presets of different widths can never leave stale state in the
+    // voice bank -- the wider recipe re-writes every slot it deactivates),
+    // LAST setVoices(nActive) (one normalisation step; the motor's
+    // activation/deactivation gain ramps + the per-voice ratio glide make
+    // the switch click-free by construction -- gated by the
+    // r42_chord_switch_clickfree core case).
+    // The Off gate: this function is never called at mode 0 (the callers
+    // short-circuit; the default surface's chord layer touches the engine
+    // ZERO times -- the pre-R42 matrices are untouched by construction).
+    //
+    // R43: when the dynamic layer is ACTIVE the recipe's semitones ride
+    // the Shepard window (the tent envelope scales the recipe gains) and
+    // the per-voice drift adds its seeded cents -- all through the SAME
+    // one-bit-exact ratio path. When the dynamic layer is INERT the
+    // composed targets are the recipe's own values BIT FOR BIT (the
+    // r43_dynamic_layer_bitexact core gate) and the gain push takes the
+    // broadcast path at pan 0 (the R42 call sequence, bit-identical).
+    const int mode = static_cast<int>(std::lround(surface_.chordMode));
+    if (mode <= 0) return;
+    const uint32_t seed =
+        static_cast<uint32_t>(std::lround(surface_.chordSeed)) % chord::kSeedRange;
+    const chord::ChordRecipe r = chord::chordRecipe(mode, seed);
+    if (r.nActive <= 0) return;  // defensive: the inert recipe
+    const double g = globalRatio();
+    // The R43 composition: semi_eff = shepard.semi + drift/100,
+    // gain_eff = recipe.gain * shepard.env (the dynamics module's own
+    // bit-neutrality gates make every term the identity at 0).
+    double semiEff[kEngineVoiceCapacity];
+    double gainEff[kEngineVoiceCapacity];
+    const bool dyn = dynamicsActive();
+    const double tSec = static_cast<double>(dynSamplePos_) / sampleRate();
+    const double motion = surface_.chordMotion;
+    const double drift = surface_.chordDrift;
+    for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+        if (dyn) {
+            const dynamics::ShepardVoice sv =
+                dynamics::shepardVoice(r.semi[v], motion, tSec);
+            semiEff[v] = sv.semi +
+                         dynamics::driftCents(v, seed, drift, tSec) / 100.0;
+            gainEff[v] = r.gain[v] * sv.env;
+        } else {
+            semiEff[v] = r.semi[v];   // bit-exact identity (the R42 path)
+            gainEff[v] = r.gain[v];
+        }
+    }
+    // ONE bit-exact ratio path: the SAME formula as the manual offset path
+    // (applyVoiceRatio) -- preset semitones may exceed the manual +-24 st
+    // surface (the 16th harmonic is +48 st, the 16th subharmonic is -48).
+    for (int v = 0; v < kEngineVoiceCapacity; ++v)
+        engine_.setVoiceRatio(v, g * std::pow(2.0, semiEff[v] / 12.0));
+    pushVoiceGains(gainEff, kEngineVoiceCapacity, kEngineVoiceCapacity);
+    engine_.setVoices(r.nActive);
+    lastChordVoices_ = r.nActive;
+}
+
+void OctavoxNativeProcessor::pushVoiceGains(const double* gains, int n,
+                                             int nSlots) {
+    // R43: the pan-aware gain push. pan inactive (or mono): the BROADCAST
+    // setVoiceGain -- the exact R42 call, bit-identical. pan active: the
+    // per-channel carrier with layer_gain * pan_gain (the equal-power-x2
+    // law; the engine's own 15 ms gain ramps carry the transition).
+    if (!panActive()) {
+        for (int v = 0; v < n; ++v) engine_.setVoiceGain(v, gains[v]);
+        return;
+    }
+    for (int v = 0; v < n; ++v) {
+        const dynamics::PanGains pg =
+            dynamics::panGains(v, nSlots, surface_.chordPan);
+        engine_.setVoiceGainChannel(0, v, gains[v] * pg.gainL);
+        engine_.setVoiceGainChannel(1, v, gains[v] * pg.gainR);
+    }
+}
+
+void OctavoxNativeProcessor::applyManualGains() {
+    // R43: the manual layer's gains through the pan law (the pan
+    // parameter's manual-mode handler; the 8-slot grid).
+    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
+}
+
+void OctavoxNativeProcessor::applyManualVoices() {
+    // R42: the chord->Off transition -- the manual surface's voice layer,
+    // re-applied in the canonical order (the same sequence as
+    // applyFullSurface's voice part; the manual values were mirroring in
+    // the surface all along, so nothing stale can return).
+    engine_.setSpread(surface_.spread >= 0.5);
+    retargetRatios();
+    // R43: the gains ride the pan-aware push (the broadcast path at pan 0
+    // -- the exact R42 call sequence, bit-identical).
+    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
+    for (int v = 0; v < kMaxVoices; ++v)
+        engine_.setVoiceMute(v, surface_.mute[v] >= 0.5);
+    for (int v = 0; v < kMaxVoices; ++v)
+        engine_.setVoiceBaseDelay(
+            v, msToBaseDelaySamples(surface_.baseMs[v], sampleRate(), cfg_.grain));
+    {
+        const int n = static_cast<int>(std::lround(surface_.voices));
+        engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
+    }
+    lastChordVoices_ = 0;
+}
+
 void OctavoxNativeProcessor::retargetRatios() {
     // setRatio()/setSpread() clear the per-voice overrides (core contract);
     // re-apply every non-zero offset on top of the fresh global target.
@@ -288,6 +392,9 @@ void OctavoxNativeProcessor::retargetRatios() {
         if (surface_.offset[v] != 0.0)
             engine_.setVoiceRatio(v, globalRatio() * std::pow(2.0, surface_.offset[v] / 12.0));
     }
+    // R42: in chord mode the recipe is re-applied on top (the chord owns
+    // the voice layer; the global-ratio glide carries the whole chord).
+    if (chordActive()) applyChordToEngine();
 }
 
 void OctavoxNativeProcessor::applyVoiceRatio(int v) {
@@ -311,16 +418,23 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         surface_.pitchSemi = plain;
         retargetRatios();
         return;
-    case ParamId::kVoices: {
+    case ParamId::kVoices:
         surface_.voices = plain;
-        const int n = static_cast<int>(std::lround(plain));
-        engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
+        // R42: in chord mode the chord layer owns the active voice count
+        // (the manual value mirrors and takes effect when the mode is Off).
+        if (!chordActive()) {
+            const int n = static_cast<int>(std::lround(plain));
+            engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
+        }
         return;
-    }
     case ParamId::kSpread:
         surface_.spread = plain;
-        engine_.setSpread(plain >= 0.5);
-        retargetRatios();
+        // R42: in chord mode the recipe's per-voice ratios override the
+        // spread table (the toggle is inert there; it takes effect on Off).
+        if (!chordActive()) {
+            engine_.setSpread(plain >= 0.5);
+            retargetRatios();
+        }
         return;
     case ParamId::kFeedback:
         surface_.feedback = plain;
@@ -380,11 +494,62 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         surface_.lowSolo = plain;
         applyLowEndToEngine();
         return;
+    case ParamId::kChordMode:  // R42: the chord layer switch
+        surface_.chordMode = plain;
+        dynSamplePos_ = 0;  // R43: the cycle restarts at the recipe's home
+        if (chordActive())
+            applyChordToEngine();
+        else
+            applyManualVoices();  // the chord->Off transition
+        return;
+    case ParamId::kChordSeed:  // R42: the random recipe's seed
+        surface_.chordSeed = plain;
+        dynSamplePos_ = 0;  // R43: a new recipe = a new home
+        // Meaningful only in Random mode (the help text's law); in a fixed
+        // preset mode the re-application is idempotent (same recipe) --
+        // harmless, keeps one code path.
+        if (chordActive()) applyChordToEngine();
+        return;
+    case ParamId::kChordMotion:  // R43: the Shepard glide
+        surface_.chordMotion = plain;
+        dynSamplePos_ = 0;  // the glide starts at the recipe's home
+        // With the dynamics now on, the chord targets carry the window;
+        // with them off (motion 0 and drift 0) this re-applies the STATIC
+        // recipe (the voices glide home). Inert at chord Off.
+        if (chordActive()) applyChordToEngine();
+        return;
+    case ParamId::kChordDrift:  // R43: the seeded per-voice wander
+        surface_.chordDrift = plain;
+        dynSamplePos_ = 0;  // the wander starts at its home phase
+        if (chordActive()) applyChordToEngine();
+        return;
+    case ParamId::kChordPan:  // R43: the per-voice pan spread
+        surface_.chordPan = plain;
+        // The pan is a voice-layer law (BOTH layers): re-push the gains of
+        // whichever layer owns the voice bank. Ratios/mutes/delays are
+        // untouched -- only the gains move (the engine's ramps carry it).
+        if (chordActive())
+            applyChordToEngine();
+        else
+            applyManualGains();
+        return;
     default: break;
     }
     const uint32_t rel = id - static_cast<uint32_t>(ParamId::kVoiceOffsetBase);
     if (id < static_cast<uint32_t>(ParamId::kVoiceOffsetBase) || rel >= 4u * kMaxVoices) return;
     const int v = static_cast<int>(rel / 4u);
+    // R42: in chord mode the manual voice parameters only mirror into the
+    // surface (the chord layer owns the voice layer -- ratios, gains,
+    // mutes, delays, count; the mirrored values take effect on mode Off).
+    if (chordActive()) {
+        switch (rel % 4u) {
+        case 0: surface_.offset[v] = plain; break;
+        case 1: surface_.gain[v] = plain; break;
+        case 2: surface_.mute[v] = plain; break;
+        default: surface_.baseMs[v] = plain; break;
+        }
+        return;
+    }
     switch (rel % 4u) {
     case 0:
         surface_.offset[v] = plain;
@@ -392,7 +557,12 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         break;
     case 1:
         surface_.gain[v] = plain;
-        engine_.setVoiceGain(v, plain);
+        // R43: the pan-aware push when the pan layer is engaged; the
+        // plain R42 call otherwise (bit-identical).
+        if (panActive())
+            applyManualGains();
+        else
+            engine_.setVoiceGain(v, plain);
         break;
     case 2:
         surface_.mute[v] = plain;
@@ -433,11 +603,16 @@ void OctavoxNativeProcessor::applyLowEndToEngine() {
 void OctavoxNativeProcessor::applyFullSurface() {
     // Canonical order (mirrored by the wrapper test's hand-driven
     // reference): spread -> ratio -> per-voice overrides -> gains -> mutes
-    // -> delays -> voices -> feedback -> wet/dry -> bypass.
+    // -> delays -> voices -> feedback -> wet/dry -> bypass -> width ->
+    // low-end. R42's final rule: a nonzero chord mode re-applies the
+    // recipe ON TOP (the chord layer owns the voice layer; the manual
+    // application above is the mode-Off branch of the same canonical
+    // order).
     engine_.setSpread(surface_.spread >= 0.5);
     retargetRatios();
-    for (int v = 0; v < kMaxVoices; ++v)
-        engine_.setVoiceGain(v, surface_.gain[v]);
+    // R43: the gains ride the pan-aware push (the broadcast path at pan 0
+    // -- the exact R42 call sequence, bit-identical).
+    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
     for (int v = 0; v < kMaxVoices; ++v)
         engine_.setVoiceMute(v, surface_.mute[v] >= 0.5);
     for (int v = 0; v < kMaxVoices; ++v)
@@ -452,6 +627,7 @@ void OctavoxNativeProcessor::applyFullSurface() {
     engine_.setStereoWidth(surface_.stereoWidth);  // R34
     applyLowEndToEngine();                          // R35
     engine_.setBypass(surface_.bypass >= 0.5);
+    if (chordActive()) applyChordToEngine();        // R42 (the final rule)
 }
 
 //==========================================================================
@@ -578,6 +754,23 @@ tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
     // exits). Bit-exact equivalence with the core's block-boundary contract
     // is gated by the wrapper test segmentation_equivalence_BITEXACT.
     applyEventsAt(0);
+
+    // ---- R43: the dynamic layer's block tick -------------------------------
+    // Apply the block's dynamic targets at the block's START phase, then
+    // advance the phase by the block length (the phase law: pinned by the
+    // wrapper suite -- same block sequence, bit-identical targets). The
+    // tick runs AFTER the offset-0 events (the layer-defining edits land
+    // first -- the phase reset in their handlers takes effect, the tick
+    // re-applies at the home phase and starts the clock) and BEFORE the
+    // audio: in-block events (offset > 0) take precedence for the rest of
+    // the block (the precedence law). At the default surface (motion 0,
+    // drift 0) the tick touches the engine ZERO times -- the master
+    // neutrality law.
+    if (dynamicsActive()) {
+        applyChordToEngine();
+        dynSamplePos_ += static_cast<uint64_t>(n > 0 ? n : 0);
+    }
+
     int pos = 0;
     while (pos < n) {
         const int32 b = nextBoundary();
@@ -595,7 +788,9 @@ tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
     // Once per process() call, AFTER the audio (the frame reflects the
     // engine state at the end of the block). Wait-free + allocation-free;
     // change-detect + atomic dirty-bit fanout inside.
-    telemetry_.poll(engine_, static_cast<int>(std::lround(surface_.voices)));
+    telemetry_.poll(engine_, chordActive()
+                                  ? lastChordVoices_
+                                  : static_cast<int>(std::lround(surface_.voices)));
 
     // We cannot guarantee silence at the output (delay/feedback tails):
     // clear the host's silence hint honestly.
@@ -623,6 +818,11 @@ tresult PLUGIN_API OctavoxNativeProcessor::setState(IBStream* state) {
     if (!readStateData(state, st)) return Steinberg::kResultFalse;
 
     cfg_ = st.cfg;
+    // R42: normalise the engine voice capacity (a pre-R42 blob carries
+    // max_voices 8; capacity is plumbing, not musical state -- the ACTIVE
+    // voice count restores as saved).
+    cfg_.max_voices = kEngineVoiceCapacity;
+    if (cfg_.voices > cfg_.max_voices) cfg_.voices = cfg_.max_voices;
     // R18-WDB (variant authoritativeness): the compile-time interpolation
     // selection of THIS module build is authoritative on the state-restore
     // path. A state blob saved by the OTHER variant (or by an R16-R18

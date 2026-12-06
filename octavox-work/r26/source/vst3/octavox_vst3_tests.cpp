@@ -1055,15 +1055,18 @@ static void caseParamMetadata(CaseResult& c) {
         mask |= (1ULL << id);
     }
     addValue(c, "spec_table_entries", nSpecs);
-    check(c, nSpecs == 50, "spec table must have exactly 50 entries");
-    const uint64_t wantMask = (kNumParams == 64) ? ~0ULL : ((1ULL << 50) - 1ULL);
+    check(c, nSpecs == kNumParams,
+          "spec table must have exactly " + std::to_string(kNumParams) + " entries");
+    const uint64_t wantMask =
+        (kNumParams == 64) ? ~0ULL : ((1ULL << kNumParams) - 1ULL);
     addValue(c, "id_mask_complete", mask == wantMask ? 1.0 : 0.0);
     check(c, mask == wantMask,
-          "parameter ids must be unique and contiguous 0..49 (mask)");
+          "parameter ids must be unique and contiguous 0.." +
+              std::to_string(kNumParams - 1) + " (mask)");
 
     // (b) Spec-table integrity: domain sanity, default in domain, stepCount
     //     consistency.
-    for (uint32_t id = 0; id < 50u; ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         const auto& sp = paramSpec(id);
         const auto& d = sp.domain;
         check(c, d.maxPlain > d.minPlain, "bad domain (max<=min) at id " + std::to_string(id));
@@ -1086,9 +1089,10 @@ static void caseParamMetadata(CaseResult& c) {
     //     one object serves both interfaces; the host-visible ParameterInfo
     //     must match the spec table the audio path consults).
     auto* p = makeProcessor(Setup{});
-    check(c, p->getParameterCount() == 50, "processor must expose 50 parameters");
+    check(c, p->getParameterCount() == kNumParams,
+          "processor must expose " + std::to_string(kNumParams) + " parameters");
     int mismatches = 0;
-    for (uint32_t id = 0; id < 50u; ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         ParameterInfo info;
         if (p->getParameterInfo(id, info) != kResultOk) {
             check(c, false, "getParameterInfo failed at id " + std::to_string(id));
@@ -1128,7 +1132,7 @@ static void caseParamMetadata(CaseResult& c) {
     //     fractional positions. Step domains must round-trip EXACTLY;
     //     continuous domains within 4 ulp of the plain value.
     int exactFail = 0, ulpFail = 0;
-    for (uint32_t id = 0; id < 49u; ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         const auto& d = domainOf(id);
         const double span = d.maxPlain - d.minPlain;
         double probes[7];
@@ -1616,7 +1620,7 @@ static void caseStateFullSurface(CaseResult& c) {
     std::vector<float> in(N);
     rng.fill(in);
 
-    // The non-default surface (every one of the 49 parameters moved off its
+    // The non-default surface (every one of the parameters moved off its
     // default; bypass stays 0 so the processing path stays exercised -- its
     // restoration is verified through the normalized roundtrip below).
     // R35 NOTE: the Low End VALUES are non-default but both section ENABLES
@@ -1626,7 +1630,7 @@ static void caseStateFullSurface(CaseResult& c) {
     // gates read the tracker at BLOCK BOUNDARIES (a mid-run lock would make
     // the split legally diverge from the single block; the ACTIVE stage's
     // audio-path verification lives in the core suite + the module case).
-    double plainVals[49];
+    double plainVals[55];
     plainVals[ParamId::kBypass] = 0.0;
     plainVals[ParamId::kPitch] = -7.31;
     plainVals[ParamId::kVoices] = 6.0;
@@ -1650,6 +1654,22 @@ static void caseStateFullSurface(CaseResult& c) {
         plainVals[voiceMuteId(v)] = (v % 3 == 2) ? 1.0 : 0.0;  // voices 3,6,9->8
         plainVals[voiceDelayId(v)] = 5.0 + 7.0 * v;            // 5 .. 54 ms
     }
+    // R42: the Chord Architecture slots. The MODE stays 0 (Off) in this
+    // case -- the chord layer must be INERT here so the audio replay can
+    // compare against the plain hand-driven core reference (the ACTIVE
+    // chord path's verification lives in the core suite's r42 cases and
+    // the wrapper's chord_apply_law case). The SEED carries a non-default
+    // value: it must round-trip through the blob (the seed is inert at
+    // mode 0 -- restoring it exercises the v6 layout's last double).
+    plainVals[ParamId::kChordMode] = 0.0;
+    plainVals[ParamId::kChordSeed] = 1234.0;
+    // R43: the dynamic layer's three slots (non-default VALUES that are
+    // inert in THIS case's configuration: motion/drift are chord-gated
+    // (mode 0 = Off) and the pan is mono-ignored (this case runs mono) --
+    // they must round-trip through the v7 blob's last three doubles).
+    plainVals[ParamId::kChordMotion] = 0.37;   // inert at chord Off
+    plainVals[ParamId::kChordDrift] = 0.5;    // inert at chord Off
+    plainVals[ParamId::kChordPan] = 0.8;      // inert in mono
 
     // ---- the hand-driven reference: canonical application order with the
     //      wrapper's conversion chain. ----
@@ -1741,6 +1761,26 @@ static void caseStateFullSurface(CaseResult& c) {
         addEvent(ch, ParamId::kStereoWidth, 0,
                  normalizedFromPlain(ParamId::kStereoWidth,
                                      plainVals[ParamId::kStereoWidth]));
+        // R42: the two Chord Architecture slots (mode 0 -- the Off gate
+        // holds for the audio replay; seed 1234 -- the v6 blob's last
+        // double must round-trip)
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode,
+                                     plainVals[ParamId::kChordMode]));
+        addEvent(ch, ParamId::kChordSeed, 0,
+                 normalizedFromPlain(ParamId::kChordSeed,
+                                     plainVals[ParamId::kChordSeed]));
+        // R43: the dynamic layer's three slots ride along (inert here:
+        // chord Off + mono -- see the plainVals note).
+        addEvent(ch, ParamId::kChordMotion, 0,
+                 normalizedFromPlain(ParamId::kChordMotion,
+                                     plainVals[ParamId::kChordMotion]));
+        addEvent(ch, ParamId::kChordDrift, 0,
+                 normalizedFromPlain(ParamId::kChordDrift,
+                                     plainVals[ParamId::kChordDrift]));
+        addEvent(ch, ParamId::kChordPan, 0,
+                 normalizedFromPlain(ParamId::kChordPan,
+                                     plainVals[ParamId::kChordPan]));
         addEvent(ch, ParamId::kSubEnable, 0,
                  normalizedFromPlain(ParamId::kSubEnable,
                                      plainVals[ParamId::kSubEnable]));
@@ -1805,7 +1845,7 @@ static void caseStateFullSurface(CaseResult& c) {
         check(c, p->setActive(true) == kResultOk, "fresh activate failed");
 
         int valueMismatches = 0;
-        for (uint32_t id = 0; id < 49u; ++id) {
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
             const double wantNorm = normalizedFromPlain(
                 id, toEnginePlain(id, plainVals[id]));
             const double gotNorm = p->getParamNormalized(id);
@@ -2247,7 +2287,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 5, "blob version offset self-check failed (R38 v5)");
+        check(c, ver == 7, "blob version offset self-check failed (R43 v7)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2309,12 +2349,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (5 is now the CURRENT version; 4, 3, 2 and 1 are
-    // the supported legacy versions -- an unsupported future version must
-    // be rejected)
+    // (c) wrong version (7 is now the CURRENT version; 6, 5, 4, 3, 2 and 1
+    // are the supported legacy versions -- an unsupported future version
+    // must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 6;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 8;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -2451,7 +2491,7 @@ double defaultsCurrentVsSpec(OctavoxNativeProcessor* p) {
     using octavox::vst3wrap::normalizedFromPlain;
     using octavox::vst3wrap::plainFromNormalized;
     double worst = 0.0;
-    for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         const auto& sp = paramSpec(id);
         const double wantNorm = normalizedFromPlain(id, sp.defaultPlain);
         const double gotNorm = p->getParamNormalized(id);
@@ -2476,7 +2516,9 @@ static void caseParamDefaultsFresh(CaseResult& c) {
     // control movement of any kind.
     auto* p = new OctavoxNativeProcessor();
     check(c, p->initialize(nullptr) == kResultOk, "initialize failed");
-    check(c, p->getParameterCount() == 50, "fresh instance must expose 50 parameters");
+    check(c, p->getParameterCount() == kNumParams,
+          "fresh instance must expose " + std::to_string(kNumParams) +
+              " parameters");
 
     // (a) CURRENT value == declared default for all 38 (the R20-P0 fix;
     //     before it, every parameter reported normalized 0: Pitch -24.00,
@@ -2492,7 +2534,7 @@ static void caseParamDefaultsFresh(CaseResult& c) {
     //     Editor shows numerically) == the documented default plain.
     double worstPlain = 0.0, worstInfo = 0.0;
     int stringMismatches = 0;
-    for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id) {
+    for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
         const auto& sp = paramSpec(id);
         ParameterInfo info;
         if (p->getParameterInfo(static_cast<int32>(id), info) != kResultOk) {
@@ -2622,7 +2664,7 @@ static void caseParamDefaultsAfterPrepare(CaseResult& c) {
     {
         auto* p2 = makeProcessor(Setup{});
         ParameterChanges ch;
-        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id)
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id)
             addEvent(ch, id, 0, p2->getParamNormalized(id));
         float* inP[2] = {in.data(), in.data()};
         float* outP[2] = {out2.data(), out2.data()};
@@ -2794,14 +2836,14 @@ static void caseParamStateRestoreNewInstance(CaseResult& c) {
         double worst = 0.0, worstSurf = 0.0;
         double vals[kNumParams];
         surfaceToPlainArray(custom, vals);
-        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id) {
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
             const double wantNorm = normalizedFromPlain(id, vals[id]);
             const double gotNorm = p->getParamNormalized(id);
             worst = std::max(worst, std::fabs(gotNorm - wantNorm));
         }
         double got[kNumParams];
         surfaceToPlainArray(p->liveSurface(), got);
-        for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id)
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id)
             worstSurf = std::max(worstSurf, std::fabs(got[id] - vals[id]));
         worstOut = worst;
         worstSurfOut = worstSurf;
@@ -2901,8 +2943,9 @@ static void caseParamDefaultsReinitCycles(CaseResult& c) {
     int paramCountIssues = 0;
     for (int cycle = 0; cycle < 6; ++cycle) {
         check(c, p->initialize(nullptr) == kResultOk, "initialize failed in cycle " + std::to_string(cycle));
-        check(c, p->getParameterCount() == 50, "parameter count wrong in cycle " + std::to_string(cycle));
-        if (p->getParameterCount() != 50) ++paramCountIssues;
+        check(c, p->getParameterCount() == kNumParams,
+              "parameter count wrong in cycle " + std::to_string(cycle));
+        if (p->getParameterCount() != kNumParams) ++paramCountIssues;
 
         // after initialize: the documented DEFAULT state
         const double w = defaultsCurrentVsSpec(p);
@@ -3007,14 +3050,14 @@ static void caseIdentityR21(CaseResult& c) {
         }
     }
 
-    // (c) R21-P0 help text: non-empty for all 38 ids; the composition law
+    // (c) R21-P0 help text: non-empty for all ids; the composition law
     //     and the Harmony Map semantics are stated.
     {
         int empty = 0;
-        for (uint32_t id = 0; id < 49u; ++id)
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id)
             if (!paramHelp(id) || paramHelp(id)[0] == '\0') ++empty;
         addValue(c, "help_texts_empty", empty);
-        check(c, empty == 0, "help text must be present for all 49 ids");
+        check(c, empty == 0, "help text must be present for all ids");
         check(c, std::strstr(paramHelp(ParamId::kSpread), "NOT stereo") != nullptr,
               "Harmony Map help must state it is not stereo widening");
         check(c, std::strstr(paramHelp(ParamId::kPitch), "EVERY voice") != nullptr,
@@ -3221,15 +3264,621 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
               "the retired lineage identity)");
     }
 
-    // (e) the version string carries the round bump (1.2.0 -> 1.3.0 with
-    //     the versioned-build law; the 'OVR1' v5 blob is round-INDEPENDENT
-    //     -- the v5/v4/v3/v2 restore chain elsewhere in this suite already
+    // (e) the version string carries the round bump (1.5.0 -> 1.6.0 with
+    //     the R42 Chord Architecture law; the 'OVR1' v6 blob is round-INDEPENDENT
+    //     -- the v6/v5/v4/v3/v2 restore chain elsewhere in this suite already
     //     proves blobs never carried the class identity).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.3.0") == 0,
-              "the plugin version must be 1.3.0 (the R40 versioned-build "
-              "round; 49-param surface and 16.6.0 core unchanged)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.6.0") == 0,
+              "the plugin version must be 1.6.0 (the R43 Chord Dynamics "
+              "round; 55-param surface, 16.8.0 core)");
     }
+}
+
+// ---------------------------------------------------------------------------
+// R42/R43: the Chord Architecture cases -- the 55-parameter surface's new
+// slots (ids 50..54), the v7 blob's append law + the v6 back-compat, the
+// chord application law through the REAL processor (the telemetry voice
+// frames carry the recipe), the OFF gate's bit-exactness (the default
+// surface's chord layer touches the engine ZERO times), and R43's dynamic
+// layer (the motion/drift/pan laws through the real processor).
+// ---------------------------------------------------------------------------
+static void caseChordParamsAndBlob(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::kNumParams;
+    using vw::paramSpec;
+    using vw::plainFromNormalized;
+    using vw::normalizedFromPlain;
+
+    // (a) the five chord slots' metadata: ids, domains, defaults, titles.
+    {
+        const auto& m = paramSpec(ParamId::kChordMode);
+        check(c, m.id == ParamId::kChordMode, "id 50 must be Chord Mode");
+        check(c, m.domain.minPlain == 0.0 && m.domain.maxPlain == 14.0 &&
+                     m.domain.stepPlain == 1.0,
+              "Chord Mode domain must be [0,14] step 1");
+        check(c, m.defaultPlain == 0.0,
+              "Chord Mode default must be 0 (Off -- the bit-neutral gate)");
+        const auto& s = paramSpec(ParamId::kChordSeed);
+        check(c, s.id == ParamId::kChordSeed, "id 51 must be Chord Seed");
+        check(c, s.domain.minPlain == 0.0 && s.domain.maxPlain == 4095.0 &&
+                     s.domain.stepPlain == 1.0,
+              "Chord Seed domain must be [0,4095] step 1");
+        check(c, s.defaultPlain == 0.0, "Chord Seed default must be 0");
+        // R43: the three dynamic-layer slots (continuous domains, default 0).
+        const auto& mo = paramSpec(ParamId::kChordMotion);
+        check(c, mo.id == ParamId::kChordMotion, "id 52 must be Chord Motion");
+        check(c, mo.domain.minPlain == -1.0 && mo.domain.maxPlain == 1.0 &&
+                     mo.domain.stepPlain == 0.0,
+              "Chord Motion domain must be [-1,+1] continuous");
+        check(c, mo.defaultPlain == 0.0,
+              "Chord Motion default must be 0 (the bit-neutral gate)");
+        const auto& dr = paramSpec(ParamId::kChordDrift);
+        check(c, dr.id == ParamId::kChordDrift, "id 53 must be Chord Drift");
+        check(c, dr.domain.minPlain == 0.0 && dr.domain.maxPlain == 1.0 &&
+                     dr.domain.stepPlain == 0.0,
+              "Chord Drift domain must be [0,1] continuous");
+        check(c, dr.defaultPlain == 0.0,
+              "Chord Drift default must be 0 (the bit-neutral gate)");
+        const auto& pa = paramSpec(ParamId::kChordPan);
+        check(c, pa.id == ParamId::kChordPan, "id 54 must be Chord Pan");
+        check(c, pa.domain.minPlain == 0.0 && pa.domain.maxPlain == 1.0 &&
+                     pa.domain.stepPlain == 0.0,
+              "Chord Pan domain must be [0,1] continuous");
+        check(c, pa.defaultPlain == 0.0,
+              "Chord Pan default must be 0 (the bit-neutral gate)");
+        // conversions: step-quantised both ways (the mode/seed grid)
+        for (double plain = 0.0; plain <= 14.0; plain += 1.0)
+            check(c, plainFromNormalized(ParamId::kChordMode,
+                            normalizedFromPlain(ParamId::kChordMode, plain)) == plain,
+                  "Chord Mode normalized round-trip failed");
+        check(c, plainFromNormalized(ParamId::kChordSeed,
+                        normalizedFromPlain(ParamId::kChordSeed, 4095.0)) == 4095.0,
+              "Chord Seed top-of-domain round-trip failed");
+        // the continuous slots' round-trip (exact at the domain anchors,
+        // <= 1e-9 in between -- the [-1,+1] span round-trips through the
+        // normalized domain with one rounding)
+        const double dynProbe[3] = {-1.0, 0.37, 1.0};
+        for (double v : dynProbe) {
+            check(c, std::abs(plainFromNormalized(ParamId::kChordMotion,
+                              normalizedFromPlain(ParamId::kChordMotion, v)) - v) <= 1e-9,
+                  "Chord Motion normalized round-trip failed");
+            check(c, std::abs(plainFromNormalized(ParamId::kChordDrift,
+                              normalizedFromPlain(ParamId::kChordDrift, std::abs(v))) -
+                              std::abs(v)) <= 1e-9,
+                  "Chord Drift normalized round-trip failed");
+            check(c, std::abs(plainFromNormalized(ParamId::kChordPan,
+                              normalizedFromPlain(ParamId::kChordPan, std::abs(v))) -
+                              std::abs(v)) <= 1e-9,
+                  "Chord Pan normalized round-trip failed");
+        }
+    }
+
+    // (b) the v7 blob roundtrip: all five chord slots save and restore.
+    {
+        auto* p = makeProcessor(Setup{});
+        // a non-default, ACTIVE chord surface (mode 3 + seed 777 + the
+        // dynamic layer on)
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 3.0));
+        addEvent(ch, ParamId::kChordSeed, 0,
+                 normalizedFromPlain(ParamId::kChordSeed, 777.0));
+        addEvent(ch, ParamId::kChordMotion, 0,
+                 normalizedFromPlain(ParamId::kChordMotion, 0.5));
+        addEvent(ch, ParamId::kChordDrift, 0,
+                 normalizedFromPlain(ParamId::kChordDrift, 0.4));
+        addEvent(ch, ParamId::kChordPan, 0,
+                 normalizedFromPlain(ParamId::kChordPan, 0.75));
+        float* dummy[1] = {nullptr};
+        driveBlock(p, dummy, dummy, 1, 0, &ch);
+        Steinberg::MemoryStream ms;
+        check(c, p->getState(&ms) == kResultOk, "getState failed");
+        int64 pos = 0;
+        ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
+        auto* p2 = makeProcessor(Setup{});
+        check(c, p2->setState(&ms) == kResultOk, "setState (v7) failed");
+        check(c, vw::plainFromNormalized(ParamId::kChordMode,
+                          p2->getParamNormalized(ParamId::kChordMode)) == 3.0,
+              "the chord mode did not survive the v7 blob");
+        check(c, vw::plainFromNormalized(ParamId::kChordSeed,
+                          p2->getParamNormalized(ParamId::kChordSeed)) == 777.0,
+              "the chord seed did not survive the v7 blob");
+        check(c, vw::plainFromNormalized(ParamId::kChordMotion,
+                          p2->getParamNormalized(ParamId::kChordMotion)) == 0.5,
+              "the motion did not survive the v7 blob");
+        check(c, vw::plainFromNormalized(ParamId::kChordDrift,
+                          p2->getParamNormalized(ParamId::kChordDrift)) == 0.4,
+              "the drift did not survive the v7 blob");
+        check(c, vw::plainFromNormalized(ParamId::kChordPan,
+                          p2->getParamNormalized(ParamId::kChordPan)) == 0.75,
+              "the pan did not survive the v7 blob");
+        // the blob size grew by exactly 24 bytes (3 doubles) over v6
+        Steinberg::MemoryStream ms2;
+        p2->getState(&ms2);
+        addValue(c, "v7_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 568 + 24,
+              "the v7 blob must be the v6 size (568) + 24 bytes");
+        p->terminate(); p->release();
+        p2->terminate(); p2->release();
+    }
+
+    // (c) the v6 back-compat: a v6-sized blob (the v7 bytes with the
+    // version patched to 6 and the last three doubles removed) restores
+    // with the dynamic slots at their BIT-NEUTRAL defaults (0/0/0).
+    {
+        auto* p = makeProcessor(Setup{});
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 9.0));
+        float* dummy[1] = {nullptr};
+        driveBlock(p, dummy, dummy, 1, 0, &ch);
+        Steinberg::MemoryStream ms;
+        p->getState(&ms);
+        // hand-craft the v6 view of the same surface
+        const int32_t v7Size = ms.getSize();
+        std::vector<char> v7(v7Size);
+        int64 pos = 0;
+        ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
+        int32_t read = 0;
+        ms.read(v7.data(), v7Size, &read);
+        check(c, read == (uint32_t)v7Size, "blob readback failed");
+        std::vector<char> v6(v7.begin(), v7.end() - 24);  // drop the 3 doubles
+        // patch the version field (bytes 4..7: the int32 after 'OVR1')
+        std::memcpy(v6.data() + 4, "\x06\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms6(v6.data(), (Steinberg::TSize)v6.size());
+        auto* p2 = makeProcessor(Setup{});
+        check(c, p2->setState(&ms6) == kResultOk,
+              "a hand-crafted v6 blob must still load (the append law)");
+        check(c, vw::plainFromNormalized(ParamId::kChordMode,
+                          p2->getParamNormalized(ParamId::kChordMode)) == 9.0,
+              "a v6 blob must restore the chord mode verbatim");
+        check(c, vw::plainFromNormalized(ParamId::kChordMotion,
+                          p2->getParamNormalized(ParamId::kChordMotion)) == 0.0,
+              "a v6 blob must restore the motion at the default 0 (inert)");
+        check(c, vw::plainFromNormalized(ParamId::kChordDrift,
+                          p2->getParamNormalized(ParamId::kChordDrift)) == 0.0,
+              "a v6 blob must restore the drift at the default 0 (inert)");
+        check(c, vw::plainFromNormalized(ParamId::kChordPan,
+                          p2->getParamNormalized(ParamId::kChordPan)) == 0.0,
+              "a v6 blob must restore the pan at the default 0 (inert)");
+        p->terminate(); p->release();
+        p2->terminate(); p2->release();
+    }
+}
+
+static void caseChordApplyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+    using vw::plainFromNormalized;
+
+    // The recipe application through the REAL processor: mode 1
+    // (Powerchord Wall, 16 voices) -- the telemetry voice frames must
+    // carry the recipe's ratios (the R31 IPitchTelemetry's per-voice
+    // cells), and turning the mode OFF must return the manual voice layer
+    // (the surface's Voices value takes over again).
+    const int N = 48000;
+    std::vector<float> in(N);
+    {
+        // a 220 Hz tone
+        for (int i = 0; i < N; ++i)
+            in[i] = (float)(0.5 * std::sin(3.14159265358979323846 * 2.0 * 220.0 * i / 48000.0));
+    }
+    auto* p = makeProcessor(Setup{}, 1);
+    {
+        // set a manual voice state first: 3 voices, offsets 0 (spread ON
+        // would add +7 to voice 2 -- keep spread ON, the default)
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kVoices, 0,
+                 normalizedFromPlain(ParamId::kVoices, 3.0));
+        float* dummy[1] = {nullptr};
+        driveBlock(p, dummy, dummy, 1, 0, &ch);
+    }
+    // (a) apply the Powerchord Wall: the telemetry must show 16 voices
+    //    with the recipe's ratios on the first 8.
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        float* inP[1] = {in.data()};
+        std::vector<float> out(N, 0.0f);
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        double frame[14] = {0};
+        check(c, p->getVoiceFrame(0, frame) == kResultOk,
+              "getVoiceFrame(0) failed");
+        addValue(c, "wall_voice0_ratio", frame[octavox::kTelFreqRatio]);
+        // voice 0 of the wall: unison (ratio 1.0) -- the recipe's semi[0]=0
+        // (cell id 8 = the voice's current gliding ratio; the glide has
+        // settled over the 1 s render)
+        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 1.0) < 1e-9,
+              "the wall's voice 0 must be unison (the recipe did not apply)");
+        // voice 5 (0-based): the octave stack (semi 12 -> ratio 2)
+        check(c, p->getVoiceFrame(5, frame) == kResultOk,
+              "getVoiceFrame(5) failed");
+        addValue(c, "wall_voice5_ratio", frame[octavox::kTelFreqRatio]);
+        check(c, std::fabs(frame[octavox::kTelFreqRatio] - 2.0) < 1e-9,
+              "the wall's voice 5 must be the +12 st octave (the recipe's row)");
+        // the count: the last telemetry poll carried the chord's 16 voices
+        // (16 frames answer; the manual 3-voice state is overridden)
+        double f15[14] = {0};
+        check(c, p->getVoiceFrame(7, f15) == kResultOk,
+              "getVoiceFrame(7) must answer in chord mode (16 active voices)");
+    }
+    // (b) back to OFF: the manual layer returns (3 voices, spread rows).
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 0.0));
+        float* inP[1] = {in.data()};
+        std::vector<float> out(N, 0.0f);
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        double frame[14] = {0};
+        check(c, p->getVoiceFrame(1, frame) == kResultOk,
+              "getVoiceFrame(1) failed after Off");
+        addValue(c, "manual_voice1_ratio", frame[octavox::kTelFreqRatio]);
+        // the manual layer: spread ON (the default), voice 1 (0-based) =
+        // +7 st = ratio 2^(7/12) (the spread table's second row)
+        const double want = std::pow(2.0, 7.0 / 12.0);
+        check(c, std::fabs(frame[octavox::kTelFreqRatio] - want) < 1e-9,
+              "the manual spread row did not return after the chord Off");
+    }
+    p->terminate();
+    p->release();
+}
+
+static void caseChordOffBitexact(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE OFF GATE: with the default surface (chord mode 0), the chord
+    // layer touches the engine ZERO times -- two processors, one with an
+    // EXPLICIT mode-0 event and one untouched, render BIT-IDENTICALLY
+    // (the strongest form: the whole 16-voice-capacity engine at the
+    // manual surface is the pre-R42 behaviour, sample for sample).
+    const int N = 48000 * 2;
+    std::vector<float> in(N);
+    // a deterministic input: 220 Hz + a fifth
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    auto* a = makeProcessor(Setup{}, 1);
+    auto* b = makeProcessor(Setup{}, 1);
+    // A: an explicit chord-mode-0 event at sample 0 (the automation path)
+    ParameterChanges chA;
+    addEvent(chA, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 0.0));
+    // B: also push a manual 8-voice surface -- the widest manual use
+    ParameterChanges chB;
+    addEvent(chB, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 0.0));
+    addEvent(chB, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 8.0));
+    {
+        float* inP[1] = {in.data()};
+        std::vector<float> outA(N, 0.0f), outB(N, 0.0f);
+        float* oA[1] = {outA.data()};
+        float* oB[1] = {outB.data()};
+        driveBlock(a, inP, oA, 1, N, &chA);
+        driveBlock(b, inP, oB, 1, N, &chB);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (outA[i] != outB[i]) ++diffs;
+        // NOT zero (B carries 8 voices vs A's 1) -- the LAW here is
+        // different: see the comment. What must be bit-identical is A vs
+        // a THIRD processor driven with NO chord event at all (the
+        // untouched default): the explicit mode-0 automation must be a
+        // no-op vs the default.
+        auto* d = makeProcessor(Setup{}, 1);
+        std::vector<float> outD(N, 0.0f);
+        float* oD[1] = {outD.data()};
+        driveBlock(d, inP, oD, 1, N, nullptr);
+        long diffsAD = 0;
+        for (int i = 0; i < N; ++i)
+            if (outA[i] != outD[i]) ++diffsAD;
+        addValue(c, "explicit_off_vs_default_diffs", (double)diffsAD);
+        check(c, diffsAD == 0,
+              "an explicit chord-mode-0 event changed the audio (the Off "
+              "gate is not bit-neutral)");
+        d->terminate(); d->release();
+        (void)diffs;
+    }
+    a->terminate(); a->release();
+    b->terminate(); b->release();
+}
+
+// ---------------------------------------------------------------------------
+// R43: the dynamic layer's cases -- the motion/drift apply law through the
+// REAL processor (the telemetry voice frames carry the gliding ratios +
+// the phase law), the INERT gate's bit-exactness (explicit 0-events on
+// ids 52/53/54 vs the untouched default), the pan law in stereo (L != R at
+// full spread, bit-identical L/R at pan 0), and the block-schedule
+// determinism (the same sequence twice, bit-identical).
+// ---------------------------------------------------------------------------
+static void caseChordDynamicsApplyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE LAW: mode 9 (Harmonic Series, 16 voices) + motion 0.5 (12 st/s)
+    // -- the per-voice glide ratios (the telemetry's id-8 cells) must RISE
+    // across the blocks at the law's rate, and the recipe's voice count
+    // stays the recipe's own (the dynamic layer never changes the count).
+    const int N = 48000;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.5 * std::sin(3.14159265358979323846 * 2.0 * 220.0 * i / 48000.0));
+    auto* p = makeProcessor(Setup{}, 1);
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 9.0));
+        addEvent(ch, ParamId::kChordMotion, 0,
+                 normalizedFromPlain(ParamId::kChordMotion, 0.5));
+        float* inP[1] = {in.data()};
+        std::vector<float> out(N, 0.0f);
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+    }
+    // 1 s of motion has passed (phase 48000). Sample the glide ratio of
+    // voice 1 (home semi 12 -> the window's rising flank) at two more
+    // points 0.25 s apart; the SLOPE must be the law's 12 st/s.
+    double r1 = 0.0, r2 = 0.0;
+    {
+        double frame[14] = {0};
+        check(c, p->getVoiceFrame(1, frame) == kResultOk, "getVoiceFrame failed");
+        r1 = frame[octavox::kTelFreqRatio];
+        float* inP[1] = {in.data()};
+        std::vector<float> outA(N / 4, 0.0f);
+        float* oA[1] = {outA.data()};
+        driveBlock(p, inP, oA, 1, N / 4, nullptr);
+        check(c, p->getVoiceFrame(1, frame) == kResultOk, "getVoiceFrame 2 failed");
+        std::vector<float> outB(N, 0.0f);
+        float* oB[1] = {outB.data()};
+        driveBlock(p, inP, oB, 1, N, nullptr);
+        check(c, p->getVoiceFrame(1, frame) == kResultOk, "getVoiceFrame 3 failed");
+        r2 = frame[octavox::kTelFreqRatio];
+    }
+    const double riseSt = 12.0 * std::log2(r2 / r1);
+    addValue(c, "voice1_ratio_early", r1);
+    addValue(c, "voice1_ratio_late", r2);
+    addValue(c, "voice1_rise_st", riseSt);
+    // the two samples are 1.25 s apart; the law's rate is 12 st/s ->
+    // ~15 st (the glide's first-order lag cancels in the slope).
+    check(c, riseSt > 10.5 && riseSt < 17.5,
+          "the motion did not glide the voice ratios at the law's rate");
+    // The count law: the recipe's nActive (16 for the Harmonic Series)
+    // stays the count while the motion runs (the telemetry's 8-frame
+    // surface answers on every frame -- the poll runs at the recipe's
+    // voice count, not the manual surface's).
+    {
+        double f7[14] = {0};
+        check(c, p->getVoiceFrame(7, f7) == kResultOk,
+              "the dynamic layer must keep the recipe's voice count live");
+        check(c, f7[octavox::kTelFreqRatio] > 0.0,
+              "the last telemetry frame must carry a live gliding ratio");
+    }
+    p->terminate();
+    p->release();
+}
+
+static void caseChordDynamicsBitexact(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE INERT GATE (the R43 master neutrality law): with the default
+    // surface (chord Off, motion/drift/pan 0), explicit ZERO events on
+    // ids 52/53/54 must be BIT-NEUTRAL vs the untouched default -- the
+    // dynamic layer touches the engine ZERO times. The stronger form: an
+    // ACTIVE chord (mode 1) with explicit zero motion/drift/pan must be
+    // bit-identical to the same chord with NO dynamic events at all (the
+    // composed inert path == the R42 static path, sample for sample).
+    const int N = 48000 * 2;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    // (a) the default surface: explicit zeros vs untouched.
+    {
+        auto* a = makeProcessor(Setup{}, 1);
+        auto* d = makeProcessor(Setup{}, 1);
+        ParameterChanges chA;
+        addEvent(chA, ParamId::kChordMotion, 0, normalizedFromPlain(ParamId::kChordMotion, 0.0));
+        addEvent(chA, ParamId::kChordDrift, 0, normalizedFromPlain(ParamId::kChordDrift, 0.0));
+        addEvent(chA, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 0.0));
+        float* inP[1] = {in.data()};
+        std::vector<float> outA(N, 0.0f), outD(N, 0.0f);
+        float* oA[1] = {outA.data()};
+        float* oD[1] = {outD.data()};
+        driveBlock(a, inP, oA, 1, N, &chA);
+        driveBlock(d, inP, oD, 1, N, nullptr);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (outA[i] != outD[i]) ++diffs;
+        addValue(c, "default_zero_events_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "explicit zero dynamic events changed the default audio");
+        a->terminate(); a->release();
+        d->terminate(); d->release();
+    }
+    // (b) the ACTIVE chord: mode 1 + explicit zero dynamics vs mode 1
+    // alone -- bit-identical (the composed inert path).
+    {
+        auto* a = makeProcessor(Setup{}, 1);
+        auto* b = makeProcessor(Setup{}, 1);
+        ParameterChanges chA;
+        addEvent(chA, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 1.0));
+        addEvent(chA, ParamId::kChordMotion, 0, normalizedFromPlain(ParamId::kChordMotion, 0.0));
+        addEvent(chA, ParamId::kChordDrift, 0, normalizedFromPlain(ParamId::kChordDrift, 0.0));
+        addEvent(chA, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 0.0));
+        ParameterChanges chB;
+        addEvent(chB, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 1.0));
+        float* inP[1] = {in.data()};
+        std::vector<float> outA(N, 0.0f), outB(N, 0.0f);
+        float* oA[1] = {outA.data()};
+        float* oB[1] = {outB.data()};
+        driveBlock(a, inP, oA, 1, N, &chA);
+        driveBlock(b, inP, oB, 1, N, &chB);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (outA[i] != outB[i]) ++diffs;
+        addValue(c, "chord_zero_dynamics_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "the inert dynamic layer changed the ACTIVE chord's audio");
+        a->terminate(); a->release();
+        b->terminate(); b->release();
+    }
+}
+
+static void caseChordPanStereo(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE PAN LAW through the REAL stereo processor: (a) pan 0 -> L and R
+    // are BIT-IDENTICAL (the dual-mono law); (b) a full-spread chord ->
+    // L != R (voice 0 hard left, the last voice hard right); (c) the
+    // manual layer pans too (2 voices, full spread -> L != R); (d) mono
+    // ignores the pan (bit-identical to pan 0).
+    const int N = 48000;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.5 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    auto stereoRun = [&](ParameterChanges* ch) {
+        auto* p = makeProcessor(Setup{});  // stereo
+        std::vector<float> L(N, 0.0f), R(N, 0.0f);
+        float* inP[2] = {in.data(), in.data()};
+        float* oP[2] = {L.data(), R.data()};
+        driveBlock(p, inP, oP, 2, N, ch);
+        p->terminate(); p->release();
+        return std::make_pair(L, R);
+    };
+    // (a) the default (pan 0): L == R bit for bit.
+    {
+        const auto s = stereoRun(nullptr);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (s.first[i] != s.second[i]) ++diffs;
+        addValue(c, "pan0_LR_diffs", (double)diffs);
+        check(c, diffs == 0, "at pan 0 the stereo output must be dual-mono");
+    }
+    // (b) the chord layer, full spread: L != R (the field is live).
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 1.0));
+        addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
+        const auto s = stereoRun(&ch);
+        long diffs = 0;
+        double rmsL = 0.0, rmsR = 0.0;
+        for (int i = 0; i < N; ++i) {
+            if (s.first[i] != s.second[i]) ++diffs;
+            rmsL += (double)s.first[i] * s.first[i];
+            rmsR += (double)s.second[i] * s.second[i];
+        }
+        rmsL = std::sqrt(rmsL / N);
+        rmsR = std::sqrt(rmsR / N);
+        addValue(c, "chord_pan_LR_diffs", (double)diffs);
+        addValue(c, "chord_pan_LR_db",
+                 20.0 * std::log10((rmsL + 1e-12) / (rmsR + 1e-12)));
+        check(c, diffs > N / 100,
+              "the full-spread chord must decorrelate L/R");
+        check(c, std::abs(rmsL - rmsR) < 0.25 * (rmsL + rmsR),
+              "the panned field must keep its balance (the mirror law)");
+    }
+    // (c) the MANUAL layer pans too: 2 voices + full spread.
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 2.0));
+        addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
+        const auto s = stereoRun(&ch);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (s.first[i] != s.second[i]) ++diffs;
+        addValue(c, "manual_pan_LR_diffs", (double)diffs);
+        check(c, diffs > N / 100,
+              "the manual layer must pan too (the voice-layer law)");
+    }
+    // (d) mono ignores the pan: bit-identical to pan 0.
+    {
+        auto runMono = [&](ParameterChanges* ch) {
+            auto* p = makeProcessor(Setup{}, 1);
+            std::vector<float> o(N, 0.0f);
+            float* inP[1] = {in.data()};
+            float* oP[1] = {o.data()};
+            driveBlock(p, inP, oP, 1, N, ch);
+            p->terminate(); p->release();
+            return o;
+        };
+        ParameterChanges chP;
+        addEvent(chP, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 4.0));
+        addEvent(chP, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
+        ParameterChanges ch0;
+        addEvent(ch0, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 4.0));
+        const auto a = runMono(&chP);
+        const auto b = runMono(&ch0);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (a[i] != b[i]) ++diffs;
+        addValue(c, "mono_pan_diffs", (double)diffs);
+        check(c, diffs == 0, "mono must ignore the pan (no field)");
+    }
+}
+
+static void caseChordMotionDeterminism(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE DETERMINISM LAW: the block-scheduled dynamic layer is a pure
+    // function of (surface, block sequence) -- two fresh instances driven
+    // with the SAME 8-block schedule render BIT-IDENTICALLY; a different
+    // motion value renders differently (the layer is live).
+    const int N = 48000 / 2;  // one block = 0.5 s (a coarse but legal
+                              // schedule; the tick is block-count-driven)
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.5 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.25 * std::sin(6.28318530717958647692 * 277.0 * i / 48000.0));
+    auto run = [&](double motion, double drift, uint32_t seed) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0, normalizedFromPlain(ParamId::kChordMode, 14.0));
+        addEvent(ch, ParamId::kChordSeed, 0, normalizedFromPlain(ParamId::kChordSeed, (double)seed));
+        addEvent(ch, ParamId::kChordMotion, 0, normalizedFromPlain(ParamId::kChordMotion, motion));
+        addEvent(ch, ParamId::kChordDrift, 0, normalizedFromPlain(ParamId::kChordDrift, drift));
+        std::vector<float> out(8 * N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        for (int b = 1; b < 8; ++b)
+            driveBlock(p, inP, outP, 1, N, nullptr);
+        p->terminate(); p->release();
+        return out;
+    };
+    const auto a = run(0.5, 0.4, 91);
+    const auto b = run(0.5, 0.4, 91);
+    long diffs = 0;
+    for (int i = 0; i < 8 * N; ++i)
+        if (a[i] != b[i]) ++diffs;
+    addValue(c, "same_schedule_diffs", (double)diffs);
+    check(c, diffs == 0,
+          "the same block schedule must render bit-identically");
+    const auto d = run(0.25, 0.4, 91);  // a different motion speed
+    long diffsD = 0;
+    for (int i = 0; i < 8 * N; ++i)
+        if (a[i] != d[i]) ++diffsD;
+    addValue(c, "diff_motion_diffs", (double)diffsD);
+    check(c, diffsD > 0,
+          "a different motion value must render differently (the layer is live)");
+    const auto e = run(0.5, 0.4, 92);  // a different seed
+    long diffsE = 0;
+    for (int i = 0; i < 8 * N; ++i)
+        if (a[i] != e[i]) ++diffsE;
+    addValue(c, "diff_seed_diffs", (double)diffsE);
+    check(c, diffsE > 0,
+          "a different seed must render differently (the seeded drift/recipe)");
 }
 
 //==========================================================================
@@ -3244,7 +3893,7 @@ int main(int argc, char** argv) {
                     "ID", "TITLE", "SHORT", "UNITS", "MIN", "MAX", "STEP",
                     "STEPCNT", "DEFAULT", "DEFNORM", "FLAG", "UNIT");
         std::printf("%s\n", std::string(130, '-').c_str());
-        for (uint32_t id = 0; id < 49u; ++id) {
+        for (uint32_t id = 0; id < static_cast<uint32_t>(octavox::vst3wrap::kNumParams); ++id) {
             const auto& sp = paramSpec(id);
             const auto& d = sp.domain;
             const int32 stepCount = (d.stepPlain > 0.0)
@@ -3287,6 +3936,13 @@ int main(int argc, char** argv) {
         {"param_defaults_reinit_cycles", caseParamDefaultsReinitCycles},
         {"identity_variant_authority_r21", caseIdentityR21},
         {"identity_round_tag_r40", caseIdentityRoundTagR40},
+        {"chord_params_and_blob_v7", caseChordParamsAndBlob},
+        {"chord_apply_law", caseChordApplyLaw},
+        {"chord_off_bitexact", caseChordOffBitexact},
+        {"chord_dynamics_apply_law", caseChordDynamicsApplyLaw},
+        {"chord_dynamics_bitexact", caseChordDynamicsBitexact},
+        {"chord_pan_stereo", caseChordPanStereo},
+        {"chord_motion_determinism", caseChordMotionDeterminism},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

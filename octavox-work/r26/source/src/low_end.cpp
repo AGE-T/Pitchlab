@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// OCTAVOX native DSP core -- R35 low-end stage implementation (16.6.0)
+// OCTAVOX native DSP core -- R41 deep-ceiling revision implementation (16.6.1)
 // ============================================================================
 // PROVENANCE: our own design (see include/octavox/low_end.hpp for the full
 // contract + OCTAVOX_R35_SUB_BASS_RESEARCH.md for the decision record).
@@ -125,6 +125,9 @@ void LowEndStage::reset() {
     theta_ = 0.0;
     duckEff_ = 0.0;
     subDip_ = 0;
+    harmDip_ = 0;         // R41: no count-change dip pending from cold
+    harmNMax_ = 0;        // R41: no active partials until the first block
+    harmNMaxPending_ = -1;// R41: nothing waiting for a gate settle
     subHz_ = 0.0;
     harmHz_ = 0.0;
     smoothHz_ = 0.0;
@@ -153,10 +156,38 @@ void LowEndStage::reset() {
 // Control path
 //==========================================================================
 
+// R41: the harmonic recipe over the ACTIVE count. g_n = lerp(1/n, 1, shape),
+// RMS-normalised over n = 2..harmNMax_ so the level parameter keeps its
+// meaning ("bank RMS vs the key-band envelope") at EVERY active count;
+// harmN_ is all-zero while harmNMax_ < 2 (the bank is closed anyway).
+void LowEndStage::recomputeHarmRecipe() {
+    double acc = 0.0;
+    double g[kMaxHarmonic + 1] = {};
+    if (harmNMax_ >= 2) {
+        for (int n = 2; n <= harmNMax_; ++n) {
+            const double base =
+                (1.0 - params_.harmShape) / n + params_.harmShape;
+            g[n] = base;
+            acc += base * base;
+        }
+        const double nrm = (acc > 0.0) ? 1.0 / std::sqrt(acc) : 0.0;
+        for (int n = 2; n <= harmNMax_; ++n) harmN_[n] = g[n] * nrm;
+    }
+    for (int n = harmNMax_ + 1; n <= kMaxHarmonic; ++n) harmN_[n] = 0.0;
+    harmN_[0] = harmN_[1] = 0.0;
+}
+
 void LowEndStage::updateCoefficients() {
     const double fc = clampFinite(params_.crossoverHz, 10.0, 1000.0, 100.0);
     keyLP_.setLP2(fc, rate_);
-    harmHP_.setHP2(fc, rate_);
+    // R41: the bank's HP2 is an INFRASONIC GUARD at kHarmRumbleHz (was:
+    // the crossover). The R35 placement (the missing-fundamental school:
+    // generated energy must stay ABOVE the ducked band) is what the deep
+    // law retires -- the deep partials of low notes (2*E1 = 82.4 Hz) are
+    // the POINT of the R41 bank and the crossover placement filtered
+    // exactly those out. 20 Hz removes only DC drift / envelope-sideband
+    // content below the audible floor.
+    harmHP_.setHP2(kHarmRumbleHz, rate_);
     // The duck path's one-pole coefficient (the exact discrete form;
     // computed on the control path only).
     duckAlpha_ = 1.0 - std::exp(-kTwoPi * fc / rate_);
@@ -198,20 +229,10 @@ void LowEndStage::setParams(const LowEndParams& p) {
     // Gains (control path; pow is fine here).
     subGain_ = dbToLin(params_.subLevelDb);
     harmGain_ = dbToLin(params_.harmLevelDb);
-    // The harmonic recipe: g_n = lerp(1/n, 1, shape), RMS-normalised so the
-    // level parameter means "bank RMS vs the key-band envelope".
-    {
-        double acc = 0.0;
-        double g[kMaxHarmonic + 1] = {};
-        for (int n = 2; n <= kMaxHarmonic; ++n) {
-            const double base = (1.0 - params_.harmShape) / n + params_.harmShape;
-            g[n] = base;
-            acc += base * base;
-        }
-        const double nrm = (acc > 0.0) ? 1.0 / std::sqrt(acc) : 0.0;
-        for (int n = 2; n <= kMaxHarmonic; ++n) harmN_[n] = g[n] * nrm;
-        harmN_[0] = harmN_[1] = 0.0;
-    }
+    // R41: the recipe is rebuilt over the ACTIVE partial count (the shape
+    // may have changed under a live count); the count itself is derived
+    // per block in process() from the deep-ceiling law.
+    recomputeHarmRecipe();
 }
 
 void LowEndStage::setBypass(bool on) {
@@ -454,8 +475,48 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         subF >= params_.subRangeLoHz && subF <= params_.subRangeHiHz;
     const bool subOpen =
         params_.subOn && !bypass_ && track && subRange && subDip_ == 0;
+    // R41 DEEP-CEILING LAW: the bank never generates above the E3 line.
+    // N = floor(kDeepCeilingHz / f0) partials fit below the ceiling; the
+    // count is derived from the CONSUMED pitch every block. The R35 bank
+    // played n = 2..6 unconditionally -- every note near the crossover
+    // put its whole stack above E3 (the reported "5-6 harmonikus E3
+    // feletti zónában"). Now: E1 -> {82.5, 123.7, 165}, 55 Hz ->
+    // {110, 165}, 61.7..82.4 Hz -> the single octave line {2f0}, and
+    // above E2 nothing fits below E3 -- the bank stays closed (the
+    // mid-range buzz is impossible BY CONSTRUCTION).
+    const int harmTop =
+        (track && f0 > 0.0)
+            ? (int)std::floor(kDeepCeilingHz / f0)
+            : 0;
+    const int harmNMax = std::min(std::max(harmTop, 0), kMaxHarmonic);
+    if (harmNMax != harmNMax_) {
+        // R41: a count change re-normalises every partial's gain -- an
+        // audible step under an open gate. Ride it through the sub's dip
+        // law mirrored: the gate closes (2 ramp times), the recipe swaps
+        // once the gate has settled at 0 (the pending slot), then it
+        // re-opens on the new count. A closed gate swaps in place.
+        if (harmGate_ > 0.0) {
+            harmNMaxPending_ = harmNMax;
+            harmDip_ = 2 * rampSamples_;
+        } else {
+            harmNMax_ = harmNMax;
+            harmNMaxPending_ = -1;
+            recomputeHarmRecipe();
+        }
+    } else if (harmNMaxPending_ == harmNMax_) {
+        // the glide flapped back to the live count before the swap fired:
+        // the pending is stale, let the dip complete as a plain fade
+        harmNMaxPending_ = -1;
+    }
+    if (harmNMaxPending_ >= 0 && harmGate_ <= 0.0) {
+        // the gate has settled: complete the pending swap in silence
+        harmNMax_ = harmNMaxPending_;
+        harmNMaxPending_ = -1;
+        recomputeHarmRecipe();
+    }
     const bool harmRange = track && f0 > 0.0 && f0 <= params_.crossoverHz;
-    const bool harmOpen = params_.harmOn && !bypass_ && harmRange;
+    const bool harmOpen = params_.harmOn && !bypass_ && harmRange &&
+                          harmNMax >= 2 && harmDip_ == 0;
 
     subHz_ = subOpen ? subF : 0.0;
     harmHz_ = harmOpen ? f0 : 0.0;
@@ -569,6 +630,7 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
         else if (dryGain_ > dryTarget)
             dryGain_ = std::max(dryTarget, dryGain_ - rampStep_);
         if (subDip_ > 0) --subDip_;
+        if (harmDip_ > 0) --harmDip_;  // R41: the count-change dip's clock
 
         // ---- generated layers (mono-centered: identical into L and R) ----
         double add = 0.0;
@@ -585,7 +647,9 @@ void LowEndStage::process(float* const* ch, int channels, int n) {
             if (theta_ >= kTwoPi) theta_ -= kTwoPi;
             double bank = 0.0;
             if (harmGate_ > 0.0) {
-                for (int k = 2; k <= kMaxHarmonic; ++k)
+                // R41: only the ACTIVE partials (2..harmNMax_) -- the
+                // deep-ceiling law's per-sample face
+                for (int k = 2; k <= harmNMax_; ++k)
                     bank += harmN_[k] * std::sin(k * theta_);
             }
             bank = harmHP_.tick(bank);  // state decays naturally when gated
