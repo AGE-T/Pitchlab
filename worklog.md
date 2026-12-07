@@ -2165,3 +2165,34 @@ Work Log:
 Stage Summary:
 - R47 delivered: the left-bias root-caused by MEASUREMENT (the fundamental anchored hard left on the auto even-slot grid; centroid -0.849 -> -0.021 on Harmonic Series) + the user's per-voice pan request shipped (8 PAN knobs, one per voice, on the UI; chord mode offsets; the global control honestly renamed Voice Spread), with the full matrix green (core 173/173 Release + ASan, wrapper 31/31, module 19/19, UI 15/15, validator 47/47) and every compatibility gate pinned (bit-neutral defaults, blob v7 loads, automation ids unchanged).
 - Next: the R47 PUSH (the token needed — the sandbox reset lost the remote + credentials again) + R48 (the recorded decision points: the morphing layer, the section-wandering stage).
+
+## R47 PUSH CLOSURE (2026-12-07)
+
+**Push**: the delivery 371fa404 (r31-telemetry-demo) via the temp-index
+reconciliation (the sandbox-reset pattern: the sandbox lost the remote +
+credentials between rounds; the user re-uploaded the token, the remote
+re-secured from ~/.secrets). The reconciliation: the temp index seeded
+from origin/r31-telemetry-demo (8f2599c1), 131 content-changed/new paths
+applied + 1 deletion (src/app/report-viewer.tsx, the web roll) — this
+round's lesson: the preset filenames contain SPACES, so the path
+extraction must split ls-tree output on the TAB (an awk field split
+truncated 56 preset paths to their first word; all 56 failed CLEANLY on
+update-index --cacheinfo, nothing wrong applied, and the python re-pass
+on the tab separator applied all 132 changes with 0 failures). The
+written tree 3679322a is IDENTICAL to the local R47 tree (diff-tree 0
+entries — no mode-only leftovers this round, unlike R45's 507); the
+push delta vs origin exactly the 132-file R47 change set (+8170/-651).
+Local main reset to 371fa404 — local == origin.
+
+**CI**: the run 47816289249 GREEN end-to-end on the FIRST run (no
+stale-BUNDLE class this time — the workflow roll to R47 shipped INSIDE
+the delivery commit, the R36/R46 lesson learned): linux-core (the R47
+173-case suite, Release + ASan/UBSan) 321 s, linux-vst3 (build +
+31/19/15/47 verification) 119 s, windows-vst3 (the Zig 0.13.0
+cross-build, the PE32+ twin machine-code verified) 156 s.
+
+**The line state**: origin/r31-telemetry-demo carries the full R31..R47
+delivery line, every round CI-green at its own push. The R47 delivery
+(PitchLab_R47_PerVoicePan_VST3.zip, sha256 7d1591a2...) is downloadable
+from the app's / page (browser-verified: the R47 findings first, the
+ROUND 47 badge, the card, the zip 200, clean console, lint clean).
