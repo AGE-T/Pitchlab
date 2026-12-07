@@ -2218,3 +2218,37 @@ Work Log:
 Stage Summary:
 - R48 delivered: the Chord Architecture's recorded third stage -- the EQUAL-POWER RECIPE MORPH (the continuous crossfade of the whole stage picture toward any target recipe; the count-compensated law keeps the choir's loudness through the count transitions; the endpoints bit-exact incl. the cross-round full-morph-is-the-target law, 0/144000 on the real bundles), with the full matrix green (core 175/175 Release + ASan, wrapper 34/34 with the bit-exact apply-law crown, module 19/19, UI 16/16, validator 47/47, nulltest PASS, machine-code R47-identical SIMD) and the coexistence probe ALL LAWS HOLD (34 checks).
 - Next: the R48 PUSH + R49 (the recorded decision points: the section-wandering stage; the morph-presets' deeper exploration; whatever the user hears on the R48 build).
+
+## R48 PUSH CLOSURE (2026-12-07)
+
+**Push**: the delivery 2a2c5aa0 (r31-telemetry-demo), a FAST-FORWARD this
+time (the local branch had been reset onto the R47 closure 9c3d2a94 at the
+round's start -- no temp-index reconciliation needed). THE PUSH
+PROTECTION LESSON: the first push attempt was BLOCKED by GitHub's secret
+scanning -- upload/tkr.txt (the user's re-uploaded token, the NEW filename
+this session) was swept in by `git add -A`: the .gitignore covered
+upload/token.txt and upload/*_token* but NOT the tkr.txt name. The push
+never landed (zero exposure); the fix amended the token out of the commit
+(git rm --cached) + hardened .gitignore (tkr/tok*/*token*/*_tkr* patterns).
+THE LAW RECORDED: before every `git add -A`, audit upload/ for fresh
+token-named files -- the filename changes every session.
+
+**CI**: the run 47873015074 GREEN end-to-end on the FIRST run: linux-core
+(the R48 175-case suite, Release + ASan/UBSan) 324 s, linux-vst3 (build +
+the 19/16/47 verification legs) 90 s, windows-vst3 (the Zig 0.13.0
+cross-build, the PE32+ twin machine-code verified) 200 s. One cosmetic
+miss: the linux-vst3 JOB NAME still says "31/19/16/47" (the wrapper count
+rolled 31 -> 34 in the comment header but not the job name line -- the
+gates themselves are count-agnostic 'passed, 0 failed' checks, and the UI
+count 15 -> 16 DID roll in the name; the same label-only class as the R36
+c42d98e, deferred to the next round's workflow roll).
+
+**The line state**: origin/r31-telemetry-demo carries the full R31..R48
+delivery line, every round CI-green at its own push. The R48 delivery
+(PitchLab_R48_MorphingLayer_VST3.zip, sha256 3e9de57d...) is downloadable
+from the app's / page (browser-verified: the R48 findings first, the
+ROUND 48 badge, the META table's 5-row R48 story, the card, the zip 200
+with the sha256 badge, no overflow at 390 px, the footer at the bottom,
+clean console). Next: R49 (the recorded decision points: the
+section-wandering stage, the morph-presets' deeper exploration; whatever
+the user hears on the R48 build).
