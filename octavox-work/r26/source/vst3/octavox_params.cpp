@@ -58,6 +58,8 @@ constexpr ParamDomain kDomChordSeed{0.0, 4095.0, 1.0}; // R42: the seed grid
 constexpr ParamDomain kDomChordMotion{-1.0, 1.0, 0.0}; // R43: the Shepard glide
 constexpr ParamDomain kDomChordDrift{0.0, 1.0, 0.0};   // R43: the seeded wander
 constexpr ParamDomain kDomChordPan{0.0, 1.0, 0.0};     // R43: the pan spread
+/// R47: the per-voice stage position (hard left .. dead center .. hard right)
+constexpr ParamDomain kDomVoicePan{-1.0, 1.0, 0.0};
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -160,14 +162,32 @@ const ParamSpec kSpecs[kNumParams] = {
     // (all three defaults 0 = the dynamic layer is INERT, bit-neutral)
     {kChordMotion,"Chord Motion",  "Motion",   "",       kDomChordMotion, 0.0, kAutomate, kUnitChord},
     {kChordDrift, "Chord Drift",   "Drift",    "",       kDomChordDrift, 0.0, kAutomate, kUnitChord},
-    {kChordPan,   "Chord Pan",     "Pan",      "",       kDomChordPan, 0.0, kAutomate, kUnitChord},
+    // R47: TITLE-ONLY rename "Chord Pan" -> "Voice Spread" (the control is
+    // the stage WIDTH scaler, not a left/right balance -- the user's "Nem
+    // teljesen ertem az egy szem PAN kapcsoló szerepét"). Ids, domains,
+    // defaults, flags and the state layout are UNCHANGED (hosts persist
+    // parameter IDS, not titles -- automation and session compatibility
+    // are unaffected).
+    {kChordPan,   "Voice Spread",   "Spread",   "",       kDomChordPan, 0.0, kAutomate, kUnitChord},
+    // -- R47 (ids 55..62): the per-voice stage positions (default 0 = dead
+    // center = bit-neutral; each voice placed/nudged on the stage by the
+    // user, scaled by the Voice Spread)
+    {voicePanId(0), "Voice 1 Pan", "V1 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 0},
+    {voicePanId(1), "Voice 2 Pan", "V2 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 1},
+    {voicePanId(2), "Voice 3 Pan", "V3 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 2},
+    {voicePanId(3), "Voice 4 Pan", "V4 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 3},
+    {voicePanId(4), "Voice 5 Pan", "V5 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 4},
+    {voicePanId(5), "Voice 6 Pan", "V6 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 5},
+    {voicePanId(6), "Voice 7 Pan", "V7 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 6},
+    {voicePanId(7), "Voice 8 Pan", "V8 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 7},
     // clang-format on
 };
 
 static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
                   kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48 &&
                   kLowSolo == 49 && kChordMode == 50 && kChordSeed == 51 &&
-                  kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54,
+                  kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54 &&
+                  kVoicePanBase == 55 && voicePanId(7) == 62,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -327,16 +347,47 @@ const char* const kParamHelp[kNumParams] = {
     "fixes its drift). Active only in a chord mode; bit-exact "
     "deterministic everywhere.",
     "Chord Pan ([0,1], default 0 = every voice dead center at unity gain "
-    "-- bit-neutral; R43): the per-voice pan spread. > 0: the voices sit "
-    "evenly across the stereo field (voice 1 full left, the last voice "
-    "full right -- the 16-slot chord grid or the 8-slot manual grid) on "
-    "the equal-power-x2 law: gainL^2+gainR^2 = 2, so a panned voice keeps "
-    "its energy (a hard-panned side carries sqrt(2) vs 0). Works in BOTH "
+    "-- bit-neutral; R43, retitled Voice Spread at R47): the stage WIDTH "
+    "scaler -- NOT a left/right balance. What it scales (R47): in a chord "
+    "mode, the recipe's own stage picture (the choir's standing picture; "
+    "the spectral family's CENTERED-FAN grid -- the fundamental dead "
+    "center, the partials in symmetric pairs) plus each voice's Pan knob "
+    "offset; in manual mode, each voice's Pan knob position. The "
+    "equal-power-x2 law gainL^2+gainR^2 = 2 keeps every panned voice's "
+    "energy (a hard-panned side carries sqrt(2) vs 0). Works in BOTH "
     "layers (chord AND manual); mono configurations ignore it.",
+    // R47 (ids 55..62): the per-voice stage positions
+    "Voice 1 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 1 stands on the stage. Manual mode: the voice's own "
+    "position, scaled by Voice Spread (-1 hard left, +1 hard right; a "
+    "single voice stays dead center until placed -- the R47 fix). Chord "
+    "mode: the knob OFFSETS the recipe slot's stage position (clamped), "
+    "so any preset voice can be nudged without leaving the preset.",
+    "Voice 2 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 2 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 3 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 3 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 4 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 4 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 5 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 5 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 6 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 6 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 7 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 7 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
+    "Voice 8 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
+    "where voice 8 stands on the stage (manual: own position x Voice "
+    "Spread; chord: the offset on the recipe slot's position).",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 55 parameters");
+              "help text table must cover all 63 parameters");
 
 }  // namespace
 
@@ -419,6 +470,7 @@ Surface defaultSurface() {
         s.gain[v] = 1.0;
         s.mute[v] = 0.0;
         s.baseMs[v] = kDefaultBaseMs[v];
+        s.pan[v] = 0.0;  // R47: dead center (bit-neutral at every spread)
     }
     s.stereoWidth = 1.0;  // R34: the bit-neutral original image
     // R35: the Low End section defaults (both sections OFF, duck 0 = the
@@ -470,6 +522,7 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
         out[voiceGainId(v)] = s.gain[v];
         out[voiceMuteId(v)] = s.mute[v];
         out[voiceDelayId(v)] = s.baseMs[v];
+        out[voicePanId(v)] = s.pan[v];  // R47 (ids 55..62)
     }
     out[kStereoWidth] = s.stereoWidth;
     out[kSubEnable] = s.subEnable;
@@ -504,6 +557,7 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
         s.gain[v] = clampPlain(voiceGainId(v), in[voiceGainId(v)]);
         s.mute[v] = clampPlain(voiceMuteId(v), in[voiceMuteId(v)]);
         s.baseMs[v] = clampPlain(voiceDelayId(v), in[voiceDelayId(v)]);
+        s.pan[v] = clampPlain(voicePanId(v), in[voicePanId(v)]);  // R47
     }
     s.stereoWidth = clampPlain(kStereoWidth, in[kStereoWidth]);
     s.subEnable = clampPlain(kSubEnable, in[kSubEnable]);
@@ -557,7 +611,14 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // remain READABLE: the dynamic slots take the bit-neutral defaults
 // (0/0/0 -- a restored pre-R43 session is bit-identical to a pre-R43
 // build: the dynamic layer is INERT at 0/0/0).
-constexpr int32_t kStateVersion = 7;
+// R47: version 8 appends the eight per-voice pan doubles (param ids
+// 55..62: Voice 1..8 Pan). Version 1..7 blobs remain READABLE: the pan
+// slots take the bit-neutral default 0 (dead center -- a restored
+// pre-R47 session is bit-identical to a pre-R47 build at the same Voice
+// Spread: every recipe position is the recipe's own, every manual voice
+// stands center).
+constexpr int32_t kStateVersion = 8;
+constexpr int32_t kStateVersionLegacy7 = 7;
 constexpr int32_t kStateVersionLegacy6 = 6;
 constexpr int32_t kStateVersionLegacy5 = 5;
 constexpr int32_t kStateVersionLegacy4 = 4;
@@ -648,7 +709,7 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The plain values, fixed order (slot i == parameter id i; v7 = 55)
+    // The plain values, fixed order (slot i == parameter id i; v8 = 63)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
@@ -663,7 +724,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy6 &&
+        (version != kStateVersion && version != kStateVersionLegacy7 &&
+         version != kStateVersionLegacy6 &&
          version != kStateVersionLegacy5 &&
          version != kStateVersionLegacy4 &&
          version != kStateVersionLegacy3 &&
@@ -674,7 +736,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v4 = (version >= kStateVersionLegacy4);
     const bool v5 = (version >= kStateVersionLegacy5);
     const bool v6 = (version >= kStateVersionLegacy6);
-    const bool v7 = (version >= kStateVersion);
+    const bool v7 = (version >= kStateVersionLegacy7);
+    const bool v8 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -713,16 +776,19 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     // Stereo Width (id 38); v4 appends the 10 R35 Low End doubles (ids
     // 39..48); v5 appends the R38 Low End Solo (id 49); v6 appends the two
     // R42 Chord Architecture doubles (ids 50..51); v7 appends the three
-    // R43 dynamic-layer doubles (ids 52..54). Pre-fill the whole array
-    // with the DEFAULT surface so a v1..v6 read leaves every missing slot
-    // at its bit-neutral default (width 1.0, both Low End sections off,
-    // duck 0, solo off, chord mode Off, motion/drift/pan 0).
+    // R43 dynamic-layer doubles (ids 52..54); v8 appends the eight R47
+    // per-voice pan doubles (ids 55..62). Pre-fill the whole array with
+    // the DEFAULT surface so a v1..v7 read leaves every missing slot at
+    // its bit-neutral default (width 1.0, both Low End sections off,
+    // duck 0, solo off, chord mode Off, motion/drift/pan 0, every voice
+    // pan dead center).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v7   ? kNumParams
+    const int blobCount = v8   ? kNumParams
+                          : v7 ? 55
                           : v6 ? 52
                           : v5 ? 50
                           : v4  ? 49

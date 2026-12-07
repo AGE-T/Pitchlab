@@ -2,7 +2,7 @@
 // PITCHLAB HARMONIZER -- the factory preset table: implementation (R45)
 // ============================================================================
 // The single id <-> Surface-field mapping (both directions) + the preset
-// application over the default surface. The 55-parameter mapping is
+// application over the default surface. The 63-parameter mapping is
 // COMPLETE (every id): the UI's preset matcher compares the whole live
 // surface against each factory program, so a preset shows its name only
 // while the surface REALLY equals it (any hand edit -> "Custom").
@@ -23,6 +23,9 @@ double surfaceFieldPlain(const Surface& s, uint32_t id) {
         default: return s.baseMs[v];
         }
     }
+    // R47: the per-voice stage positions (ids 55..62)
+    if (id >= kVoicePanBase && id < kVoicePanBase + kMaxVoices)
+        return s.pan[id - kVoicePanBase];
     switch (id) {
     case kBypass: return s.bypass;
     case kPitch: return s.pitchSemi;
@@ -61,6 +64,11 @@ void setSurfaceFieldPlain(Surface& s, uint32_t id, double plain) {
         case 2: s.mute[v] = plain; break;
         default: s.baseMs[v] = plain; break;
         }
+        return;
+    }
+    // R47: the per-voice stage positions (ids 55..62)
+    if (id >= kVoicePanBase && id < kVoicePanBase + kMaxVoices) {
+        s.pan[id - kVoicePanBase] = plain;
         return;
     }
     switch (id) {

@@ -543,7 +543,41 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
-// R46 (current round): THE STEREO LINK + THE EQUAL-POWER VOICE LAW — the
+// R47 (current round): THE PER-VOICE PAN + THE CENTERED STAGE — the
+// user's left-bias report on the single PAN control ("HARMONIC SERIES
+// mellett és PAN1-nél a hang bal oldalról szól. Ezt máshol is
+// tapasztaltam. Egy hang mellett is ilyen. Nem teljesen értem az egy
+// szem PAN kapcsoló szerepét.") + the per-voice pan request ("Tudnánk
+// pannolást adni minden egyes hanghoz a UI-on, ne csak egy globálisat?").
+// ROOT CAUSE (measured): the old PAN (id 54) was never a balance — it is
+// the stage WIDTH scaler, and the AUTO EVEN-SLOT GRID it scaled anchored
+// voice 0 — the FUNDAMENTAL, the series' dominant partial — at HARD LEFT
+// at every spread: the Harmonic Series preset's energy-weighted centroid
+// measured -0.849 on a [-1,+1] stage (essentially mono left; Natural
+// Harmonic -0.896 — all 8 voices at/left of center), and a single manual
+// voice was hard left regardless of the active count. THE FIXES: (a) the
+// CENTERED-FAN grid for the spectral family — the fundamental dead
+// center, the partials unfolding in symmetric pairs (centroid now
+// -0.02..-0.05 on every spectral recipe); (b) the manual layer's auto
+// grid RETIRED — a manual voice stands dead center until placed; (c) the
+// PER-VOICE PAN: eight new parameters (ids 55..62, appended — DAW
+// automation compatible; kNumParams 55 -> 63), one [-1,+1] position per
+// voice, default 0 = dead center (bit-neutral), a center-anchored
+// L [bar] R row on the UI (double-click = dead center); in chord mode
+// the knob OFFSETS the recipe slot's position; (d) the honest RENAME
+// "Chord Pan" -> "Voice Spread" (title-only — the control is the width
+// scaler). Equal-power-x2 pan law unchanged; blob v7 -> v8 (v7 sessions
+// load unchanged). Core 16.12.0, plugin 1.10.0, R47 FUIDs; matrix: core
+// 173/173 Release + ASan/UBSan, wrapper 31/31, module 19/19, UI 15/15,
+// validator 47/47; zero per-sample cost added. Delivery:
+// PitchLab_R47_PerVoicePan_VST3.zip.
+const R47_REPORT =
+  "/home/z/my-project/octavox-work/r47/pkg/PITCHLAB_ROUND47_FINDINGS.md";
+const R47_REPORT_LOCAL = path.join(
+  process.cwd(),
+  "PITCHLAB_ROUND47_FINDINGS.md",
+);
+// R46 (previous round): THE STEREO LINK + THE EQUAL-POWER VOICE LAW — the
 // user's audit request + two bug reports. THE AUDIT: a measured 7-part
 // probe on the REAL core + the reference projects (signalsmith-stretch:
 // one shared energy decision summed over all channels; SoundTouch: one
@@ -658,7 +692,10 @@ const ROUND23_ALT =
   "/home/z/my-project/octavox-work/r23/docs/PITCHLAB_R23_DECISION_RECORD.md";
 const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 
-// R46: the stereo-link round build (the current delivery: Linux; the
+// R47: the per-voice-pan round build (the current delivery: Linux; the
+// Windows twin built by CI on the push).
+const R47_DEMO_ZIP = "PitchLab_R47_PerVoicePan_VST3.zip";
+// R46: the stereo-link round build (the previous delivery: Linux; the
 // Windows twin built by CI on the push).
 const R46_DEMO_ZIP = "PitchLab_R46_StereoLink_VST3.zip";
 // R45: the cold-start-gate round build (the previous delivery: Linux; the
@@ -717,6 +754,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r47Report = readFirstExisting([R47_REPORT, R47_REPORT_LOCAL]);
   const r46Report = readFirstExisting([R46_REPORT, R46_REPORT_LOCAL]);
   const r45Report = readFirstExisting([R45_REPORT, R45_REPORT_LOCAL]);
   const r44Report = readFirstExisting([R44_REPORT, R44_REPORT_LOCAL]);
@@ -751,13 +789,20 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r47Report)
+    parts.push(r47Report.trim()); // R47 first (current round) — keeps the page H1
   if (r46Report)
-    parts.push(r46Report.trim()); // R46 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r46Report
+          .replace(/^# /m, "## ") // demote the R46 H1 (the R47 keeps the page H1)
+          .trim(),
+    );
   if (r45Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
         r45Report
-          .replace(/^# /m, "## ") // demote the R45 H1 (the R46 keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R45 H1 (the R47 keeps the page H1)
           .trim(),
     );
   if (r44Report)
@@ -936,7 +981,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R46_DEMO_ZIP, R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R47_DEMO_ZIP, R46_DEMO_ZIP, R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

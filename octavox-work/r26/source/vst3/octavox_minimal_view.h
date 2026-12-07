@@ -153,8 +153,13 @@ public:
     /// VISIBLE in the editor: prev/next + the live name display; every
     /// panel below the header shifted down by 32 px -- the golden-frame
     /// re-pin of the round).
+    /// R47: the height grew 688 -> 712 for the per-voice PAN row in the
+    /// voice panel (the user's "Tudnánk pannolást adni minden egyes
+    /// hanghoz a UI-on?" -- one L [bar] R position control per voice;
+    /// the voice panel grew 116 -> 140 px, every panel below shifted
+    /// down by 24 px -- the golden-frame re-pin of the round).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 688;
+    static constexpr int kHeight = 712;
 
 private:
     struct Rect {

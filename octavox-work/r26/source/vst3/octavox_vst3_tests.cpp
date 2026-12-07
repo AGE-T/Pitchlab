@@ -1636,7 +1636,13 @@ static void caseStateFullSurface(CaseResult& c) {
     // gates read the tracker at BLOCK BOUNDARIES (a mid-run lock would make
     // the split legally diverge from the single block; the ACTIVE stage's
     // audio-path verification lives in the core suite + the module case).
-    double plainVals[55];
+    double plainVals[vw::kNumParams];
+    // R47: every slot initialized (the 63-wide array; the per-voice pan
+    // ids 55..62 carry non-default VALUES that are inert in THIS case's
+    // configuration -- the case runs MONO, and the pan layer is
+    // mono-ignored by construction).
+    for (uint32_t id = 0; id < static_cast<uint32_t>(vw::kNumParams); ++id)
+        plainVals[id] = 0.0;
     plainVals[ParamId::kBypass] = 0.0;
     plainVals[ParamId::kPitch] = -7.31;
     plainVals[ParamId::kVoices] = 6.0;
@@ -1676,6 +1682,10 @@ static void caseStateFullSurface(CaseResult& c) {
     plainVals[ParamId::kChordMotion] = 0.37;   // inert at chord Off
     plainVals[ParamId::kChordDrift] = 0.5;    // inert at chord Off
     plainVals[ParamId::kChordPan] = 0.8;      // inert in mono
+    // R47: the per-voice pan slots (ids 55..62 -- inert in mono; they must
+    // round-trip through the v8 blob's appended eight doubles).
+    for (int v = 0; v < 8; ++v)
+        plainVals[vw::voicePanId(v)] = (v % 2 == 0) ? -0.4 : 0.3;
 
     // ---- the hand-driven reference: canonical application order with the
     //      wrapper's conversion chain. ----
@@ -1787,6 +1797,12 @@ static void caseStateFullSurface(CaseResult& c) {
         addEvent(ch, ParamId::kChordPan, 0,
                  normalizedFromPlain(ParamId::kChordPan,
                                      plainVals[ParamId::kChordPan]));
+        // R47: the per-voice pan slots (inert in this MONO case; they ride
+        // the v8 blob's appended eight doubles).
+        for (int v = 0; v < 8; ++v)
+            addEvent(ch, vw::voicePanId(v), 0,
+                     normalizedFromPlain(vw::voicePanId(v),
+                                         plainVals[vw::voicePanId(v)]));
         addEvent(ch, ParamId::kSubEnable, 0,
                  normalizedFromPlain(ParamId::kSubEnable,
                                      plainVals[ParamId::kSubEnable]));
@@ -1859,7 +1875,7 @@ static void caseStateFullSurface(CaseResult& c) {
         }
         addValue(c, "restored_value_mismatches", valueMismatches);
         check(c, valueMismatches == 0,
-              "every one of the 49 parameter values must be restored exactly "
+              "every one of the 63 parameter values must be restored exactly "
               "(normalized roundtrip equality)");
 
         float* inP[1] = {in.data()};
@@ -2293,7 +2309,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 7, "blob version offset self-check failed (R43 v7)");
+        check(c, ver == 8, "blob version offset self-check failed (R47 v8)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2355,12 +2371,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (7 is now the CURRENT version; 6, 5, 4, 3, 2 and 1
-    // are the supported legacy versions -- an unsupported future version
-    // must be rejected)
+    // (c) wrong version (8 is now the CURRENT version (R47); 7, 6, 5, 4,
+    // 3, 2 and 1 are the supported legacy versions -- an unsupported
+    // future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 8;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 9;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3271,17 +3287,20 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     }
 
     // (e) the version string carries the round bump (1.5.0 -> 1.6.0 with
-    //     the R42 Chord Architecture law; the 'OVR1' v6 blob is round-INDEPENDENT
-    //     -- the v6/v5/v4/v3/v2 restore chain elsewhere in this suite already
+    //     the R42 Chord Architecture law; the 'OVR1' v8 blob is round-INDEPENDENT
+    //     -- the v7/v6/v5/v4/v3/v2 restore chain elsewhere in this suite already
     //     proves blobs never carried the class identity).
     //     R44: 1.7.0 (the Choir Voicing). R45: 1.8.0 (the Cold-Start Gate
     //     + the PRESET strip; 55-param surface unchanged, 16.10.0 core).
     //     R46: 1.9.0 (the Stereo Link + the Equal-Power Voice Law; 55-param
     //     surface unchanged, 16.11.0 core).
+    //     R47: 1.10.0 (the Per-Voice Pan + the Centered Stage; the surface
+    //     grows 55 -> 63 params -- ids 55..62 the per-voice stage positions,
+    //     the blob rolls v7 -> v8, 16.12.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.9.0") == 0,
-              "the plugin version must be 1.9.0 (the R46 Stereo Link "
-              "round; 55-param surface, 16.11.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.10.0") == 0,
+              "the plugin version must be 1.10.0 (the R47 Per-Voice Pan "
+              "round; 63-param surface, 16.12.0 core)");
     }
 }
 
@@ -3365,11 +3384,12 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         }
     }
 
-    // (b) the v7 blob roundtrip: all five chord slots save and restore.
+    // (b) the v8 blob roundtrip: all five chord slots + the R47 per-voice
+    // pan slots save and restore.
     {
         auto* p = makeProcessor(Setup{});
         // a non-default, ACTIVE chord surface (mode 3 + seed 777 + the
-        // dynamic layer on)
+        // dynamic layer on + two voices placed off-center)
         ParameterChanges ch;
         addEvent(ch, ParamId::kChordMode, 0,
                  normalizedFromPlain(ParamId::kChordMode, 3.0));
@@ -3381,6 +3401,10 @@ static void caseChordParamsAndBlob(CaseResult& c) {
                  normalizedFromPlain(ParamId::kChordDrift, 0.4));
         addEvent(ch, ParamId::kChordPan, 0,
                  normalizedFromPlain(ParamId::kChordPan, 0.75));
+        addEvent(ch, vw::voicePanId(0), 0,
+                 normalizedFromPlain(vw::voicePanId(0), -0.6));
+        addEvent(ch, vw::voicePanId(2), 0,
+                 normalizedFromPlain(vw::voicePanId(2), 0.45));
         float* dummy[1] = {nullptr};
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
@@ -3388,35 +3412,43 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         auto* p2 = makeProcessor(Setup{});
-        check(c, p2->setState(&ms) == kResultOk, "setState (v7) failed");
+        check(c, p2->setState(&ms) == kResultOk, "setState (v8) failed");
         check(c, vw::plainFromNormalized(ParamId::kChordMode,
                           p2->getParamNormalized(ParamId::kChordMode)) == 3.0,
-              "the chord mode did not survive the v7 blob");
+              "the chord mode did not survive the v8 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordSeed,
                           p2->getParamNormalized(ParamId::kChordSeed)) == 777.0,
-              "the chord seed did not survive the v7 blob");
+              "the chord seed did not survive the v8 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordMotion,
                           p2->getParamNormalized(ParamId::kChordMotion)) == 0.5,
-              "the motion did not survive the v7 blob");
+              "the motion did not survive the v8 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordDrift,
                           p2->getParamNormalized(ParamId::kChordDrift)) == 0.4,
-              "the drift did not survive the v7 blob");
+              "the drift did not survive the v8 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordPan,
                           p2->getParamNormalized(ParamId::kChordPan)) == 0.75,
-              "the pan did not survive the v7 blob");
-        // the blob size grew by exactly 24 bytes (3 doubles) over v6
+              "the pan did not survive the v8 blob");
+        check(c, std::abs(vw::plainFromNormalized(vw::voicePanId(0),
+                          p2->getParamNormalized(vw::voicePanId(0))) + 0.6) <= 1e-9,
+              "voice 1's pan did not survive the v8 blob");
+        check(c, std::abs(vw::plainFromNormalized(vw::voicePanId(2),
+                          p2->getParamNormalized(vw::voicePanId(2))) - 0.45) <= 1e-9,
+              "voice 3's pan did not survive the v8 blob");
+        // the blob size grew by exactly 64 bytes (8 doubles) over v7
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v7_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 568 + 24,
-              "the v7 blob must be the v6 size (568) + 24 bytes");
+        addValue(c, "v8_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64,
+              "the v8 blob must be the v7 size (592) + 64 bytes");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }
 
-    // (c) the v6 back-compat: a v6-sized blob (the v7 bytes with the
-    // version patched to 6 and the last three doubles removed) restores
-    // with the dynamic slots at their BIT-NEUTRAL defaults (0/0/0).
+    // (c) the v7 + v6 back-compat: a v7-sized blob (the v8 bytes with the
+    // version patched to 7 and the last EIGHT doubles removed) restores
+    // with the per-voice pan slots at their BIT-NEUTRAL defaults (dead
+    // center); a v6-sized blob (three more doubles removed) additionally
+    // restores the dynamic slots at 0/0/0.
     {
         auto* p = makeProcessor(Setup{});
         ParameterChanges ch;
@@ -3426,35 +3458,50 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
         p->getState(&ms);
-        // hand-craft the v6 view of the same surface
-        const int32_t v7Size = ms.getSize();
-        std::vector<char> v7(v7Size);
+        // hand-craft the v7 view of the same surface
+        const int32_t v8Size = ms.getSize();
+        std::vector<char> v8(v8Size);
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         int32_t read = 0;
-        ms.read(v7.data(), v7Size, &read);
-        check(c, read == (uint32_t)v7Size, "blob readback failed");
-        std::vector<char> v6(v7.begin(), v7.end() - 24);  // drop the 3 doubles
+        ms.read(v8.data(), v8Size, &read);
+        check(c, read == (uint32_t)v8Size, "blob readback failed");
+        std::vector<char> v7(v8.begin(), v8.end() - 64);  // drop the 8 pan doubles
         // patch the version field (bytes 4..7: the int32 after 'OVR1')
-        std::memcpy(v6.data() + 4, "\x06\x00\x00\x00", 4);
-        Steinberg::MemoryStream ms6(v6.data(), (Steinberg::TSize)v6.size());
+        std::memcpy(v7.data() + 4, "\x07\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms7(v7.data(), (Steinberg::TSize)v7.size());
         auto* p2 = makeProcessor(Setup{});
-        check(c, p2->setState(&ms6) == kResultOk,
-              "a hand-crafted v6 blob must still load (the append law)");
+        check(c, p2->setState(&ms7) == kResultOk,
+              "a hand-crafted v7 blob must still load (the append law)");
         check(c, vw::plainFromNormalized(ParamId::kChordMode,
                           p2->getParamNormalized(ParamId::kChordMode)) == 9.0,
+              "a v7 blob must restore the chord mode verbatim");
+        check(c, vw::plainFromNormalized(vw::voicePanId(0),
+                          p2->getParamNormalized(vw::voicePanId(0))) == 0.0,
+              "a v7 blob must restore voice 1's pan at the default 0 "
+              "(dead center)");
+        p2->terminate(); p2->release();
+        // the v6 view: three more doubles dropped (the dynamic layer)
+        std::vector<char> v6(v7.begin(), v7.end() - 24);
+        std::memcpy(v6.data() + 4, "\x06\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms6(v6.data(), (Steinberg::TSize)v6.size());
+        auto* p3 = makeProcessor(Setup{});
+        check(c, p3->setState(&ms6) == kResultOk,
+              "a hand-crafted v6 blob must still load (the append law)");
+        check(c, vw::plainFromNormalized(ParamId::kChordMode,
+                          p3->getParamNormalized(ParamId::kChordMode)) == 9.0,
               "a v6 blob must restore the chord mode verbatim");
         check(c, vw::plainFromNormalized(ParamId::kChordMotion,
-                          p2->getParamNormalized(ParamId::kChordMotion)) == 0.0,
+                          p3->getParamNormalized(ParamId::kChordMotion)) == 0.0,
               "a v6 blob must restore the motion at the default 0 (inert)");
         check(c, vw::plainFromNormalized(ParamId::kChordDrift,
-                          p2->getParamNormalized(ParamId::kChordDrift)) == 0.0,
+                          p3->getParamNormalized(ParamId::kChordDrift)) == 0.0,
               "a v6 blob must restore the drift at the default 0 (inert)");
         check(c, vw::plainFromNormalized(ParamId::kChordPan,
-                          p2->getParamNormalized(ParamId::kChordPan)) == 0.0,
+                          p3->getParamNormalized(ParamId::kChordPan)) == 0.0,
               "a v6 blob must restore the pan at the default 0 (inert)");
         p->terminate(); p->release();
-        p2->terminate(); p2->release();
+        p3->terminate(); p3->release();
     }
 }
 
@@ -3898,18 +3945,75 @@ static void caseChordPanStereo(CaseResult& c) {
         check(c, std::abs(rmsL - rmsR) < 0.25 * (rmsL + rmsR),
               "the panned field must keep its balance (the mirror law)");
     }
-    // (c) the MANUAL layer pans too: 2 voices + full spread.
+    // (c) the MANUAL layer pans through the PER-VOICE positions (R47): the
+    // R43/R44 auto even-slot grid (voice 0 hard left over the full 8-slot
+    // grid regardless of the active count -- the measured "1 voice = hard
+    // left, even a single voice" bug) is RETIRED: at the default pans
+    // (all 0 = dead center) a full-spread surface must render L == R BIT
+    // FOR BIT -- the fix gate -- while placed voices (V1 left, V2 right)
+    // open the field.
     {
-        ParameterChanges ch;
-        addEvent(ch, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 2.0));
-        addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
-        const auto s = stereoRun(&ch);
-        long diffs = 0;
-        for (int i = 0; i < N; ++i)
-            if (s.first[i] != s.second[i]) ++diffs;
-        addValue(c, "manual_pan_LR_diffs", (double)diffs);
-        check(c, diffs > N / 100,
-              "the manual layer must pan too (the voice-layer law)");
+        // (c1) THE FIX GATE: 1 voice + full spread + default pans ->
+        // bit-exact dual mono (a single voice stands DEAD CENTER).
+        {
+            ParameterChanges ch;
+            addEvent(ch, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 1.0));
+            addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
+            const auto s = stereoRun(&ch);
+            long diffs = 0;
+            for (int i = 0; i < N; ++i)
+                if (s.first[i] != s.second[i]) ++diffs;
+            addValue(c, "manual_singlevoice_center_diffs", (double)diffs);
+            check(c, diffs == 0,
+                  "a single manual voice at full spread must stand dead "
+                  "center (the R47 fix: the auto even-slot grid is "
+                  "retired)");
+        }
+        // (c2) placed voices open the field: V1 hard-ish left, V2 right.
+        {
+            ParameterChanges ch;
+            addEvent(ch, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 2.0));
+            addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 1.0));
+            addEvent(ch, vw::voicePanId(0), 0,
+                     normalizedFromPlain(vw::voicePanId(0), -0.8));
+            addEvent(ch, vw::voicePanId(1), 0,
+                     normalizedFromPlain(vw::voicePanId(1), 0.8));
+            const auto s = stereoRun(&ch);
+            long diffs = 0;
+            double rmsL = 0.0, rmsR = 0.0;
+            for (int i = 0; i < N; ++i) {
+                if (s.first[i] != s.second[i]) ++diffs;
+                rmsL += (double)s.first[i] * s.first[i];
+                rmsR += (double)s.second[i] * s.second[i];
+            }
+            rmsL = std::sqrt(rmsL / N);
+            rmsR = std::sqrt(rmsR / N);
+            addValue(c, "manual_pan_LR_diffs", (double)diffs);
+            addValue(c, "manual_pan_LR_db",
+                     20.0 * std::log10((rmsL + 1e-12) / (rmsR + 1e-12)));
+            check(c, diffs > N / 100,
+                  "placed manual voices must pan (the per-voice law)");
+            check(c, std::abs(rmsL - rmsR) < 0.25 * (rmsL + rmsR),
+                  "the mirrored placement must keep its balance");
+        }
+        // (c3) the spread scaler: the same placement at spread 0 collapses
+        // to center (L == R bit for bit).
+        {
+            ParameterChanges ch;
+            addEvent(ch, ParamId::kVoices, 0, normalizedFromPlain(ParamId::kVoices, 2.0));
+            addEvent(ch, ParamId::kChordPan, 0, normalizedFromPlain(ParamId::kChordPan, 0.0));
+            addEvent(ch, vw::voicePanId(0), 0,
+                     normalizedFromPlain(vw::voicePanId(0), -0.8));
+            addEvent(ch, vw::voicePanId(1), 0,
+                     normalizedFromPlain(vw::voicePanId(1), 0.8));
+            const auto s = stereoRun(&ch);
+            long diffs = 0;
+            for (int i = 0; i < N; ++i)
+                if (s.first[i] != s.second[i]) ++diffs;
+            addValue(c, "manual_pan_spread0_diffs", (double)diffs);
+            check(c, diffs == 0,
+                  "spread 0 must collapse every placed voice to center");
+        }
     }
     // (d) mono ignores the pan: bit-identical to pan 0.
     {

@@ -69,10 +69,11 @@ constexpr int kEngineVoiceCapacity = 16;
 /// + 10 (R35: the Low End section) + 1 (R38: the Low End solo/audition
 /// mode) + 2 (R42: the Chord Architecture -- Chord Mode + Chord Seed)
 /// + 3 (R43: the Chord Architecture's dynamic layer -- Chord Motion +
-/// Chord Drift + Chord Pan).
-constexpr int kNumParams = 55;
+/// Chord Drift + Chord Pan) + 8 (R47: the per-voice pan -- one L/R
+/// position parameter per manual voice).
+constexpr int kNumParams = 63;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (54 here), so 64 can never bind (documented).
+/// per parameter id (62 here), so 64 can never bind (documented).
 constexpr int kMaxQueues = 64;
 
 //--------------------------------------------------------------------------
@@ -178,21 +179,48 @@ enum ParamId : uint32_t {
     /// chord mode; bit-exact deterministic everywhere.
     kChordDrift = 53,
     /// The per-voice pan spread: [0,1] continuous, default 0 = every
-    /// voice dead center at UNITY gain (bit-neutral). > 0: the voices
-    /// sit evenly across the stereo field (voice 1 full left, the last
-    /// voice full right; the 16-slot chord grid or the 8-slot manual
-    /// grid) on the equal-power-x2 law -- gainL^2 + gainR^2 = 2 (a
-    /// panned voice keeps its energy; the center carries unity gain, a
-    /// hard-panned side carries sqrt(2) vs 0). Works in BOTH layers
-    /// (chord AND manual) -- the pan is a voice-layer law; mono
-    /// configurations ignore it (one channel = no field).
-    kChordPan = 54
+    /// voice dead center at UNITY gain (bit-neutral). > 0: the voices'
+    /// stage positions open up around the center on the equal-power-x2
+    /// law -- gainL^2 + gainR^2 = 2 (a panned voice keeps its energy; the
+    /// center carries unity gain, a hard-panned side carries sqrt(2) vs
+    /// 0). RENAMED "Voice Spread" at R47 (title-only: ids, domains and
+    /// the state layout are UNCHANGED -- hosts persist ids, not titles):
+    /// the control is the stage WIDTH scaler, not a left/right balance.
+    /// WHAT IT SCALES (R47): in a CHORD mode, the recipe's own stage
+    /// picture (the choir's standing picture; the spectral family's
+    /// R47 CENTERED-FAN grid -- the fundamental dead center, the partials
+    /// in symmetric pairs) plus each voice's PAN knob offset; in manual
+    /// mode, each voice's PAN knob position. Works in BOTH layers --
+    /// the pan is a voice-layer law; mono configurations ignore it (one
+    /// channel = no field).
+    kChordPan = 54,
+
+    // -- R47 (the Per-Voice Pan; ids 55..62, ALL APPENDED: every pre-R47
+    // -- id (0..54) and every domain is unchanged -- DAW automation
+    // -- compatibility). One L/R stage-position parameter per MANUAL
+    // -- voice (v = 0..7): [-1,+1] continuous, -1 = hard left, 0 = dead
+    // -- center (the DEFAULT -- bit-neutral: panGainsPos(0, s) is exactly
+    // -- {1.0, 1.0} at every spread), +1 = hard right. APPLICATION LAW:
+    // --   * MANUAL mode: the voice stands at its own position, scaled by
+    // --     the Voice Spread (panGainsPos(voicePan, spread)) -- the user
+    // --     draws the stage, Spread sets its width. The R43/R44 auto
+    // --     even-slot grid (voice 0 hard left over the full 8-slot grid
+    // --     regardless of the active count -- the measured "1 voice =
+    // --     hard left" bug) is RETIRED from the manual layer: a single
+    // --     voice now stands DEAD CENTER until the user places it.
+    // --   * CHORD mode: the knob OFFSETS the recipe's stage position of
+    // --     slot v (clamped into [-1,+1]), scaled by Spread with the
+    // --     recipe -- nudge any of the first 8 recipe voices without
+    // --     leaving the preset.
+    kVoicePanBase = 55
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
 constexpr uint32_t voiceGainId(int v) { return kVoiceGainBase + 4 * v; }
 constexpr uint32_t voiceMuteId(int v) { return kVoiceMuteBase + 4 * v; }
 constexpr uint32_t voiceDelayId(int v) { return kVoiceDelayBase + 4 * v; }
+/// R47: the per-voice stage position parameter (ids 55..62).
+constexpr uint32_t voicePanId(int v) { return kVoicePanBase + v; }
 
 /// Unit ids (units registered by the processor; root unit is 0).
 enum UnitIds : Steinberg::Vst::UnitID {
@@ -299,11 +327,14 @@ struct Surface {
     double feedback; ///< [0,0.9]
     double wetDry;   ///< [0,1]
 
-    // per voice (param ids 6+4v .. 9+4v)
+    // per voice (param ids 6+4v .. 9+4v; the pan params live in their own
+    // appended block, ids 55..62 -- R47)
     double offset[kMaxVoices]; ///< semitones
     double gain[kMaxVoices];   ///< linear amplitude
     double mute[kMaxVoices];   ///< 0/1
     double baseMs[kMaxVoices]; ///< milliseconds
+    double pan[kMaxVoices];    ///< R47: the stage position [-1,+1]
+                                ///< (0 = dead center, the default)
 
     // R34 (param id 38)
     double stereoWidth;        ///< [0,1], default 1.0 (bit-neutral)

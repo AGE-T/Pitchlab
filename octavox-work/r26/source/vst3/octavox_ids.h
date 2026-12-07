@@ -77,21 +77,23 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.9.0";  // R46: the Stereo Link
-// Architecture II (the dynamic layer) -- the Shepard glide (the 4-octave
-// window + the tent envelope, riding the motor's ratio glide), the seeded
-// per-voice drift (the splitmix64 triangle LFO from the CHORD SEED), and
-// the per-voice equal-power pan law (the pinned 129-entry tables, carried
-// by the new setVoiceGainChannel core API); the DSP core bumps 16.7.0 ->
-// 16.8.0 (the dynamics module + the per-channel voice-gain carrier; the
-// default configuration is BIT-UNCHANGED).
-// Two appended parameters (ids 50/51: Chord Mode + Chord Seed; default
-// mode 0 = Off = the chord layer is INERT, bit-neutral). The state blob
-// rolls v5 -> v6 (the two appended plain doubles; every older blob
-// restores with the chord slots at their bit-neutral defaults). State
-// blobs remain compatible across every round ('OVR1' v6 restores with the
-// build's compile-time detector/interpolation selections, which stay
-// authoritative -- the blob is round-INDEPENDENT).
+constexpr const char* kPluginVersion = "1.10.0";  // R47: the Per-Voice Pan
+// + the Centered Stage -- eight per-voice stage-position parameters (ids
+// 55..62, default 0 = dead center = bit-neutral; the manual layer's own
+// stage, the chord layer's per-slot nudge), the spectral family's
+// CENTERED-FAN recipe grid (the fundamental dead center, the partials in
+// symmetric pairs -- the measured fix for the fundamental-hard-left lean
+// behind the user's "HARMONIC SERIES + PAN 1: the sound comes from the
+// left" report), the R43 auto even-slot grid retired from the manual
+// layer (a single voice stands DEAD CENTER until placed), and the spread
+// control retitled Voice Spread (title-only). The state blob rolls
+// v7 -> v8 (the eight appended pan doubles; every older blob restores
+// with the pan slots at their bit-neutral defaults). The DSP core bumps
+// 16.11.0 -> 16.12.0 (the chord module's spectral stage grid; the pan
+// tables and every other law are UNCHANGED).
+// State blobs remain compatible across every round ('OVR1' v8 restores
+// with the build's compile-time detector/interpolation selections, which
+// stay authoritative -- the blob is round-INDEPENDENT).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap

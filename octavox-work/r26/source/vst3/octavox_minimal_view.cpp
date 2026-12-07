@@ -96,23 +96,30 @@ constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
 constexpr int kLeXoverX = 580;                       // crossover field
 constexpr int kLeSoloX = 652;                        // R38: solo cycler
 constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
-// Voice panel: frame(16,424,752,116) -- R43: shifted down by 32 px for
-// the CHORD panel's second row; R45: +32 px more for the PRESET strip.
-constexpr int kVoicePanelY = 424, kVoicePanelH = 116;
+// Voice panel: frame(16,424,752,140) -- R43: shifted down by 32 px for
+// the CHORD panel's second row; R45: +32 px more for the PRESET strip;
+// R47: the panel grew 116 -> 140 px for the per-voice PAN row (the
+// center-anchored L [bar] R position control -- the user's "Tudnánk
+// pannolást adni minden egyes hanghoz a UI-on?"; the delay/mute rows
+// shifted down by 24/26 px, every panel below by 24 px).
+constexpr int kVoicePanelY = 424, kVoicePanelH = 140;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
 constexpr int kVoHdrY = 430;
 constexpr int kVoOffY = 448;   // transpose value field (h 13)
 constexpr int kVoGainY = 470;  // gain bar (h 10)
-constexpr int kVoDelayY = 486; // delay value field (h 13)
-constexpr int kVoMuteY = 508;  // mute button (h 14)
+constexpr int kVoPanY = 490;   // R47: the per-voice pan bar (h 10)
+constexpr int kVoDelayY = 512; // delay value field (h 13)
+constexpr int kVoMuteY = 534;  // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,548,752,112) -- R43: +32 px; R45: +32 px more.
-constexpr int kTelPanelY = 548, kTelPanelH = 112;
-constexpr int kTelTitleY = 554, kTelRuleY = 568;
-constexpr int kTelHzY = 578, kTelCentsY = 594, kTelConfY = 610,
-              kTelRatioY = 624;
-// Footer: rule at 668 + one faint line (R43: +32 px; R45: +32 px more).
-constexpr int kFtrRuleY = 668, kFtrTextY = 674;
+// Telemetry panel: frame(16,572,752,112) -- R43: +32 px; R45: +32 px more;
+// R47: +24 px for the voice panel's PAN row.
+constexpr int kTelPanelY = 572, kTelPanelH = 112;
+constexpr int kTelTitleY = 578, kTelRuleY = 592;
+constexpr int kTelHzY = 602, kTelCentsY = 618, kTelConfY = 634,
+              kTelRatioY = 648;
+// Footer: rule at 692 + one faint line (R43: +32 px; R45: +32 px more;
+// R47: +24 px for the voice panel's PAN row).
+constexpr int kFtrRuleY = 692, kFtrTextY = 698;
 
 // CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
 // layer): frame(16,288,752,128) -- sits between the Low End panel and
@@ -190,6 +197,25 @@ void drawBar(UiRenderer& r, const R& t, double frac, bool dimmed) {
         if (fw > t.w - 2) fw = t.w - 2;
         if (fw > 0) r.rect(t.x + 1, t.y + 1, fw, t.h - 2, fill);
     }
+}
+
+/// R47: the per-voice PAN bar -- a CENTER-ANCHORED slider. The fill grows
+/// from the CENTER notch toward the thumb position (norm 0.5 = plain 0 =
+/// dead center: nothing but the notch; norm < 0.5 fills LEFT of the
+/// notch = the left side of the stage; norm > 0.5 fills RIGHT). The L/R
+/// letters flanking the bar are drawn by the caller (the column render).
+void drawPanBar(UiRenderer& r, const R& t, double norm, bool dimmed) {
+    const uint32_t groove = dimmed ? UiRenderer::kColBg : UiRenderer::kColTrack;
+    const uint32_t fill =
+        dimmed ? UiRenderer::kColFaint : UiRenderer::kColAccentDim;
+    r.rect(t.x, t.y, t.w, t.h, groove);
+    r.frame(t.x, t.y, t.w, t.h, UiRenderer::kColLine);
+    const int mid = t.x + t.w / 2;
+    int w = static_cast<int>(std::fabs(norm - 0.5) * 2.0 * (t.w - 2) + 0.5);
+    if (w > t.w / 2 - 1) w = t.w / 2 - 1;
+    if (w > 0)
+        r.rect((norm < 0.5) ? (mid - w) : mid, t.y + 1, w, t.h - 2, fill);
+    r.vline(mid, t.y + 1, t.h - 2, UiRenderer::kColFaint);  // dead center
 }
 
 }  // namespace
@@ -336,6 +362,11 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
         if (contains(R{c + 4, kVoGainY - 6, kColW - 8, kSliderH + 12}, x, y))
             return set(Ctl::SliderAbs, voiceGainId(v),
                        R{c + 8, kVoGainY, kColW - 16, kSliderH});
+        // R47: the per-voice pan bar (the same absolute-slider pattern as
+        // the gain bar; a wider hit zone that covers the L/R letters).
+        if (contains(R{c - 2, kVoPanY - 6, kColW + 4, kSliderH + 12}, x, y))
+            return set(Ctl::SliderAbs, voicePanId(v),
+                       R{c + 8, kVoPanY, kColW - 16, kSliderH});
         if (contains(R{c - 2, kVoOffY - 4, kColW + 4, 21}, x, y))
             return set(Ctl::ValueRel, voiceOffsetId(v),
                        R{c, kVoOffY, kColW, 13});
@@ -919,20 +950,24 @@ void MinimalUiModel::render(UiRenderer& r) const {
         r.textCenter(kChDriftX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
                      (dynLive && plain_[kChordDrift] > 0.0) ? C::kColAccent
                                                           : C::kColDim);
-        r.text(kChPanX, kChRow2LabelY, "PAN", C::kColDim);
+        r.text(kChPanX, kChRow2LabelY, "SPREAD", C::kColDim);
         r.frame(kChPanX, kChRow2FieldY, kChDynFieldW, kLeFieldH, C::kColLine);
         std::snprintf(buf, sizeof(buf), "%.2f", plain_[kChordPan]);
         r.textCenter(kChPanX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
                      plain_[kChordPan] > 0.0 ? C::kColAccent : C::kColDim);
-        // The state line (row 3): the precedence law, made visible.
+        // The state line (row 3): the precedence law, made visible. R47:
+        // the PAN field is retitled SPREAD (it is the stage WIDTH scaler,
+        // not a left/right balance) and the per-voice Pan row in the
+        // voice panel places each voice (manual: its own position;
+        // chord: an offset on the recipe slot).
         r.text(kChModeX, kChStateY,
                chordOn
-                   ? "chord layer owns the voice layer -- Pitch transposes "
-                     "the whole chord; Motion / Drift ride the recipe, Pan "
-                     "spreads the voices; Feedback / Mix / Width / Low End stay live"
-                   : "OFF -- manual voice layer governs (Voices, Transpose, "
-                     "Gain, Mute, Delay, Harmony Map); Pan still spreads the "
-                     "manual voices",
+                   ? "chord owns the voice layer -- Pitch transposes; "
+                     "Motion/Drift ride the recipe, Spread opens the "
+                     "stage, the Pan knobs nudge voices V1-V8"
+                   : "OFF -- manual voices govern (Transpose, Gain, Pan, "
+                     "Mute, Delay, Map); Spread scales the Pan knobs' "
+                     "stage",
                C::kColFaint);
     }
 
@@ -956,6 +991,13 @@ void MinimalUiModel::render(UiRenderer& r) const {
         drawSlider(r, R{c + 8, kVoGainY, kColW - 16, kSliderH},
                    normalizedFromPlain(voiceGainId(v), plain_[voiceGainId(v)]),
                    true, !active);
+        // R47: the PAN bar (center-anchored; the L/R letters flank it).
+        // Double-click = the default 0 = dead center (the SliderAbs law).
+        drawPanBar(r, R{c + 8, kVoPanY, kColW - 16, kSliderH},
+                   normalizedFromPlain(voicePanId(v), plain_[voicePanId(v)]),
+                   !active);
+        r.text(c, kVoPanY + 2, "L", vDim);
+        r.text(c + kColW - 5, kVoPanY + 2, "R", vDim);
         // Delay field.
         std::snprintf(buf, sizeof(buf), "%.1fms", plain_[voiceDelayId(v)]);
         r.textCenter(c + kColW / 2, kVoDelayY + 3, buf, vDim);
@@ -1028,7 +1070,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R46 - FIXED 784x688", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R47 - FIXED 784x712", C::kColFaint);
 }
 
 //==========================================================================

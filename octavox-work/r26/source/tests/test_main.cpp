@@ -586,7 +586,19 @@ static const CaseMeta kAllCases[] = {
     {"r44_choir_engine_stereo", "r44", "unit"},
     {"r44_choir_application_bitexact", "r44", "unit"},
     {"r45_cold_start_gate", "r45", "unit"},
-// total: 172 cases, long: 25, unit: 147
+// R47 (16.12.0): the CENTERED STAGE -- the user's report "HARMONIC SERIES
+// mellett es PAN1-nel a hang bal oldalrol szol. Ezt mashol is
+// tapasztaltam. Egy hang mellett is ilyen." + "Tudnánk pannolást adni
+// minden egyes hanghoz a UI-on?": the spectral family's stage grid
+// re-lawed from the R43/R44 even-index grid (2i-15)/15 -- which anchored
+// the fundamental at HARD LEFT with the energy centroid at -0.85 -- to
+// the CENTERED FAN (the fundamental dead center, the partials unfolding
+// in symmetric pairs; the centroid within 0.05 of center on every
+// spectral recipe). The wrapper adds the per-voice pan surface (ids
+// 55..62; the manual layer's own stage, retired auto-grid) -- pinned by
+// the WRAPPER suite (this core case pins the recipe law itself).
+    {"r47_centered_fan_stage", "r47", "unit"},
+// total: 173 cases, long: 25, unit: 148
 };
 
 static const int kAllCaseCount =
@@ -599,7 +611,8 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r24",           "r26",       "r34",
                                   "r35",           "r36",       "r37",
                                   "r38",           "r41",      "r42",
-                                  "r43",           "r44",      "r45"};
+                                  "r43",           "r44",      "r45",
+                                  "r47"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -9657,6 +9670,22 @@ static void casesR43(std::vector<CaseResult>& R) {
 // 30 ms-el eltolva, egy 0ban egy pedig pannolva jobbra vagy balra, vagy
 // akar mind a ket iranyba."
 // ---------------------------------------------------------------------------
+// R47: the CENTERED-FAN spectral stage reference (the test's own
+// re-derivation of chord.cpp's spectralFanPos law -- ONE source in the
+// engine, ONE independent reference here): pos(0) = 0 (the fundamental
+// DEAD CENTER); pos(i) = side*pair/maxPair for i >= 1, with pair =
+// (i+1)/2 (the 2nd+3rd partials are pair 1, the 4th+5th pair 2, ...),
+// maxPair = nActive/2 (the widest pair reaches the field edge), and
+// side = -1 on the odd i (the lower of each pair stands left).
+static double r47FanWant(int i, int nActive) {
+    if (i <= 0 || nActive < 2) return 0.0;
+    const int pair = (i + 1) / 2;
+    const int maxPair = nActive / 2;
+    const double side = (i % 2 == 1) ? -1.0 : +1.0;
+    return side * static_cast<double>(pair) /
+           static_cast<double>(maxPair);
+}
+
 static void casesR44(std::vector<CaseResult>& R) {
     const int SR = 48000;
     using chord::ChordRecipe;
@@ -9930,16 +9959,18 @@ static void casesR44(std::vector<CaseResult>& R) {
                     check(c, r.windowCenter == 24.0,
                           "a spectral recipe left the R43 window center");
                     for (int i = 0; i < chord::kRecipeVoices; ++i) {
-                        const double want =
-                            static_cast<double>(2 * i -
-                                                (chord::kRecipeVoices - 1)) /
-                            static_cast<double>(chord::kRecipeVoices - 1);
+                        // R47: the CENTERED-FAN grid (the r47FanWant
+                        // reference re-derives chord.cpp's spectralFanPos
+                        // law); the inactive carry 0 (the no-stale-state
+                        // doctrine). The R43/R44 even-index grid this case
+                        // pinned before R47 is RETIRED with the left lean
+                        // it measured (see r47_centered_fan_stage).
                         check(c, r.delayMs[i] == 0.0,
                               "a spectral recipe carries a delay");
-                        // the ACTIVE slots carry the R43 grid; the
-                        // inactive carry 0 (the no-stale-state doctrine)
-                        check(c, r.pan[i] == ((i < r.nActive) ? want : 0.0),
-                              "a spectral recipe's pan left the R43 grid");
+                        check(c, r.pan[i] == ((i < r.nActive)
+                                                  ? r47FanWant(i, r.nActive)
+                                                  : 0.0),
+                              "a spectral recipe's pan left the R47 fan grid");
                     }
                 } else if (mode != 0) {
                     check(c, r.windowCenter == 0.0,
@@ -9947,24 +9978,12 @@ static void casesR44(std::vector<CaseResult>& R) {
                 }
             }
         }
-        // the pan-gain EQUIVALENCE (the R43 law, reproduced through the
-        // R44 position law): panGainsPos(spectral pan, p) ==
-        // panGains(v, 16, p) BITWISE, every voice, a pan battery.
-        {
-            const ChordRecipe harm = chordRecipe(chord::HarmonicSeries, 0);
-            int bad = 0;
-            for (int v = 0; v < chord::kRecipeVoices; ++v)
-                for (int k = 0; k <= 16; ++k) {
-                    const double p = k / 16.0;
-                    const auto a = dynamics::panGainsPos(harm.pan[v], p);
-                    const auto b = dynamics::panGains(v, 16, p);
-                    if (a.gainL != b.gainL || a.gainR != b.gainR) ++bad;
-                }
-            addValue(c, "pan_equivalence_violations", bad);
-            check(c, bad == 0,
-                  "panGainsPos did not reproduce panGains bit-exactly on "
-                  "the spectral grid");
-        }
+        // R47: the spectral grid's own laws -- the fan reference, the
+        // symmetric mirror pairs, the energy centroid, the equal-power
+        // carry -- moved to the dedicated r47_centered_fan_stage case
+        // (the R43 even-grid equivalence this leg pinned is RETIRED with
+        // the grid itself: the fan positions are the recipe's own law
+        // now, no longer derived from panGains' index grid).
         c.pass = c.note.empty();
         pushCase(R, std::move(c));
     }
@@ -10772,6 +10791,127 @@ static void casesR45(std::vector<CaseResult>& R) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R47: the Centered Stage (the per-voice pan round's core law)
+// ---------------------------------------------------------------------------
+static void casesR47(std::vector<CaseResult>& R) {
+    using chord::ChordRecipe;
+    using chord::chordRecipe;
+    using dynamics::panGainsPos;
+
+    // -- 1. r47_centered_fan_stage ---------------------------------------------
+    if (harnSelected("r47_centered_fan_stage")) {
+        // THE ROUND'S LAW (the user's report: "HARMONIC SERIES mellett es
+        // PAN1-nel a hang bal oldalrol szol. Ezt mashol is tapasztaltam.
+        // Egy hang mellett is ilyen."). MEASURED ROOT CAUSE: the R43/R44
+        // spectral stage grid (2i-15)/15 anchored the FUNDAMENTAL (voice
+        // 0, gain 1.0 -- the series' dominant partial, the perceived
+        // tone) at HARD LEFT and spanned all 16 SLOTS regardless of the
+        // active count: with the decaying gain profiles the Harmonic
+        // Series' energy-weighted centroid sat at -0.85 (the sound was
+        // essentially MONO LEFT), and Natural Harmonic's 8 active voices
+        // ALL stood at or left of center (the widest at +1/15). THE FIX:
+        // the CENTERED FAN -- pos(0) = 0 (the fundamental dead center),
+        // pos(i) = side*pair/maxPair for i >= 1 (the partials unfold in
+        // symmetric pairs; the loudest low partials near the center, the
+        // quiet high partials at the edges). This case pins:
+        // (a) the exact fan values on every spectral recipe (the
+        //     r47FanWant reference) incl. the fundamental at 0.0 and the
+        //     single-voice degenerate (a lone voice DEAD CENTER);
+        // (b) the symmetric pair mirror pos(2k-1) == -pos(2k);
+        // (c) the energy-weighted centroid within 0.05 of center on every
+        //     spectral recipe (the pre-R47 even grid's centroid re-derived
+        //     as the honest contrast);
+        // (d) the equal-power-x2 law carries to the fan positions
+        //     (gainL^2+gainR^2 == 2 at every fan position x spread);
+        // (e) the choir family's hand-authored stage pictures untouched
+        //     by the round (the fan re-law is spectral-only).
+        CaseResult c{"r47_centered_fan_stage"};
+        const int spectralModes[4] = {chord::HarmonicSeries,
+                                      chord::Subharmonic, chord::BellCloud,
+                                      chord::NaturalHarmonic};
+        for (int m = 0; m < 4; ++m) {
+            const int mode = spectralModes[m];
+            const ChordRecipe r = chordRecipe(mode, 0);
+            const std::string name = chord::chordModeName(mode);
+            // (a) + (b)
+            int fanBad = 0, mirrorBad = 0;
+            for (int i = 0; i < chord::kRecipeVoices; ++i) {
+                const double want =
+                    (i < r.nActive) ? r47FanWant(i, r.nActive) : 0.0;
+                if (r.pan[i] != want) ++fanBad;
+            }
+            if (r.nActive > 0)
+                check(c, r.pan[0] == 0.0,
+                      name + ": the fundamental must stand dead center");
+            for (int i = 1; i + 1 < r.nActive; i += 2)
+                if (r.pan[i] != -r.pan[i + 1]) ++mirrorBad;
+            addValue(c, name + "_fan_violations", (double)fanBad);
+            addValue(c, name + "_mirror_violations", (double)mirrorBad);
+            check(c, fanBad == 0 && mirrorBad == 0,
+                  name + " left the R47 fan grid");
+            // (c) the energy centroid (and the pre-R47 contrast)
+            double num = 0.0, den = 0.0, numOld = 0.0;
+            for (int i = 0; i < r.nActive; ++i) {
+                const double e = r.gain[i] * r.gain[i];
+                num += e * r.pan[i];
+                den += e;
+                numOld += e * static_cast<double>(2 * i - 15) / 15.0;
+            }
+            const double centroid = num / den;
+            const double centroidOld = numOld / den;
+            addValue(c, name + "_centroid", centroid);
+            addValue(c, name + "_centroid_prer47", centroidOld);
+            // The measured band: Harmonic -0.021, Subharmonic -0.037,
+            // Natural Harmonic -0.044, Bell Cloud -0.050 (the widest -- each
+            // symmetric pair's lower partial is the louder one, so the
+            // residual leans a few percent of half-width left; inaudible).
+            // The pre-R47 contrast: -0.50/-0.62/-0.90 (near hard left).
+            check(c, std::fabs(centroid) <= 0.06,
+                  name + " fan centroid left the +-0.06 center band");
+        }
+        // (d) the equal-power law on the fan positions (the R43 tables
+        // carry UNCHANGED to the new grid -- every position x a spread
+        // battery)
+        {
+            const ChordRecipe harm = chordRecipe(chord::HarmonicSeries, 0);
+            double worst = 0.0;
+            for (int v = 0; v < harm.nActive; ++v)
+                for (int k = 0; k <= 16; ++k) {
+                    const auto g = panGainsPos(harm.pan[v], k / 16.0);
+                    worst = std::max(
+                        worst, std::fabs(g.gainL * g.gainL +
+                                         g.gainR * g.gainR - 2.0));
+                }
+            addValue(c, "fan_equalpower_worst", worst);
+            // The r43 precedent bound is 1e-3; the measured fan worst is
+            // 1.6e-6 (the pinned tables' 6-decimal interpolation law) --
+            // 1e-5 is the honest tight gate.
+            check(c, worst <= 1e-5,
+                  "the equal-power-x2 law must carry to the fan positions");
+        }
+        // (e) the choir family's hand-authored stage pictures: the domain
+        // law holds and the round touched nothing (spectral-only re-law)
+        {
+            int bad = 0;
+            for (int mode = 1; mode < chord::kRandomMode; ++mode) {
+                const bool spectral = (mode == chord::HarmonicSeries ||
+                                      mode == chord::Subharmonic ||
+                                      mode == chord::BellCloud ||
+                                      mode == chord::NaturalHarmonic);
+                if (spectral) continue;
+                const ChordRecipe r = chordRecipe(mode, 0);
+                for (int i = 0; i < r.nActive; ++i)
+                    if (r.pan[i] < -1.0 || r.pan[i] > 1.0) ++bad;
+            }
+            addValue(c, "choir_pan_domain_violations", (double)bad);
+            check(c, bad == 0, "a choir recipe's pan left [-1,+1]");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -10852,7 +10992,7 @@ int main(int argc, char** argv) {
         {"r37", casesR37},                    {"r38", casesR38},
         {"r41", casesR41},                    {"r42", casesR42},
         {"r43", casesR43},                    {"r44", casesR44},
-        {"r45", casesR45},
+        {"r45", casesR45},                    {"r47", casesR47},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

@@ -53,8 +53,8 @@
 // DETERMINISM LAW: same (mode, seed) -> bitwise-identical ChordRecipe. No
 // floating-point control flow anywhere in this module; the only non-integer
 // values are the precomputed semitone/gain/delay/pan CONSTANTS of the fixed
-// presets (and the one spectral pan-grid division, an exact IEEE operation
-// re-derived identically at every call).
+// presets (and the spectral fan's pair/maxPair division, an exact IEEE
+// operation re-derived identically at every call).
 //
 // NOT a host-surface module: this header defines no parameter ids; the R42
 // wrapper surface (ids 50/51) maps onto these entry points. R44 adds NO
@@ -140,10 +140,17 @@ struct ChordRecipe {
     double pan[kRecipeVoices] = {0};    ///< R44: the stage position in
                                         ///< [-1, +1] (negative = the left
                                         ///< side of the stage); the host's
-                                        ///< Chord Pan parameter scales the
-                                        ///< SPREAD around the center (0 =
-                                        ///< everyone dead center, the
-                                        ///< bit-neutral R43 law)
+                                        ///< Voice Spread parameter scales
+                                        ///< the whole stage around the
+                                        ///< center (0 = everyone dead
+                                        ///< center, the bit-neutral R43
+                                        ///< law). R47: the spectral family
+                                        ///< carries the CENTERED-FAN grid
+                                        ///< (the fundamental dead center,
+                                        ///< the partials in symmetric
+                                        ///< pairs -- the measured fix for
+                                        ///< the fundamental-hard-left lean
+                                        ///< of the R43/R44 even grid)
     double windowCenter = 24.0;         ///< R44: the Shepard window's center
                                         ///< for this recipe (st): 24.0 = the
                                         ///< R43 law [0, 48) for the spectral

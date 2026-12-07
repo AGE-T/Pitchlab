@@ -90,6 +90,7 @@ using octavox::vst3wrap::voiceOffsetId;
 using octavox::vst3wrap::voiceGainId;
 using octavox::vst3wrap::voiceMuteId;
 using octavox::vst3wrap::voiceDelayId;
+using octavox::vst3wrap::voicePanId;  // R47: the per-voice stage positions
 using octavox::vst3wrap::normalizedFromPlain;
 using octavox::vst3wrap::plainFromNormalized;
 using octavox::vst3wrap::paramSpec;
@@ -425,11 +426,12 @@ static void caseHitMapCoverage(CaseResult& c) {
             if (e.id == t.id) known = true;
         check(c, known, "unexpected param id " + std::to_string(e.id));
     }
-    // The per-voice controls: transpose/gain/delay/mute for all 8 voices.
-    // (R35: the voice panel shifted down by 104 px with the Low End panel
-    // above it. R42: another +104 px with the CHORD panel. R43: +32 px
-    // with the CHORD panel's second row -- the deliberate re-pin of the
-    // round.)
+    // The per-voice controls: transpose/gain/PAN/delay/mute for all 8
+    // voices. (R35: the voice panel shifted down by 104 px with the Low End
+    // panel above it. R42: another +104 px with the CHORD panel. R43: +32 px
+    // with the CHORD panel's second row. R47: the PAN row joined between
+    // the gain bar and the delay field -- the deliberate re-pin of the
+    // round; the delay/mute rows shifted +26 px.)
     MockHandler mh2;
     p->setComponentHandler(&mh2);
     MinimalUiModel m2(p, p, "V");
@@ -438,9 +440,10 @@ static void caseHitMapCoverage(CaseResult& c) {
     for (int v = 0; v < kMaxVoices; ++v) {
         const int cx = 24 + v * 93;
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
-                                   voiceDelayId(v), voiceMuteId(v)};
-        const int ys[] = {454, 473, 490, 513};  // R45: +32 px
-        for (int k = 0; k < 4; ++k) {
+                                   voicePanId(v), voiceDelayId(v),
+                                   voiceMuteId(v)};
+        const int ys[] = {454, 475, 495, 518, 541};  // R47: the 5-row layout
+        for (int k = 0; k < 5; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
             m2.release(cx + 42, ys[k]);
@@ -448,7 +451,7 @@ static void caseHitMapCoverage(CaseResult& c) {
             else if (mh2.ev[before].id != expect[k]) allVoices = false;
         }
     }
-    check(c, allVoices, "all 32 per-voice controls hit their param");
+    check(c, allVoices, "all 40 per-voice controls hit their param");
     // A blank spot starts nothing.
     const size_t before = mh2.ev.size();
     m2.press(8, 300);   // R45: the left background margin (definitely blank)
@@ -598,9 +601,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 492);   // R45: +32
-    m.dragTo(cx, 492 - 25);
-    m.release(cx, 492 - 25);
+    m.press(cx, 518);   // R47: the delay row's new Y (512 + center)
+    m.dragTo(cx, 518 - 25);
+    m.release(cx, 518 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -622,8 +625,8 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 515);
-    m.release(24 + 42, 515);
+    m.press(24 + 42, 541);   // R47: the mute row's new Y (534 + center)
+    m.release(24 + 42, 541);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
                  mh.ev[b0 + 2].kind == 2,
@@ -685,10 +688,10 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m6(p, p, "V");
     m6.tick();
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
-    m6.press(24 + 42, 515);
-    m6.release(24 + 42, 515);
-    m6.press(24 + 42, 515);
-    m6.release(24 + 42, 515);
+    m6.press(24 + 42, 541);   // R47: the mute row's new Y
+    m6.release(24 + 42, 541);
+    m6.press(24 + 42, 541);
+    m6.release(24 + 42, 541);
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
           "rapid mute pair flips twice, back to 1 (no reset stick)");
 
@@ -737,10 +740,10 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 492);   // R45: +32
-    m.release(cx5, 492);
-    m.press(cx5, 492);
-    m.release(cx5, 492);
+    m.press(cx5, 518);   // R47: the delay row's new Y
+    m.release(cx5, 518);
+    m.press(cx5, 518);
+    m.release(cx5, 518);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
 }
@@ -1087,7 +1090,15 @@ static void caseGoldenRender(CaseResult& c) {
     // build tag. The frame hash changed consciously from the R45 pin
     // 0x01c048f2373dbc2d (captured locally under Xvfb, the same render
     // path as the CI's linux-vst3 leg).
-    const uint64_t kGolden = 0x0e6f68fcfdd798d1ULL;  // the R46 pin (the round tag roll)
+    // R47 re-pin (DELIBERATE layout change, documented -- the Per-Voice Pan
+    // + the Centered Stage round): the voice panel grew 116 -> 140 px for
+    // the per-voice PAN row (the center-anchored L [bar] R control between
+    // the gain bar and the delay field), the view grew 784x688 -> 784x712,
+    // the telemetry panel + the footer shifted down by 24 px, the footer
+    // identity line reads "R47 - FIXED 784x712", the CHORD panel's PAN
+    // field is retitled SPREAD, and the state line rolled -- the frame
+    // hash changed consciously from the R46 pin 0x0e6f68fcfdd798d1.
+    const uint64_t kGolden = 0x784c5ff0b4f6143eULL;  // the R47 pin (the PAN row + SPREAD retitle)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1431,6 +1442,77 @@ static void caseX11PixelIdentity(CaseResult& c) {
 #endif  // __linux__
 
 //==========================================================================
+// B8. R47: the per-voice PAN row (the user's "Tudnánk pannolást adni
+// minden egyes hanghoz a UI-on?" -- one L [bar] R position control per
+// voice, center-anchored, double-click = dead center)
+//==========================================================================
+static void casePerVoicePan(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    MinimalUiModel m(p, p, "V");
+    m.tick();
+
+    // V1's pan bar: x from colX(0)+8 = 32, w = kColW-16 = 69 (the L/R
+    // letters sit outside the bar; the hit zone covers them).
+    const int bx = 32, bw = 69, by = 495;  // kVoPanY (490) + center
+    // (a) click the LEFT quarter -> a negative position (the left side).
+    m.press(bx + bw / 4, by);
+    m.release(bx + bw / 4, by);
+    const double left = m.cachedPlain(voicePanId(0));
+    check(c, left < -0.2, "clicking the left quarter pans left");
+    // (b) click the RIGHT quarter -> a positive position.
+    m.press(bx + (bw * 3) / 4, by);
+    m.release(bx + (bw * 3) / 4, by);
+    const double right = m.cachedPlain(voicePanId(0));
+    check(c, right > 0.2, "clicking the right quarter pans right");
+    // (c) the exact track mapping: the last perform == the track-mapped
+    // normalized value (the same law the pitch/width sliders pin).
+    {
+        double lastNorm = 0;
+        bool saw = false;
+        for (const auto& e : mh.ev)
+            if (e.kind == 1 && e.id == voicePanId(0)) {
+                lastNorm = e.value;
+                saw = true;
+            }
+        check(c, saw, "the pan bar performed edits");
+        const double expectNorm =
+            static_cast<double>(bx + (bw * 3) / 4 - bx) / (bw - 1);
+        check(c, lastNorm == expectNorm,
+              "the last pan perform == the track-mapped normalized value");
+    }
+    // (d) double-click = the documented default 0 (dead center).
+    m.press(bx + bw / 2, by);
+    m.release(bx + bw / 2, by);
+    m.press(bx + bw / 2, by);
+    m.release(bx + bw / 2, by);
+    check(c, m.cachedPlain(voicePanId(0)) == 0.0,
+          "pan double-click resets to dead center");
+    // (e) the center notch is the identity: a click at the exact middle
+    // lands on plain 0 (the bar's own geometry).
+    m.press(bx + (bw - 1) / 2, by);
+    m.release(bx + (bw - 1) / 2, by);
+    check(c, std::fabs(m.cachedPlain(voicePanId(0))) < 1e-9,
+          "the bar's exact middle is dead center");
+    // (f) V8's pan bar is reachable too (the last column).
+    const int bx8 = 24 + 7 * 93 + 8;
+    m.press(bx8 + bw / 4, by);
+    m.release(bx8 + bw / 4, by);
+    check(c, m.cachedPlain(voicePanId(7)) < -0.2,
+          "V8's pan bar hits voice 8's parameter");
+    // (g) the L/R letters are inside the hit zone (a click on the letter
+    // pans, not a miss).
+    const size_t before = mh.ev.size();
+    m.press(24 + 1, by);   // the "L" letter of V1 (x=24..29)
+    m.release(24 + 1, by);
+    check(c, mh.ev.size() > before, "the L letter click hits the pan bar");
+    // Detach the mock handler before teardown (the ASan law).
+    p->setComponentHandler(nullptr);
+}
+
+//==========================================================================
 // main
 //==========================================================================
 
@@ -1450,6 +1532,7 @@ int main() {
         {"low_end_status", caseLowEndStatus},
         {"telemetry_display_values", caseTelemetryDisplayValues},
         {"preset_strip", casePresetStrip},
+        {"per_voice_pan", casePerVoicePan},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},
 #if defined(__linux__)

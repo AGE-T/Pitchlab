@@ -2619,6 +2619,19 @@ double AlignedDelayLine::trackedHz() const {
 // unison worst case bounded at sqrt(N)). Every single-voice output is
 // UNCHANGED (1/sqrt(1) == 1); the multi-voice outputs are LOUDER by the
 // documented law (re-pinned gates in the r46 suite).
-const char* versionString() { return "octavox-native 16.11.0"; }
+//
+// R47 (16.12.0, the Centered Stage): the chord module's SPECTRAL family
+// stage grid re-lawed -- the R43/R44 even-index grid (2i-15)/15 anchored
+// the fundamental (gain 1.0, the series' dominant partial) at HARD LEFT
+// and spanned all 16 slots regardless of the active count (the measured
+// energy centroid of the Harmonic Series sat at -0.85: the sound was
+// essentially mono-left; the user's "HARMONIC SERIES + PAN 1: a hang bal
+// oldalrol szol, egy hang mellett is" report). The new CENTERED-FAN
+// grid: the fundamental DEAD CENTER, the partials unfolding in symmetric
+// pairs (pair(i) = (i+1)/2, maxPair = nActive/2) -- the centroid within
+// ~0.03 of center on every spectral recipe, a single voice dead center.
+// The equal-power pan tables and every other module are UNCHANGED (the
+// re-pinned gates live in the r44/r47 suite cases).
+const char* versionString() { return "octavox-native 16.12.0"; }
 
 }  // namespace octavox

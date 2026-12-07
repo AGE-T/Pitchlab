@@ -330,8 +330,8 @@ void caseComponentInit(CaseResult& c) {
     check(c, inBuses == 1 && outBuses == 1,
           "expected symmetric single Main audio buses");
     // the parameter surface is published at initialization (host contract)
-    check(c, g_edit->getParameterCount() == 55,
-          "getParameterCount() != 55 on the loaded instance after initialize (the R43 append)");
+    check(c, g_edit->getParameterCount() == 63,
+          "getParameterCount() != 63 on the loaded instance after initialize (the R47 per-voice pan append)");
     addValue(c, "parameter_count", (double)g_edit->getParameterCount());
     c.pass = c.note.empty();
 }
@@ -982,9 +982,9 @@ void caseMinimalEditorSurface(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize failed");
     addValue(c, "view_width", (double)(vr.right - vr.left));
     addValue(c, "view_height", (double)(vr.bottom - vr.top));
-    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 688,
-          "expected the fixed 784x688 editor size (the R45 re-pin: the "
-          "PRESET strip)");
+    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 712,
+          "expected the fixed 784x712 editor size (the R47 re-pin: the "
+          "per-voice PAN row)");
 #if defined(__linux__)
     check(c, view->isPlatformTypeSupported("X11EmbedWindowID") == kResultTrue,
           "X11EmbedWindowID must be supported");

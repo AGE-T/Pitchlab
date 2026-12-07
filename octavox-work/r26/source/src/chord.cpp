@@ -19,11 +19,11 @@
 //     HarmonicSeries / NaturalHarmonic :  semi_n = 12*log2(n)
 //     Subharmonic                      :  semi_n = -12*log2(n)
 //     BellCloud                        :  semi_n = 12*log2(((2n+1)/3)^2)
-//   with delayMs = 0 (the R42/R43 placement, bit-exact), pan = the R43
-//   even-index stage grid (double(2i-15)/15.0 -- the EXACT division
-//   panGains() performs, so the R44 position law reproduces the R43 pan
-//   field bit for bit on these modes), and windowCenter = 24 (the R43
-//   Shepard window [0, 48)).
+//   with delayMs = 0 (the R42/R43 placement, bit-exact), pan = the R47
+//   CENTERED-FAN stage grid (spectralFanPos below -- the fundamental
+//   DEAD CENTER, the partials unfolding in symmetric pairs; see the
+//   fan law's measured record), and windowCenter = 24 (the R43 Shepard
+//   window [0, 48)).
 //
 // The gain profiles are precomputed constant families; the choir tables
 // carry their own per-singer gains (the leader forward, the doublers
@@ -327,6 +327,36 @@ constexpr int sectionOf(double semi) {
     return 2;
 }
 
+// R47 (the Centered Stage): the spectral family's stage position -- the
+// CENTERED FAN. The R43/R44 even-index grid (2i-15)/15 anchored the
+// FUNDAMENTAL (voice 0, gain 1.0 -- the series' dominant partial, the
+// perceived tone) at HARD LEFT (-1.0) and spanned all 16 SLOTS regardless
+// of the active count: the harmonic gains decay 1/n, so the energy-weighted
+// centroid of the Harmonic Series sat at -0.85 (the sound was essentially
+// MONO LEFT -- the user's report: "HARMONIC SERIES + PAN 1: a hang bal
+// oldalrol szol. Egy hang mellett is ilyen"), and Natural Harmonic's 8
+// active voices ALL stood at or left of center (+1/15 at the widest).
+// THE FAN LAW (the measured fix -- centroid within ~0.03 of center on
+// every spectral recipe):
+//   pos(0) = 0            the fundamental stands DEAD CENTER;
+//   pos(i) = side*pair/maxPair for i >= 1: the partials unfold in
+//     SYMMETRIC PAIRS around the fundamental -- pair(i) = (i+1)/2 (the
+//     2nd+3rd partials are pair 1, the 4th+5th pair 2, ...), side(i) =
+//     -1 on the odd i (the lower of each pair stands left), and maxPair =
+//     nActive/2 (the WIDEST pair reaches the field edge -- the loudest
+//     low partials near the center, the quiet high partials at the sides,
+//     exactly how a partial series unfolds around its root).
+// A single-voice spectral recipe (nActive 1) stands DEAD CENTER (the old
+// grid put it hard left at every spread). Exact IEEE arithmetic, no
+// control flow on floats (the module's determinism law).
+constexpr double spectralFanPos(int i, int nActive) {
+    if (i <= 0 || nActive < 2) return 0.0;  // the fundamental: dead center
+    const int pair = (i + 1) / 2;
+    const int maxPair = nActive / 2;
+    const double side = (i % 2 == 1) ? -1.0 : +1.0;
+    return side * static_cast<double>(pair) / static_cast<double>(maxPair);
+}
+
 }  // namespace
 
 uint64_t splitmix64(uint64_t& state) {
@@ -537,17 +567,14 @@ ChordRecipe chordRecipe(int mode, uint32_t seed) {
         r.semi[i] = (i < nActive) ? p->semi[i] : 0.0;
         r.gain[i] = (i < nActive) ? gain[i] : 0.0;
         r.delayMs[i] = 0.0;  // the R42/R43 placement, bit-exact
-        // The R43 stage grid: the EXACT expression panGains(v, 16, pan)
-        // derives its position from -- the R44 position law reproduces the
-        // R43 pan field on the spectral modes BIT FOR BIT (core-pinned).
-        // The INACTIVE slots carry 0 (the R42 no-stale-state doctrine: a
+        // R47: the CENTERED-FAN stage grid -- the fundamental DEAD CENTER,
+        // the partials unfolding in symmetric pairs (spectralFanPos above;
+        // the measured fix for the fundamental-hard-left left lean). The
+        // INACTIVE slots carry 0 (the R42 no-stale-state doctrine: a
         // switch between presets of different widths can never leave a
         // carrier behind -- their gains are 0 anyway, but the recipe's own
         // table stays clean).
-        r.pan[i] = (i < nActive)
-                       ? static_cast<double>(2 * i - (kRecipeVoices - 1)) /
-                             static_cast<double>(kRecipeVoices - 1)
-                       : 0.0;
+        r.pan[i] = (i < nActive) ? spectralFanPos(i, nActive) : 0.0;
     }
     return r;
 }

@@ -368,15 +368,21 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     // inactive (or mono): the BROADCAST setVoiceGain -- the exact R42
     // call, bit-identical. Pan active: the per-channel carrier with
     // layer_gain * pan_gain (the equal-power-x2 law at the recipe's own
-    // position -- the spectral grid reproduces the R43 field bit for
-    // bit; the choir carries its standing picture).
+    // position -- R47: the spectral family carries the CENTERED-FAN grid,
+    // and each of the first 8 slots takes the user's PAN knob as an
+    // OFFSET on the recipe position, clamped into [-1,+1]: nudge any
+    // preset voice without leaving the preset).
     if (!panActive()) {
         for (int v = 0; v < kEngineVoiceCapacity; ++v)
             engine_.setVoiceGain(v, gainEff[v]);
     } else {
         for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+            const double userOff = (v < kMaxVoices) ? surface_.pan[v] : 0.0;
+            double pos = r.pan[v] + userOff;
+            if (pos < -1.0) pos = -1.0;
+            if (pos > 1.0) pos = 1.0;
             const dynamics::PanGains pg =
-                dynamics::panGainsPos(r.pan[v], surface_.chordPan);
+                dynamics::panGainsPos(pos, surface_.chordPan);
             engine_.setVoiceGainChannel(0, v, gainEff[v] * pg.gainL);
             engine_.setVoiceGainChannel(1, v, gainEff[v] * pg.gainR);
         }
@@ -402,28 +408,33 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     lastChordVoices_ = r.nActive;
 }
 
-void OctavoxNativeProcessor::pushVoiceGains(const double* gains, int n,
-                                             int nSlots) {
-    // R43: the pan-aware gain push. pan inactive (or mono): the BROADCAST
-    // setVoiceGain -- the exact R42 call, bit-identical. pan active: the
-    // per-channel carrier with layer_gain * pan_gain (the equal-power-x2
-    // law; the engine's own 15 ms gain ramps carry the transition).
+void OctavoxNativeProcessor::pushVoiceGains(const double* gains, int n) {
+    // R43+R47: the pan-aware gain push of the MANUAL layer. Pan inactive
+    // (or mono): the BROADCAST setVoiceGain -- the exact R42 call,
+    // bit-identical. Pan active: the per-channel carrier with
+    // layer_gain * pan_gain at each voice's OWN position (the user's Pan
+    // knob, scaled by the Voice Spread -- the manual layer's stage).
+    // The R43/R44 auto even-slot grid (voice 0 hard left over the full
+    // 8-slot grid regardless of the active count -- the measured "1
+    // voice = hard left" bug) is RETIRED: at the default pans every
+    // manual voice stands DEAD CENTER (panGainsPos(0, s) is exactly
+    // {1.0, 1.0}, so the per-channel path is bit-neutral by itself).
     if (!panActive()) {
         for (int v = 0; v < n; ++v) engine_.setVoiceGain(v, gains[v]);
         return;
     }
     for (int v = 0; v < n; ++v) {
         const dynamics::PanGains pg =
-            dynamics::panGains(v, nSlots, surface_.chordPan);
+            dynamics::panGainsPos(surface_.pan[v], surface_.chordPan);
         engine_.setVoiceGainChannel(0, v, gains[v] * pg.gainL);
         engine_.setVoiceGainChannel(1, v, gains[v] * pg.gainR);
     }
 }
 
 void OctavoxNativeProcessor::applyManualGains() {
-    // R43: the manual layer's gains through the pan law (the pan
-    // parameter's manual-mode handler; the 8-slot grid).
-    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
+    // R43+R47: the manual layer's gains through the per-voice pan law
+    // (the pan parameter's manual-mode handler; the 8 manual voices).
+    pushVoiceGains(surface_.gain, kMaxVoices);
 }
 
 void OctavoxNativeProcessor::applyManualVoices() {
@@ -438,8 +449,9 @@ void OctavoxNativeProcessor::applyManualVoices() {
     engine_.setSpread(surface_.spread >= 0.5);
     retargetRatios();
     // R43: the gains ride the pan-aware push (the broadcast path at pan 0
-    // -- the exact R42 call sequence, bit-identical).
-    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
+    // -- the exact R42 call sequence, bit-identical). R47: the manual
+    // stage is the per-voice pan surface (all-center at the defaults).
+    pushVoiceGains(surface_.gain, kMaxVoices);
     for (int v = 0; v < kMaxVoices; ++v)
         engine_.setVoiceMute(v, surface_.mute[v] >= 0.5);
     for (int v = 0; v < kMaxVoices; ++v)
@@ -591,8 +603,8 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         dynSamplePos_ = 0;  // the wander starts at its home phase
         if (chordActive()) applyChordToEngine();
         return;
-    case ParamId::kChordPan:  // R43: the per-voice pan spread
-        surface_.chordPan = plain;
+    case ParamId::kChordPan:  // R43: the per-voice pan spread (R47: re-titled
+        surface_.chordPan = plain;   // Voice Spread -- the stage width)
         // The pan is a voice-layer law (BOTH layers): re-push the gains of
         // whichever layer owns the voice bank. Ratios/mutes/delays are
         // untouched -- only the gains move (the engine's ramps carry it).
@@ -602,6 +614,22 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
             applyManualGains();
         return;
     default: break;
+    }
+    // R47: the per-voice pan parameters (ids 55..62) -- the voice's own
+    // stage position. The pan is a voice-layer law (BOTH layers): in a
+    // chord mode the knob offsets the recipe slot's position (re-apply
+    // the recipe); in manual mode the voice stands at its own position
+    // (re-push the manual gains). Ratios/mutes/delays are untouched.
+    if (id >= static_cast<uint32_t>(ParamId::kVoicePanBase) &&
+        id < static_cast<uint32_t>(ParamId::kVoicePanBase) + kMaxVoices) {
+        const int v =
+            static_cast<int>(id - static_cast<uint32_t>(ParamId::kVoicePanBase));
+        surface_.pan[v] = plain;
+        if (chordActive())
+            applyChordToEngine();
+        else
+            applyManualGains();
+        return;
     }
     const uint32_t rel = id - static_cast<uint32_t>(ParamId::kVoiceOffsetBase);
     if (id < static_cast<uint32_t>(ParamId::kVoiceOffsetBase) || rel >= 4u * kMaxVoices) return;
@@ -684,8 +712,9 @@ void OctavoxNativeProcessor::applyFullSurface() {
     engine_.setSpread(surface_.spread >= 0.5);
     retargetRatios();
     // R43: the gains ride the pan-aware push (the broadcast path at pan 0
-    // -- the exact R42 call sequence, bit-identical).
-    pushVoiceGains(surface_.gain, kMaxVoices, kMaxVoices);
+    // -- the exact R42 call sequence, bit-identical). R47: the manual
+    // stage is the per-voice pan surface (all-center at the defaults).
+    pushVoiceGains(surface_.gain, kMaxVoices);
     for (int v = 0; v < kMaxVoices; ++v)
         engine_.setVoiceMute(v, surface_.mute[v] >= 0.5);
     for (int v = 0; v < kMaxVoices; ++v)

@@ -1,0 +1,169 @@
+RUN lifecycle_smoke
+RUN param_roundtrip
+RUN segmentation_equivalence_BITEXACT
+RUN state_roundtrip_BITEXACT
+RUN silence_blocks_reset
+RUN inplace_safety
+RUN no_alloc_steady_state
+RUN latency_report
+RUN param_metadata_table
+RUN events_block_positions
+RUN simultaneous_multivoice_events
+RUN bypass_wetdry_clickless_noalloc
+RUN state_full_surface_restore
+RUN state_v4_backcompat
+RUN state_cross_rate_layout
+RUN state_invalid_blobs
+RUN param_defaults_fresh_instance
+RUN param_defaults_after_prepare
+RUN param_defaults_state_roundtrip
+RUN param_state_restore_new_instance
+RUN param_defaults_reinit_cycles
+RUN identity_variant_authority_r21
+RUN identity_round_tag_r40
+RUN chord_params_and_blob_v7
+RUN chord_apply_law
+RUN chord_off_bitexact
+RUN chord_choir_apply_law
+RUN chord_dynamics_apply_law
+RUN chord_dynamics_bitexact
+RUN chord_pan_stereo
+RUN chord_motion_determinism
+CASE                                       PASS   MEASUREMENTS
+------------------------------------------------------------------------------------------------
+lifecycle_smoke                            ok     
+                                                  factory_class_count = 1
+param_roundtrip                            ok     
+                                                  getset_normalized_worst_diff = 0
+                                                  plain_chain_idempotence_worst = 0
+                                                  voices1_vs_8_maxdiff = 0.1616073102
+                                                  wrapper_default_vs_core_maxdiff = 0
+                                                  wrapper_bypass_vs_core_maxdiff = 0
+segmentation_equivalence_BITEXACT          ok     
+                                                  maxdiff = 0
+                                                  bit_identical = 1
+                                                  sampleaccurate_vs_coarse_host_maxdiff = 0.4935997277
+state_roundtrip_BITEXACT                   ok     
+                                                  live_surface_vs_reference_maxdiff = 0
+                                                  state_bytes = 656
+                                                  same_instance_restore_maxdiff = 0
+                                                  fresh_instance_restore_maxdiff = 0
+silence_blocks_reset                       ok     
+                                                  silence_out_maxabs = 0
+                                                  split_vs_oneshot_maxdiff = 0
+                                                  reset_replay_vs_fresh_surface_maxdiff = 0
+                                                  reset_replay_vs_original_run_maxdiff = 0.5300969929
+inplace_safety                             ok     
+                                                  inplace_vs_separate_maxdiff = 0
+no_alloc_steady_state                      ok     
+                                                  allocations_during_100_process_calls = 0
+latency_report                             ok     
+                                                  wrapper_latency_samples = 2304
+                                                  core_latency_samples = 2304
+                                                  tail_samples = 15336
+param_metadata_table                       ok     
+                                                  spec_table_entries = 63
+                                                  id_mask_complete = 1
+                                                  parameterinfo_mismatches = 0
+                                                  step_exact_roundtrip_failures = 0
+                                                  continuous_ulp_roundtrip_failures = 0
+events_block_positions                     ok     
+                                                  maxdiff = 0
+                                                  bit_identical = 1
+                                                  blockend_event_effect_maxdiff = 0.1229964346
+simultaneous_multivoice_events             ok     
+                                                  maxdiff = 0
+                                                  bit_identical = 1
+bypass_wetdry_clickless_noalloc            ok     
+                                                  reference_max_step = 0.4980181307
+                                                  peak_out = 0.2499928325
+                                                  allocations_during_automation = 0
+                                                  automation_max_step = 0.4980181307
+                                                  automation_max_step_at_sample = 36472
+                                                  no_click_bound = 0.5073928619
+state_full_surface_restore                 ok     
+                                                  live_full_surface_vs_reference_maxdiff = 0
+                                                  state_bytes = 656
+                                                  restored_value_mismatches = 0
+                                                  fresh_restore_replay_maxdiff = 0
+state_v4_backcompat                        ok     
+                                                  v5_state_bytes = 656
+                                                  v4_state_bytes = 648
+state_cross_rate_layout                    ok     
+                                                  restore_96k_mono_vs_reference_maxdiff = 0
+                                                  restore_44k1_stereo_vs_reference_maxdiff = 0
+state_invalid_blobs                        ok     
+                                                  blob_bytes = 656
+                                                  truncation_prefixes_accepted = 0
+                                                  usable_after_rejections_maxdiff = 0
+param_defaults_fresh_instance              ok     
+                                                  fresh_current_vs_default_worst_norm = 0
+                                                  fresh_info_defaultnorm_worst = 0
+                                                  fresh_display_plain_worst = 0
+                                                  fresh_display_string_mismatches = 0
+                                                  fresh_surface_vs_default_worst = 0
+param_defaults_after_prepare               ok     
+                                                  prepared_current_vs_default_worst_norm = 0
+                                                  prepared_surface_vs_default_worst = 0
+                                                  prepared_engine_vs_default_reference_maxdiff = 0
+                                                  flush_surface_vs_default_worst = 0
+                                                  flush_engine_vs_chain_reference_maxdiff = 0
+                                                  flush_engine_vs_raw_reference_maxdiff = 0
+param_defaults_state_roundtrip             ok     
+                                                  roundtrip_setstate_worst_norm = 0
+                                                  roundtrip_setstate_surface_worst = 0
+                                                  roundtrip_seteditorstate_worst_norm = 0
+                                                  roundtrip_setcomponentstate_worst_norm = 0
+param_state_restore_new_instance           ok     
+                                                  fresh_setstate_current_vs_saved_worst_norm = 0
+                                                  fresh_setstate_surface_vs_saved_worst_plain = 0
+                                                  fresh_setcomponentstate_current_vs_saved_worst_norm = 0
+                                                  fresh_setcomponentstate_surface_vs_saved_worst_plain = 0
+                                                  resaved_current_vs_saved_worst_norm = 0
+                                                  resaved_surface_vs_saved_worst_plain = 0
+param_defaults_reinit_cycles               ok     
+                                                  reinit_cycles = 6
+                                                  reinit_worst_current_vs_default = 0
+                                                  reinit_worst_surface_vs_default = 0
+                                                  reinit_paramcount_issues = 0
+identity_variant_authority_r21             ok     
+                                                  help_texts_empty = 0
+                                                  restored_interpolation = 1
+                                                  restored_detector = 1
+identity_round_tag_r40                     ok      [round tag: R47]
+                                                  round_tag = 0
+chord_params_and_blob_v7                   ok     
+                                                  v8_blob_size = 656
+chord_apply_law                            ok     
+                                                  wall_voice0_ratio = 0.5
+                                                  wall_voice5_ratio = 0.9982686326
+                                                  manual_voice1_ratio = 1.498307077
+chord_off_bitexact                         ok     
+                                                  explicit_off_vs_default_diffs = 0
+chord_choir_apply_law                      ok     
+                                                  recipe_nActive = 12
+                                                  recipe_tones = 7
+                                                  choir_vs_handdriven_diffs = 0
+                                                  choir_determinism_diffs = 0
+chord_dynamics_apply_law                   ok     
+                                                  voice1_ratio_early = 2
+                                                  voice1_ratio_late = 4.75682846
+                                                  voice1_rise_st = 15
+chord_dynamics_bitexact                    ok     
+                                                  default_zero_events_diffs = 0
+                                                  chord_zero_dynamics_diffs = 0
+chord_pan_stereo                           ok     
+                                                  pan0_LR_diffs = 0
+                                                  chord_pan_LR_diffs = 39424
+                                                  chord_pan_LR_db = -1.490565843
+                                                  manual_singlevoice_center_diffs = 0
+                                                  manual_pan_LR_diffs = 45696
+                                                  manual_pan_LR_db = 0.669875412
+                                                  manual_pan_spread0_diffs = 0
+                                                  mono_pan_diffs = 0
+chord_motion_determinism                   ok     
+                                                  same_schedule_diffs = 0
+                                                  diff_motion_diffs = 24000
+                                                  diff_seed_diffs = 24000
+------------------------------------------------------------------------------------------------
+octavox-native VST3 wrapper tests (R16-P4b + R17-P3): 31 passed, 0 failed, 31 total

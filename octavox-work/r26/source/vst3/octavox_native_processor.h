@@ -221,9 +221,11 @@ private:
     /// Push `n` per-voice layer gains through the pan law: pan inactive ->
     /// the BROADCAST setVoiceGain (the R42 call, bit-identical); active ->
     /// per-channel setVoiceGainChannel with layer_gain * pan_gain (the
-    /// equal-power-x2 law; the engine's own ramps carry the transition).
-    /// nSlots selects the pan grid (16 chord slots / 8 manual slots).
-    void pushVoiceGains(const double* gains, int n, int nSlots);
+    /// equal-power-x2 law; the engine's ramps carry the transition).
+    /// R47: the position is each voice's OWN pan parameter (the manual
+    /// layer's stage -- the R43/R44 auto even-slot grid is retired from
+    /// the manual layer: a single voice stands DEAD CENTER until placed).
+    void pushVoiceGains(const double* gains, int n);
     /// R43: re-apply the MANUAL layer's gains through the pan law (the
     /// pan parameter's manual-mode handler -- ratios/mutes/delays are
     /// untouched; only the gains move).
