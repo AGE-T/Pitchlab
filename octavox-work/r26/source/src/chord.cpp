@@ -32,6 +32,7 @@
 // ---------------------------------------------------------------------------
 #include "octavox/chord.hpp"
 
+#include <cmath>
 #include <cstdint>
 
 namespace octavox {
@@ -582,6 +583,64 @@ ChordRecipe chordRecipe(int mode, uint32_t seed) {
 const char* chordModeName(int mode) {
     if (mode < 0 || mode > kRandomMode) return "Off";
     return kModeNames[mode];
+}
+
+ChordRecipe morphRecipe(const ChordRecipe& a, const ChordRecipe& b, double t) {
+    // R48 (the Morphing Layer): the EQUAL-POWER RECIPE MORPH -- the full
+    // law record lives at the header declaration (include/octavox/
+    // chord.hpp). Implementation notes:
+    //   * the endpoint branches return the input recipes BY VALUE with
+    //     ZERO arithmetic -- a returned recipe is bitwise the input (the
+    //     compatibility law: t <= 0 is the live R47 chord; t >= 1 IS the
+    //     target recipe);
+    //   * !(t > 0.0) also catches NaN (every NaN comparison is false --
+    //     a NaN morph knob degrades to the endpoint, never a NaN recipe);
+    //   * the identity gate is a plain field compare loop (memcmp over a
+    //     double array is not guaranteed by the standard to be the value
+    //     compare we mean -- == is exact IEEE and cannot trap here);
+    //   * std::sqrt is the ONE correctly-rounded function IEEE 754
+    //     REQUIRES -- bit-reproducible on every platform, the same
+    //     guarantee voiceNorm's 1/sqrt(nActive) already carries.
+    if (!(t > 0.0)) return a;  // t <= 0 (or NaN): A, bit for bit
+    if (t >= 1.0) return b;    // t >= 1: B, bit for bit
+    bool identical = (a.nActive == b.nActive) &&
+                     (a.windowCenter == b.windowCenter);
+    for (int i = 0; identical && i < kRecipeVoices; ++i)
+        identical = (a.semi[i] == b.semi[i]) && (a.gain[i] == b.gain[i]) &&
+                    (a.delayMs[i] == b.delayMs[i]) && (a.pan[i] == b.pan[i]);
+    if (identical) return a;  // the identity morph: nothing changes
+
+    ChordRecipe r;
+    const int nMax = (a.nActive > b.nActive) ? a.nActive : b.nActive;
+    r.nActive = nMax;  // the UNION stage (the interior count law)
+    // The equal-power weights: wA^2 + wB^2 == (1-t) + t == 1 exactly.
+    const double wA = std::sqrt(1.0 - t);
+    const double wB = std::sqrt(t);
+    // The count compensations: g*compX/sqrt(nMax) == g/sqrt(nX) -- the
+    // endpoint's per-voice amplitude survives the count change (the
+    // interior of the knob changes WHO sings, not HOW LOUD the choir is).
+    // An inert side (nX == 0) contributes nothing (its gains are all 0;
+    // compX 0 keeps the arithmetic finite even on hostile inputs).
+    const double compA =
+        (a.nActive > 0)
+            ? std::sqrt(static_cast<double>(nMax) / static_cast<double>(a.nActive))
+            : 0.0;
+    const double compB =
+        (b.nActive > 0)
+            ? std::sqrt(static_cast<double>(nMax) / static_cast<double>(b.nActive))
+            : 0.0;
+    for (int v = 0; v < kRecipeVoices; ++v) {
+        // the travel axes: the two-sided IEEE lerp (exact at both ends by
+        // the branch law; the interior is the glide the engine renders)
+        r.semi[v] = a.semi[v] + (b.semi[v] - a.semi[v]) * t;
+        r.delayMs[v] = a.delayMs[v] + (b.delayMs[v] - a.delayMs[v]) * t;
+        r.pan[v] = a.pan[v] + (b.pan[v] - a.pan[v]) * t;
+        // the power axis: the equal-power crossfade with the compensation
+        r.gain[v] = wA * a.gain[v] * compA + wB * b.gain[v] * compB;
+    }
+    r.windowCenter =
+        a.windowCenter + (b.windowCenter - a.windowCenter) * t;
+    return r;
 }
 
 int recipeToneCount(const ChordRecipe& r) {

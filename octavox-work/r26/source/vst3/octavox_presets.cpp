@@ -50,6 +50,9 @@ double surfaceFieldPlain(const Surface& s, uint32_t id) {
     case kChordMotion: return s.chordMotion;
     case kChordDrift: return s.chordDrift;
     case kChordPan: return s.chordPan;
+    case kMorphMode: return s.morphMode;      // R48 (the morph programs)
+    case kMorphSeed: return s.morphSeed;
+    case kMorphAmount: return s.morphAmount;
     default: return 0.0;
     }
 }

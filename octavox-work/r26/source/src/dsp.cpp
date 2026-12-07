@@ -2632,6 +2632,22 @@ double AlignedDelayLine::trackedHz() const {
 // ~0.03 of center on every spectral recipe, a single voice dead center.
 // The equal-power pan tables and every other module are UNCHANGED (the
 // re-pinned gates live in the r44/r47 suite cases).
-const char* versionString() { return "octavox-native 16.12.0"; }
+//
+// R48 (16.13.0, the Morphing Layer): chord::morphRecipe -- the recorded
+// third stage of the Chord Architecture (R42 static / R43 dynamic / the
+// R44 choir voicing), the EQUAL-POWER RECIPE MORPH: the continuous
+// interpolation of the whole stage picture between two recipes (the
+// travel axes semi/delayMs/pan/windowCenter on the two-sided IEEE lerp;
+// the gain profiles on the equal-power crossfade wA = sqrt(1-t),
+// wB = sqrt(t) with the count compensations compX = sqrt(nMax/nX) so the
+// endpoint's per-voice amplitude survives the interior's union count).
+// Endpoints BIT FOR BIT (t <= 0 -> a, t >= 1 -> b, the identity morph ->
+// a at every t); std::sqrt only (the one IEEE-correctly-rounded function
+// -- bit-reproducible everywhere, the same guarantee voiceNorm carries).
+// The ENGINE is UNTOUCHED (the morph is a pure recipe-space transform
+// upstream of the unchanged application law; every pre-R48 output is
+// bit-identical by construction -- the wrapper's morphActive() gate
+// short-circuits at the default surface).
+const char* versionString() { return "octavox-native 16.13.0"; }
 
 }  // namespace octavox

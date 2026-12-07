@@ -102,33 +102,39 @@ constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
 // center-anchored L [bar] R position control -- the user's "Tudnánk
 // pannolást adni minden egyes hanghoz a UI-on?"; the delay/mute rows
 // shifted down by 24/26 px, every panel below by 24 px).
-constexpr int kVoicePanelY = 424, kVoicePanelH = 140;
+constexpr int kVoicePanelY = 456, kVoicePanelH = 140;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 430;
-constexpr int kVoOffY = 448;   // transpose value field (h 13)
-constexpr int kVoGainY = 470;  // gain bar (h 10)
-constexpr int kVoPanY = 490;   // R47: the per-voice pan bar (h 10)
-constexpr int kVoDelayY = 512; // delay value field (h 13)
-constexpr int kVoMuteY = 534;  // mute button (h 14)
+constexpr int kVoHdrY = 462;
+constexpr int kVoOffY = 480;   // transpose value field (h 13)
+constexpr int kVoGainY = 502;  // gain bar (h 10)
+constexpr int kVoPanY = 522;   // R47: the per-voice pan bar (h 10)
+constexpr int kVoDelayY = 544; // delay value field (h 13)
+constexpr int kVoMuteY = 566;  // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,572,752,112) -- R43: +32 px; R45: +32 px more;
-// R47: +24 px for the voice panel's PAN row.
-constexpr int kTelPanelY = 572, kTelPanelH = 112;
-constexpr int kTelTitleY = 578, kTelRuleY = 592;
-constexpr int kTelHzY = 602, kTelCentsY = 618, kTelConfY = 634,
-              kTelRatioY = 648;
-// Footer: rule at 692 + one faint line (R43: +32 px; R45: +32 px more;
-// R47: +24 px for the voice panel's PAN row).
-constexpr int kFtrRuleY = 692, kFtrTextY = 698;
+// Telemetry panel: frame(16,604,752,112) -- R43: +32 px; R45: +32 px more;
+// R47: +24 px for the voice panel's PAN row; R48: +32 px for the CHORD
+// panel's MORPH row.
+constexpr int kTelPanelY = 604, kTelPanelH = 112;
+constexpr int kTelTitleY = 610, kTelRuleY = 624;
+constexpr int kTelHzY = 634, kTelCentsY = 650, kTelConfY = 666,
+              kTelRatioY = 680;
+// Footer: rule at 724 + one faint line (R43: +32 px; R45: +32 px more;
+// R47: +24 px; R48: +32 px for the CHORD panel's MORPH row).
+constexpr int kFtrRuleY = 724, kFtrTextY = 730;
 
 // CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
-// layer): frame(16,288,752,128) -- sits between the Low End panel and
-// the Voice panel (the chord layer is the VOICE layer's macro -- visually
-// above the per-voice columns). Row 1: the mode cycler (box + the mode
-// name) left, the seed value field middle, the R button right. Row 2
-// (R43): the MOTION / DRIFT / PAN value fields (the dynamic layer's
-// three controls). R45: +32 px for the PRESET strip.
-constexpr int kChPanelY = 288, kChPanelH = 128;
+// layer + R48, III the morphing layer): frame(16,288,752,160) -- sits
+// between the Low End panel and the Voice panel (the chord layer is the
+// VOICE layer's macro -- visually above the per-voice columns). Row 1:
+// the mode cycler (box + the mode name) left, the seed value field
+// middle, the R button right. Row 2 (R43): the MOTION / DRIFT / SPREAD
+// value fields (the dynamic layer's three controls). Row 3 (R48): the
+// MORPH row -- the target mode cycler (box + name), the target seed
+// field, and the AMOUNT value field (the recipe morph's controls; the
+// live chord is the A side, the target the B side, the amount walks
+// between them). R45: +32 px for the PRESET strip; R48: the panel grew
+// 128 -> 160 px for the MORPH row (every panel below shifts 32 px).
+constexpr int kChPanelY = 288, kChPanelH = 160;
 constexpr int kChRowLabelY = 296, kChRowBoxY = 310, kChRowFieldY = 312;
 constexpr int kChModeX = 24;                       // the cycler box
 constexpr int kChModeNameX = 50;                    // the mode name text
@@ -138,7 +144,15 @@ constexpr int kChRndX = 640, kChRndW = 64, kChRndH = 22;  // the R button
 constexpr int kChRow2LabelY = 340, kChRow2FieldY = 354;
 constexpr int kChMotionX = 24, kChDriftX = 260, kChPanX = 500;
 constexpr int kChDynFieldW = 56;                    // the value-field width
-constexpr int kChStateY = 288 + 110;                // the state line
+// R48 row 3: the morphing layer's controls (the target cycler mirrors
+// row 1's mode cycler; the target seed mirrors the seed field; the
+// AMOUNT value field is the range-field pattern).
+constexpr int kChRow3LabelY = 368, kChRow3FieldY = 382;
+constexpr int kChTargetX = 24;                      // the target cycler box
+constexpr int kChTargetNameX = 50;                  // the target name text
+constexpr int kChTargetSeedX = 400;                 // the target seed field
+constexpr int kChAmountX = 500;                     // the amount field
+constexpr int kChStateY = 288 + 142;                // the state line
 // The seed drag sensitivity: 2 seeds per pixel (a full 0..4095 sweep in
 // ~40 px of vertical drag -- the range-field convention).
 constexpr double kSeedPerPx = 2.0;
@@ -146,6 +160,8 @@ constexpr double kSeedPerPx = 2.0;
 constexpr double kMotionPerPx = 0.016;  // +-1 in ~125 px
 constexpr double kDriftPerPx = 0.006;   // 0..1 in ~167 px
 constexpr double kPanPerPx = 0.006;     // 0..1 in ~167 px
+constexpr double kAmountPerPx = 0.006;  // R48: the morph amount (0..1 in
+                                        // ~167 px, the drift/pan class)
 
 // Drag sensitivities (relative value fields).
 constexpr double kOffsetStPerPx = 0.02;  // 50 px = 1 semitone
@@ -355,6 +371,21 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
                  x, y))
         return set(Ctl::ValueRel, kChordPan,
                    R{kChPanX, kChRow2FieldY, kChDynFieldW, kLeFieldH});
+    // R48 row 3: the morphing layer's controls -- the target mode cycler
+    // (the row-1 cycler pattern: box + name zone), the target seed field,
+    // and the AMOUNT value field (the range-field pattern).
+    if (contains(R{kChTargetX - 4, kChRow3FieldY - 6, 380, kVoBoxH + 12},
+                 x, y))
+        return set(Ctl::Toggle, kMorphMode,
+                   R{kChTargetX, kChRow3FieldY, kVoBoxW, kVoBoxH});
+    if (contains(R{kChTargetSeedX - 4, kChRow3FieldY - 4, kChSeedW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kMorphSeed,
+                   R{kChTargetSeedX, kChRow3FieldY, kChSeedW, kLeFieldH});
+    if (contains(R{kChAmountX - 4, kChRow3FieldY - 4, kChDynFieldW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kMorphAmount,
+                   R{kChAmountX, kChRow3FieldY, kChDynFieldW, kLeFieldH});
 
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
@@ -524,6 +555,10 @@ void MinimalUiModel::press(int x, int y) {
                 discreteEdit(param, plain_[param] >= 13.5
                                        ? 0.0
                                        : plain_[param] + 1.0);
+            else if (param == kMorphMode)  // R48: the target cycler
+                discreteEdit(param, plain_[param] >= 13.5
+                                       ? 0.0
+                                       : plain_[param] + 1.0);
             else
                 discreteEdit(param, plain_[param] > 0.5 ? 0.0 : 1.0);
             break;
@@ -575,7 +610,13 @@ void MinimalUiModel::dragTo(int x, int y) {
     if (!gesture_.active) return;
     if (gesture_.relative) {
         double sens = kOffsetStPerPx;
+        // R48: the delay branch is now BOUNDED to the per-voice block
+        // (ids 9..37) -- the open-ended (param - 9) % 4 == 0 test caught
+        // the appended kMorphAmount (id 65: 56 % 4 == 0) and dragged it
+        // at the delay's 0.4/px instead of the amount's 0.006/px (the
+        // morph_row UI case caught it).
         if (gesture_.param >= kVoiceDelayBase &&
+            gesture_.param <= voiceDelayId(kMaxVoices - 1) &&
             ((gesture_.param - kVoiceDelayBase) % 4 == 0))
             sens = kDelayMsPerPx;
         else if (gesture_.param == kSubRangeLo || gesture_.param == kSubRangeHi)
@@ -590,6 +631,10 @@ void MinimalUiModel::dragTo(int x, int y) {
             sens = kDriftPerPx;    // R43: the drift field
         else if (gesture_.param == kChordPan)
             sens = kPanPerPx;      // R43: the pan field
+        else if (gesture_.param == kMorphSeed)
+            sens = kSeedPerPx;     // R48: the target seed field
+        else if (gesture_.param == kMorphAmount)
+            sens = kAmountPerPx;   // R48: the morph amount field
         const double plain =
             gesture_.startPlain + static_cast<double>(gesture_.startY - y) * sens;
         applyPlain(gesture_.param, plain);
@@ -955,6 +1000,64 @@ void MinimalUiModel::render(UiRenderer& r) const {
         std::snprintf(buf, sizeof(buf), "%.2f", plain_[kChordPan]);
         r.textCenter(kChPanX + kChDynFieldW / 2, kChRow2FieldY + 3, buf,
                      plain_[kChordPan] > 0.0 ? C::kColAccent : C::kColDim);
+        // R48 row 3: the MORPH row. The live chord is the A side; the
+        // TARGET is the B side; the AMOUNT walks the whole stage picture
+        // between them (every voice glides to its seat, the lateness and
+        // stage positions travel, the gains crossfade at equal power).
+        // The row dims at chord Off (the morph is a chord-layer law); the
+        // target seed dims unless the target is Random (the seed's own
+        // law); the AMOUNT highlights when live (> 0 with a target).
+        {
+            const int tmode = static_cast<int>(plain_[kMorphMode] + 0.5);
+            const bool targetOn = tmode > 0;
+            const bool morphLive = chordOn && targetOn &&
+                                   plain_[kMorphAmount] > 0.0;
+            const uint32_t rowDim = chordOn ? C::kColDim : C::kColFaint;
+            r.text(kChTargetX, kChRow3LabelY, "MORPH", rowDim);
+            r.rect(kChTargetX, kChRow3FieldY, kVoBoxW, kVoBoxH,
+                   targetOn ? C::kColAccentDim : C::kColPanelHi);
+            r.frame(kChTargetX, kChRow3FieldY, kVoBoxW, kVoBoxH,
+                    C::kColLine);
+            r.text(kChTargetNameX, kChRow3FieldY + 4,
+                   targetOn ? chord::chordModeName(tmode) : "none",
+                   morphLive ? C::kColAccent
+                             : (targetOn && chordOn ? C::kColDim
+                                                    : C::kColFaint));
+            // the target seed field (dimmed unless the target is Random)
+            r.text(kChTargetSeedX, kChRow3LabelY, "T-SEED", rowDim);
+            r.frame(kChTargetSeedX, kChRow3FieldY, kChSeedW, kLeFieldH,
+                    C::kColLine);
+            std::snprintf(buf, sizeof(buf), "%04d",
+                          static_cast<int>(plain_[kMorphSeed] + 0.5));
+            r.textCenter(kChTargetSeedX + kChSeedW / 2, kChRow3FieldY + 3,
+                         buf, (morphLive && tmode >= 14) ? C::kColAccent
+                                                         : rowDim);
+            // the AMOUNT field (the knob itself)
+            r.text(kChAmountX, kChRow3LabelY, "AMOUNT", rowDim);
+            r.frame(kChAmountX, kChRow3FieldY, kChDynFieldW, kLeFieldH,
+                    C::kColLine);
+            std::snprintf(buf, sizeof(buf), "%.2f", plain_[kMorphAmount]);
+            r.textCenter(kChAmountX + kChDynFieldW / 2, kChRow3FieldY + 3,
+                         buf, morphLive ? C::kColAccent : rowDim);
+            // the live morph census: the morphed recipe's own voice/tone
+            // count (the union stage -- the honest "who is singing now")
+            if (morphLive) {
+                const chord::ChordRecipe ra = chord::chordRecipe(
+                    mode,
+                    static_cast<uint32_t>(plain_[kChordSeed] + 0.5) %
+                        chord::kSeedRange);
+                const chord::ChordRecipe rb = chord::chordRecipe(
+                    tmode,
+                    static_cast<uint32_t>(plain_[kMorphSeed] + 0.5) %
+                        chord::kSeedRange);
+                const chord::ChordRecipe rm = chord::morphRecipe(
+                    ra, rb, plain_[kMorphAmount]);
+                std::snprintf(buf, sizeof(buf), "-> %d voices - %d tones",
+                              rm.nActive, chord::recipeToneCount(rm));
+                r.text(kChAmountX + kChDynFieldW + 16, kChRow3FieldY + 3,
+                       buf, C::kColText);
+            }
+        }
         // The state line (row 3): the precedence law, made visible. R47:
         // the PAN field is retitled SPREAD (it is the stage WIDTH scaler,
         // not a left/right balance) and the per-voice Pan row in the
@@ -964,7 +1067,8 @@ void MinimalUiModel::render(UiRenderer& r) const {
                chordOn
                    ? "chord owns the voice layer -- Pitch transposes; "
                      "Motion/Drift ride the recipe, Spread opens the "
-                     "stage, the Pan knobs nudge voices V1-V8"
+                     "stage, Morph walks it toward the target, the Pan "
+                     "knobs nudge voices V1-V8"
                    : "OFF -- manual voices govern (Transpose, Gain, Pan, "
                      "Mute, Delay, Map); Spread scales the Pan knobs' "
                      "stage",
@@ -1070,7 +1174,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R47 - FIXED 784x712", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R48 - FIXED 784x744", C::kColFaint);
 }
 
 //==========================================================================

@@ -117,3 +117,8 @@ octavox-work/r45/pkg/
 octavox-work/r45/suite_rebuild/
 octavox-work/r45/probe_ab/
 tool-results/
+octavox-work/r48/probe/build_err.txt
+upload/tkr.txt
+upload/tok*.txt
+upload/*token*
+upload/*_tkr*

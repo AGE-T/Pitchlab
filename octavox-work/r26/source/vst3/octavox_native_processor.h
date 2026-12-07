@@ -218,6 +218,17 @@ private:
     bool panActive() const {
         return surface_.chordPan > 0.0 && channels_ > 1;
     }
+    /// R48: is the MORPH layer active (a live chord, a real target, an
+    /// interior amount)? When false the morph branch touches the engine
+    /// ZERO times (the default surface is bit-identical to the pre-R48
+    /// behaviour -- the master neutrality law). The gate is deliberately
+    /// the same shape as dynamicsActive(): amount 0 with a target set is
+    /// still inert (morphRecipe returns A bit for bit at t <= 0 -- the
+    /// short-circuit just saves the target recipe build).
+    bool morphActive() const {
+        return chordActive() && surface_.morphMode >= 0.5 &&
+               surface_.morphAmount > 0.0;
+    }
     /// Push `n` per-voice layer gains through the pan law: pan inactive ->
     /// the BROADCAST setVoiceGain (the R42 call, bit-identical); active ->
     /// per-channel setVoiceGainChannel with layer_gain * pan_gain (the

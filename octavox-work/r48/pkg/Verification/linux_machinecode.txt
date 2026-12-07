@@ -1,0 +1,7 @@
+LINUX MODULE (PitchLab_Lagrange6_Balanced_R48.vst3):
+  ymm uses    : 230
+  vfmadd uses : 11
+  cpuid uses  : 13
+  xgetbv uses : 1
+  X11 refs    : 1
+  size        : 556880

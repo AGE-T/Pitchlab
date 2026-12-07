@@ -321,8 +321,27 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     if (mode <= 0) return;
     const uint32_t seed =
         static_cast<uint32_t>(std::lround(surface_.chordSeed)) % chord::kSeedRange;
-    const chord::ChordRecipe r = chord::chordRecipe(mode, seed);
+    chord::ChordRecipe r = chord::chordRecipe(mode, seed);
     if (r.nActive <= 0) return;  // defensive: the inert recipe
+    // R48 (the Morphing Layer): the equal-power recipe morph toward the
+    // TARGET recipe -- a PURE recipe-space transform BEFORE the unchanged
+    // application law below (everything downstream -- the R43/R44/R46
+    // composition, the pan push, the delay push, setVoices -- sees one
+    // recipe, whatever its origin). The gate: a live chord + a real
+    // target + an interior amount; at the defaults (and at amount 0, or
+    // with no target) the branch is skipped entirely -- the R47 law
+    // untouched, bit-identical (the master neutrality law; the law
+    // itself also returns A bit for bit at t <= 0 -- the double gate is
+    // the doctrine, not a load-bearing branch).
+    if (morphActive()) {
+        const int tmode = static_cast<int>(std::lround(surface_.morphMode));
+        const uint32_t tseed = static_cast<uint32_t>(
+                                   std::lround(surface_.morphSeed)) %
+                               chord::kSeedRange;
+        const chord::ChordRecipe target = chord::chordRecipe(tmode, tseed);
+        if (target.nActive > 0)
+            r = chord::morphRecipe(r, target, surface_.morphAmount);
+    }
     const double g = globalRatio();
     // The R43/R44/R46 composition:
     //   semi_eff = shepard.semi + doublerDetune/100 + drift/100
@@ -612,6 +631,32 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
             applyChordToEngine();
         else
             applyManualGains();
+        return;
+    case ParamId::kMorphMode:  // R48: the morph TARGET's mode
+        surface_.morphMode = plain;
+        dynSamplePos_ = 0;  // a new target = a new recipe mix = the cycle
+                            // restarts at the home phase (the same
+                            // layer-defining law as the chord mode)
+        // Inert at chord Off (the morph is a chord-layer law); at no
+        // target (0) or amount 0 the re-application is the unchanged
+        // live recipe (idempotent, keeps one code path).
+        if (chordActive()) applyChordToEngine();
+        return;
+    case ParamId::kMorphSeed:  // R48: the target's Random seed
+        surface_.morphSeed = plain;
+        dynSamplePos_ = 0;
+        // Meaningful only with target mode 14 (the help text's law); in
+        // every other configuration the re-application is idempotent --
+        // harmless, keeps one code path (the chord seed's own law).
+        if (chordActive()) applyChordToEngine();
+        return;
+    case ParamId::kMorphAmount:  // R48: the continuous morph amount
+        surface_.morphAmount = plain;
+        // NO phase reset: the amount is a MIX POSITION (the same law as
+        // Voice Spread) -- an automated morph ramp must be seamless, and
+        // the voices' travel rides the engine's own ratio glide. The
+        // morph is a chord-layer law: inert at chord Off.
+        if (chordActive()) applyChordToEngine();
         return;
     default: break;
     }

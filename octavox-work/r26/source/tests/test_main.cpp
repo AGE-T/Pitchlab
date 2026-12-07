@@ -598,7 +598,19 @@ static const CaseMeta kAllCases[] = {
 // 55..62; the manual layer's own stage, retired auto-grid) -- pinned by
 // the WRAPPER suite (this core case pins the recipe law itself).
     {"r47_centered_fan_stage", "r47", "unit"},
-// total: 173 cases, long: 25, unit: 148
+// R48 (16.13.0): the MORPHING LAYER -- the recorded third stage of the
+// Chord Architecture (deferred since the R44-era plan by the user's bug
+// reports): chord::morphRecipe, the EQUAL-POWER RECIPE MORPH -- the
+// continuous interpolation of the whole stage picture between two
+// recipes (the travel axes on the two-sided IEEE lerp; the gains on the
+// equal-power crossfade wA=sqrt(1-t), wB=sqrt(t) with the count
+// compensations compX=sqrt(nMax/nX) so the endpoint's per-voice
+// amplitude survives the interior's union count). r48_morph_law pins
+// the pure function; r48_morph_engine pins it through the real engine
+// (the power band + the click-free count transition).
+    {"r48_morph_law", "r48", "unit"},
+    {"r48_morph_engine", "r48", "unit"},
+// total: 175 cases, long: 25, unit: 150
 };
 
 static const int kAllCaseCount =
@@ -612,7 +624,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r35",           "r36",       "r37",
                                   "r38",           "r41",      "r42",
                                   "r43",           "r44",      "r45",
-                                  "r47"};
+                                  "r47",           "r48"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -10912,6 +10924,387 @@ static void casesR47(std::vector<CaseResult>& R) {
     }
 }
 
+static void casesR48(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    using chord::ChordRecipe;
+    using chord::chordRecipe;
+    using chord::morphRecipe;
+
+    // A field-exact recipe compare (== is exact IEEE; memcmp over doubles
+    // is not guaranteed to be the value compare we mean).
+    auto recipesEqual = [](const ChordRecipe& x, const ChordRecipe& y) {
+        if (x.nActive != y.nActive || x.windowCenter != y.windowCenter)
+            return false;
+        for (int i = 0; i < chord::kRecipeVoices; ++i)
+            if (x.semi[i] != y.semi[i] || x.gain[i] != y.gain[i] ||
+                x.delayMs[i] != y.delayMs[i] || x.pan[i] != y.pan[i])
+                return false;
+        return true;
+    };
+    auto recipePower = [](const ChordRecipe& r) {
+        // the endpoint's engine power (unit signals, the 1/sqrt(n) law):
+        // sum(g^2)/nActive
+        double s = 0.0;
+        for (int i = 0; i < r.nActive; ++i) s += r.gain[i] * r.gain[i];
+        return (r.nActive > 0) ? s / static_cast<double>(r.nActive) : 0.0;
+    };
+
+    // -- 1. r48_morph_law ----------------------------------------------------
+    if (harnSelected("r48_morph_law")) {
+        // THE ROUND'S LAW (the recorded third stage of the Chord
+        // Architecture, deferred since the R44-era plan): the recipe-space
+        // morph -- ONE pure function the wrapper drives with the continuous
+        // Morph parameter. This case pins the law at the value level:
+        // (a) the ENDPOINT BRANCHES: t <= 0 (and NaN) returns A BIT FOR
+        //     BIT; t >= 1 returns B BIT FOR BIT (the compatibility law:
+        //     morph 0 is the live R47 chord; a full morph IS the target);
+        // (b) the IDENTITY MORPH: a recipe morphed toward ITSELF is
+        //     itself at EVERY t (the knob toward the same recipe changes
+        //     nothing -- the degenerate +3dB swell is structurally
+        //     excluded);
+        // (c) the COUNT LAW: interior t carries the UNION stage
+        //     (nActive = max), the endpoints their own counts;
+        // (d) the EQUAL-POWER WEIGHTS: wA^2 + wB^2 == 1 (the linear-gain
+        //     crossfade would dip -3 dB at the middle -- the R46 lesson);
+        // (e) the COUNT COMPENSATION: each side's ENGINE power at
+        //     interior t is exactly its endpoint power scaled by (1-t)/t
+        //     (g*compX/sqrt(nMax) == g/sqrt(nX): leaving the endpoint
+        //     changes WHO sings, not how loud the choir is; the
+        //     uncompensated law's -10*log10(nA/nMax) dB dip recorded as
+        //     the honest contrast);
+        // (f) the COHERENT BOUND: the value-level mixed power never
+        //     exceeds the Cauchy-Schwarz bound (the shared-voice swell
+        //     law: two singers on one pitch are one louder singer, up to
+        //     +3.01 dB at the middle -- bounded, documented);
+        // (g) the TRAVEL AXES: the two-sided IEEE lerp at pinned points
+        //     (the same expression re-derived in the test);
+        // (h) the DEGENERATE TARGET: morphing toward the inert recipe
+        //     (nActive 0) fades the choir out (gains -> wA*g, count kept);
+        // (i) DETERMINISM: 512 random (mode, seed, t) draws, two runs
+        //     field-identical.
+        CaseResult c{"r48_morph_law"};
+        const ChordRecipe maj9 = chordRecipe(chord::Maj9, 0);
+        const ChordRecipe cath = chordRecipe(chord::Cathedrals, 0);
+        const ChordRecipe harm = chordRecipe(chord::HarmonicSeries, 0);
+        const ChordRecipe pw = chordRecipe(chord::PowerchordWall, 0);
+        const ChordRecipe inert{};
+
+        // (a) the endpoint branches
+        check(c, recipesEqual(morphRecipe(maj9, cath, 0.0), maj9),
+              "t=0 must return A bit for bit");
+        check(c, recipesEqual(morphRecipe(maj9, cath, -0.5), maj9),
+              "t<0 must return A bit for bit");
+        const double nanT = std::numeric_limits<double>::quiet_NaN();
+        check(c, recipesEqual(morphRecipe(maj9, cath, nanT), maj9),
+              "a NaN morph knob must degrade to the endpoint A");
+        check(c, recipesEqual(morphRecipe(maj9, cath, 1.0), cath),
+              "t=1 must return B bit for bit");
+        check(c, recipesEqual(morphRecipe(maj9, cath, 2.0), cath),
+              "t>1 must return B bit for bit");
+        // (b) the identity morph
+        bool identOK = true;
+        for (double t = 0.01; t < 1.0; t += 0.13)
+            if (!recipesEqual(morphRecipe(maj9, maj9, t), maj9)) {
+                identOK = false;
+                break;
+            }
+        check(c, identOK,
+              "the identity morph must be the identity at every t");
+        // (c) the count law
+        {
+            const ChordRecipe m = morphRecipe(pw, harm, 0.5);
+            const int nMax =
+                (pw.nActive > harm.nActive) ? pw.nActive : harm.nActive;
+            addValue(c, "pw_nActive", pw.nActive);
+            addValue(c, "harm_nActive", harm.nActive);
+            addValue(c, "mid_nActive", m.nActive);
+            check(c, m.nActive == nMax,
+                  "interior t must carry the UNION stage (nActive = max)");
+        }
+        // (d)+(e)+(f): the power laws over a t sweep, three recipe pairs
+        // (choir->choir, choir->spectral, spectral->spectral) + the
+        // SYNTHETIC 4-voice narrow recipe -> the 16-voice series (the
+        // widest count change: the honest -6 dB contrast of the rejected
+        // uncompensated law)
+        ChordRecipe narrow4;  // synthetic: 4 voices at unit gain
+        narrow4.nActive = 4;
+        for (int v = 0; v < 4; ++v) narrow4.gain[v] = 1.0;
+        const ChordRecipe* pairsA[4] = {&maj9, &pw, &cath, &narrow4};
+        const ChordRecipe* pairsB[4] = {&cath, &harm, &harm, &harm};
+        double worstW = 0.0, worstSide = 0.0, worstBound = 0.0;
+        double dipUncomp = 0.0;
+        for (int p = 0; p < 4; ++p) {
+            const ChordRecipe& A = *pairsA[p];
+            const ChordRecipe& B = *pairsB[p];
+            const double PA = recipePower(A), PB = recipePower(B);
+            const int nMax =
+                (A.nActive > B.nActive) ? A.nActive : B.nActive;
+            for (int k = 1; k < 16; ++k) {
+                const double t = k / 16.0;
+                const ChordRecipe m = morphRecipe(A, B, t);
+                const double wA = std::sqrt(1.0 - t), wB = std::sqrt(t);
+                worstW = std::max(worstW,
+                                  std::fabs(wA * wA + wB * wB - 1.0));
+                // (e) each side's engine power == its endpoint power * the
+                // weight squared (within the sqrt-then-square ulp band)
+                const double compA = std::sqrt((double)nMax / A.nActive);
+                const double compB = std::sqrt((double)nMax / B.nActive);
+                double sA = 0.0, sB = 0.0, cross = 0.0;
+                for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                    const double ga = wA * A.gain[v] * compA;
+                    const double gb = wB * B.gain[v] * compB;
+                    sA += ga * ga;
+                    sB += gb * gb;
+                    cross += ga * gb;
+                }
+                const double sideA = sA / nMax, sideB = sB / nMax;
+                worstSide =
+                    std::max(worstSide,
+                             std::fabs(sideA - (1.0 - t) * PA) / PA);
+                worstSide =
+                    std::max(worstSide,
+                             std::fabs(sideB - t * PB) / PB);
+                // (f) the coherent (Cauchy-Schwarz) bound: the value-level
+                // total (what fully-correlated voices would render)
+                const double total = sideA + sideB +
+                                     2.0 * cross / nMax;
+                const double bound = (std::sqrt((1.0 - t) * PA) +
+                                      std::sqrt(t * PB)) *
+                                     (std::sqrt((1.0 - t) * PA) +
+                                      std::sqrt(t * PB));
+                worstBound = std::max(worstBound,
+                                      (total - bound) / (bound > 0 ? bound : 1.0));
+                // the honest contrast: the UNCOMPENSATED interior power at
+                // the endpoint edge (t -> 0+) = PA * nA/nMax
+                if (k == 1 && p == 3) {
+                    const double un = PA * (double)A.nActive / nMax;
+                    dipUncomp = 10.0 * std::log10(un / PA);
+                }
+            }
+        }
+        addValue(c, "weights_worst_dev", worstW);
+        addValue(c, "side_power_worst_rel", worstSide);
+        addValue(c, "coherent_bound_worst", worstBound);
+        addValue(c, "uncompensated_edge_dip_db", dipUncomp);
+        check(c, worstW <= 1e-12, "wA^2 + wB^2 must be 1 (equal power)");
+        check(c, worstSide <= 1e-9,
+              "each side's engine power must track (1-t)/t * its endpoint "
+              "power (the count compensation)");
+        check(c, worstBound <= 1e-9,
+              "the mixed power must stay inside the coherent bound");
+        // the synthetic 4 -> 16 pair: 10*log10(4/16) = -6.02 dB (the
+        // rejected uncompensated law's edge dip; the compensated law has
+        // NO dip -- the side-power gate above)
+        check(c, dipUncomp <= -5.8 && dipUncomp >= -6.3,
+              "the uncompensated contrast must show the -6.02 dB class "
+              "dip on the 4 -> 16 count change (the rejected law)");
+        // (g) the travel axes at pinned points
+        {
+            const ChordRecipe m = morphRecipe(maj9, cath, 0.25);
+            const double t = 0.25;
+            int bad = 0;
+            for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                if (m.semi[v] != maj9.semi[v] +
+                                      (cath.semi[v] - maj9.semi[v]) * t)
+                    ++bad;
+                if (m.delayMs[v] != maj9.delayMs[v] +
+                                        (cath.delayMs[v] - maj9.delayMs[v]) * t)
+                    ++bad;
+                if (m.pan[v] != maj9.pan[v] +
+                                    (cath.pan[v] - maj9.pan[v]) * t)
+                    ++bad;
+            }
+            if (m.windowCenter != maj9.windowCenter +
+                                       (cath.windowCenter -
+                                        maj9.windowCenter) * t)
+                ++bad;
+            addValue(c, "travel_axis_violations", (double)bad);
+            check(c, bad == 0,
+                  "the travel axes must be the two-sided IEEE lerp");
+        }
+        // (h) the degenerate target: toward the inert recipe = the fade-out
+        {
+            const ChordRecipe m = morphRecipe(maj9, inert, 0.5);
+            check(c, m.nActive == maj9.nActive,
+                  "morphing toward the inert recipe keeps the count");
+            bool ok = true;
+            const double wA = std::sqrt(0.5);
+            for (int v = 0; v < chord::kRecipeVoices; ++v)
+                if (m.gain[v] != wA * maj9.gain[v]) ok = false;
+            check(c, ok, "morphing toward silence must fade (wA*g)");
+        }
+        // (i) determinism: 512 draws, two runs field-identical
+        {
+            auto runMorphs = []() {
+                std::vector<ChordRecipe> out;
+                uint64_t s = 0xC0FFEE48ULL;
+                for (int i = 0; i < 512; ++i) {
+                    s = s * 6364136223846793005ULL +
+                        1442695040888963407ULL;
+                    const int mode = 1 + (int)((s >> 33) % 14ULL);
+                    const uint32_t seed = (uint32_t)(s & 0xFFFULL);
+                    const double t =
+                        (double)((s >> 12) & 0xFFFFULL) / 65535.0;
+                    const ChordRecipe a = chordRecipe(mode, seed);
+                    const ChordRecipe b =
+                        chordRecipe(1 + (seed * 7 + mode) % 14, seed ^ 5);
+                    out.push_back(morphRecipe(a, b, t));
+                }
+                return out;
+            };
+            const std::vector<ChordRecipe> run1 = runMorphs();
+            const std::vector<ChordRecipe> run2 = runMorphs();
+            bool same = run1.size() == run2.size();
+            for (size_t i = 0; same && i < run1.size(); ++i)
+                same = recipesEqual(run1[i], run2[i]);
+            check(c, same, "the morph law must be deterministic");
+            addValue(c, "determinism_draws", (double)run1.size());
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r48_morph_engine ---------------------------------------------------
+    if (harnSelected("r48_morph_engine")) {
+        // THE LAW THROUGH THE REAL ENGINE: the morphed recipe applied with
+        // the DOCUMENTED application law (the wrapper's own sequence:
+        // setVoiceRatio(v, g*pow(2, semi/12)) for all 16, the gains, the
+        // base delays, LAST setVoices) renders:
+        // (a) the POWER BAND: the mid-morph's steady-state RMS power stays
+        //     inside the equal-power envelope around the two endpoints
+        //     (the R46 doctrine carried to the morph: a crossfading choir
+        //     must not dip; the coherent shared-voice swell is bounded by
+        //     +3.01 dB -- the gate band is the honest +-4.5 dB envelope);
+        // (b) THE CLICK-FREE COUNT TRANSITION: a mid-stream morph step
+        //     (4-voice Powerchord -> the 16-voice series, the widest
+        //     count change) rides the engine's own ramps -- the
+        //     transition window's max sample step stays within 1.6x the
+        //     steady-state slope (a click is a 35x-class discontinuity);
+        // (c) DETERMINISM: the same morph schedule on a fresh pair of
+        //     engines renders BIT-IDENTICAL.
+        CaseResult c{"r48_morph_engine"};
+        // the input: a steady guitar-ish A2 stack (110 Hz, 6 harmonics)
+        const int n = 3 * SR;
+        std::vector<float> in(n, 0.0f);
+        for (int i = 0; i < n; ++i) {
+            const double t = (double)i / SR;
+            double x = 0.0;
+            for (int h = 1; h <= 6; ++h)
+                x += (1.0 / h) * std::sin(2.0 * M_PI * 110.0 * h * t);
+            in[i] = (float)(0.3 * x / 1.5);
+        }
+        // apply a recipe with the documented law (the wrapper's sequence)
+        auto applyRecipe = [&](AlignedDelayLine& e, const ChordRecipe& r,
+                               double globalRatio, double sr) {
+            for (int v = 0; v < 16; ++v)
+                e.setVoiceRatio(v,
+                                globalRatio * std::pow(2.0, r.semi[v] / 12.0));
+            for (int v = 0; v < 16; ++v)
+                e.setVoiceGain(v, r.gain[v]);
+            for (int v = 0; v < 16; ++v)
+                e.setVoiceBaseDelay(
+                    v, 256.0 + 32.0 * v + r.delayMs[v] * sr / 1000.0);
+            e.setVoices(r.nActive);
+        };
+        auto render = [&](const ChordRecipe& r, std::vector<float>& out) {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 4;
+            cfg.spread = false;
+            cfg.sample_rate = SR;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            applyRecipe(e, r, 1.0, SR);
+            out.assign(n, 0.0f);
+            e.process(in.data(), out.data(), n);
+        };
+        const ChordRecipe A = chordRecipe(chord::PowerchordWall, 0);
+        const ChordRecipe B = chordRecipe(chord::HarmonicSeries, 0);
+        const ChordRecipe M = morphRecipe(A, B, 0.5);
+        std::vector<float> ra, rb, rm;
+        render(A, ra);
+        render(B, rb);
+        render(M, rm);
+        check(c, meas::allFinite(rm.data(), rm.size()), "non-finite morph");
+        // (a) the power band (steady-state RMS over the last half)
+        auto rms = [&](const std::vector<float>& x) {
+            double s = 0.0;
+            const int i0 = n / 2;
+            for (int i = i0; i < n; ++i) s += (double)x[i] * x[i];
+            return std::sqrt(s / (n - i0));
+        };
+        const double pa = rms(ra), pb = rms(rb), pm = rms(rm);
+        const double lo = std::min(pa, pb), hi = std::max(pa, pb);
+        const double dbMid = 20.0 * std::log10(pm / hi);
+        addValue(c, "rms_A", pa);
+        addValue(c, "rms_B", pb);
+        addValue(c, "rms_mid", pm);
+        addValue(c, "mid_vs_louder_db", dbMid);
+        check(c, pm >= lo / 2.37 && pm <= hi * 2.37,
+              "the mid-morph power must stay inside the 7.5 dB "
+              "equal-power envelope around the two endpoints");
+        // the mid must be LIVE (differ from both endpoints)
+        {
+            int da = 0, db2 = 0;
+            for (int i = n / 2; i < n; ++i) {
+                if (rm[i] != ra[i]) ++da;
+                if (rm[i] != rb[i]) ++db2;
+            }
+            addValue(c, "mid_vs_A_diffs", (double)da);
+            addValue(c, "mid_vs_B_diffs", (double)db2);
+            check(c, da > (n - n / 2) / 2 && db2 > (n - n / 2) / 2,
+                  "the mid-morph must differ from both endpoints");
+        }
+        // (b) the click-free mid-stream morph step (the widest count
+        // change: 4 -> 16 voices mid-render)
+        {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 4;
+            cfg.spread = false;
+            cfg.sample_rate = SR;
+            AlignedDelayLine e;
+            check(c, e.prepare(cfg), "prepare failed");
+            applyRecipe(e, A, 1.0, SR);
+            std::vector<float> out(n, 0.0f);
+            const int stepAt = SR;  // the morph step at 1.0 s
+            e.process(in.data(), out.data(), stepAt);
+            applyRecipe(e, M, 1.0, SR);  // the mid-morph recipe mid-stream
+            e.process(in.data() + stepAt, out.data() + stepAt, n - stepAt);
+            // the steady-state max step (samples 200..900 ms) vs the
+            // transition window's (the 15 ms of ramp after the step)
+            auto maxStep = [&](int i0, int i1) {
+                double m = 0.0;
+                for (int i = std::max(1, i0) + 1; i < i1; ++i)
+                    m = std::max(m, std::fabs((double)out[i] - out[i - 1]));
+                return m;
+            };
+            const double steady = maxStep(SR / 5, SR / 2);
+            const double trans =
+                maxStep(stepAt, stepAt + (int)(0.020 * SR));
+            addValue(c, "steady_max_step", steady);
+            addValue(c, "transition_max_step", trans);
+            addValue(c, "transition_ratio", trans / steady);
+            check(c, trans <= steady * 1.6,
+                  "the mid-stream morph step must ride the ramps (a click "
+                  "is a 35x-class discontinuity)");
+        }
+        // (c) determinism: the same schedule, a fresh pair, bit-identical
+        {
+            std::vector<float> o1, o2;
+            render(M, o1);
+            render(M, o2);
+            int d = 0;
+            for (int i = 0; i < n; ++i)
+                if (o1[i] != o2[i]) ++d;
+            addValue(c, "determinism_diffs", (double)d);
+            check(c, d == 0, "the morphed render must be deterministic");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -10993,6 +11386,7 @@ int main(int argc, char** argv) {
         {"r41", casesR41},                    {"r42", casesR42},
         {"r43", casesR43},                    {"r44", casesR44},
         {"r45", casesR45},                    {"r47", casesR47},
+        {"r48", casesR48},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

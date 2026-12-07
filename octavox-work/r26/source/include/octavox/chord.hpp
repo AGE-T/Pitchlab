@@ -168,6 +168,67 @@ struct ChordRecipe {
 /// short-circuits before the engine is touched).
 ChordRecipe chordRecipe(int mode, uint32_t seed);
 
+// ---------------------------------------------------------------------------
+// R48: THE MORPHING LAYER -- the recipe-space morph (the recorded third
+// stage of the accepted Chord Architecture split, R42 static / R43 dynamic
+// / R44 the choir voicing; deferred through R45..R47 by the user's bug
+// reports, now shipped). ONE pure function, the exact surface the wrapper
+// drives: morphRecipe(a, b, t) is the CONTINUOUS interpolation of the
+// whole stage picture -- every voice glides to its seat in the other
+// recipe (the engine's own per-voice ratio glide carries the pitch
+// travel), the singer lateness and the stage positions travel linearly,
+// the Shepard window's center travels with them, and the GAIN PROFILES
+// crossfade on the EQUAL-POWER law (the R46 doctrine carried to the
+// morph: a crossfading choir must not dip).
+//
+// THE LAW (pinned, exact IEEE arithmetic; std::sqrt only -- the ONE
+// transcendental-class function IEEE 754 requires to be correctly
+// rounded, i.e. bit-reproducible on every platform, the same guarantee
+// the engine's own voiceNorm 1/sqrt(nActive) already relies on):
+//
+//   t <= 0        -> a BIT FOR BIT (the compatibility law: morph 0 is
+//                    the live chord, the R47 law untouched)
+//   t >= 1        -> b BIT FOR BIT (the endpoint law: a full morph IS
+//                    the target recipe -- probe-pinned bit-identical to
+//                    running the target plainly on R47)
+//   a == b (bits) -> a at EVERY t (the identity morph: turning the knob
+//                    toward the same recipe changes nothing)
+//   interior t:
+//     nActive = max(a.nActive, b.nActive)  -- the UNION stage: voices
+//                only A uses fade out (their lerped gains walk to 0),
+//                voices only B uses fade in; the count transition rides
+//                the engine's own per-sample norm ramp + the 15 ms
+//                per-voice gain ramps (click-free by construction)
+//     wA = sqrt(1 - t), wB = sqrt(t)       -- the EQUAL-POWER weights
+//                (wA^2 + wB^2 == 1 exactly: the uncorrelated crossfade
+//                keeps the total power -- the linear-gain crossfade
+//                would dip -3 dB at the middle, the exact class the
+//                user's R46 loudness report flagged)
+//     compX = sqrt(nMax / nX)             -- the COUNT COMPENSATION:
+//                at the engine's 1/sqrt(nActive) normalisation, the
+//                endpoint's per-voice amplitude g/sqrt(nA) and the
+//                interior's g*compA/sqrt(nMax) are THE SAME VALUE --
+//                leaving the endpoint changes the count, not the sound
+//                (the uncompensated law would dip -10*log10(nA/nMax)
+//                dB: -6 dB morphing a 4-voice Powerchord toward a
+//                16-voice spectral -- measured, rejected)
+//     gain[v]  = wA*a.gain[v]*compA + wB*b.gain[v]*compB
+//     semi[v], delayMs[v], pan[v], windowCenter:
+//                the two-sided IEEE lerp a + (b - a)*t (the travel axes
+//                -- a pitch, a lateness and a stage seat carry no power;
+//                the linear travel is the glide the engine renders)
+//
+// THE HONEST BOUND (documented, test-pinned): voices that share a pitch
+// in both recipes (both choirs' bass roots, say) sum COHERENTLY at the
+// middle of the knob -- up to +3.01 dB for the shared voice (wA+wB =
+// sqrt(2) at t = 0.5 with equal gains). This is the R44 SECTION-DOUBLING
+// law's own physics (two singers on one pitch are one louder singer),
+// not a defect: the crossfade passes THROUGH it, and the engine's
+// different per-voice base delays keep real shared voices partially
+// decorrelated.
+// ---------------------------------------------------------------------------
+ChordRecipe morphRecipe(const ChordRecipe& a, const ChordRecipe& b, double t);
+
 /// The user-facing mode name ("Off", "Powerchord Wall", ..., "Random").
 /// ASCII, never null; the UI and the parameter help consume it.
 const char* chordModeName(int mode);

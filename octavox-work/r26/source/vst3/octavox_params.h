@@ -70,11 +70,12 @@ constexpr int kEngineVoiceCapacity = 16;
 /// mode) + 2 (R42: the Chord Architecture -- Chord Mode + Chord Seed)
 /// + 3 (R43: the Chord Architecture's dynamic layer -- Chord Motion +
 /// Chord Drift + Chord Pan) + 8 (R47: the per-voice pan -- one L/R
-/// position parameter per manual voice).
-constexpr int kNumParams = 63;
+/// position parameter per manual voice) + 3 (R48: the Morphing Layer --
+/// the morph target's mode + seed + the continuous Morph amount).
+constexpr int kNumParams = 66;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (62 here), so 64 can never bind (documented).
-constexpr int kMaxQueues = 64;
+/// per parameter id (66 here), so 68 can never bind (documented).
+constexpr int kMaxQueues = 68;
 
 //--------------------------------------------------------------------------
 // Parameter ids (VST3 ParamID = index into the fixed serialization order)
@@ -212,7 +213,42 @@ enum ParamId : uint32_t {
     // --     slot v (clamped into [-1,+1]), scaled by Spread with the
     // --     recipe -- nudge any of the first 8 recipe voices without
     // --     leaving the preset.
-    kVoicePanBase = 55
+    kVoicePanBase = 55,
+
+    // -- R48 (the Morphing Layer; ids 63..65, ALL APPENDED: every pre-R48
+    // -- id (0..62) and every domain is unchanged -- DAW automation
+    // -- compatibility). The recorded third stage of the Chord
+    // -- Architecture: the continuous crossfade of the WHOLE recipe
+    // -- toward a TARGET recipe (chord::morphRecipe -- the equal-power
+    // -- recipe morph; see include/octavox/chord.hpp for the full law
+    // -- record). The live chord (Chord Mode + Chord Seed) is the A
+    // -- side; the target below is the B side; the Morph parameter walks
+    // -- between them. All three defaults are the inert 0/0/0 (the morph
+    // -- layer touches the engine ZERO times -- bit-neutral).
+    /// The morph TARGET's chord mode: 0 Off (the DEFAULT -- no target,
+    /// the morph layer INERT at every amount), 1..13 the fixed presets,
+    /// 14 Random (the seeded generator, driven by the target seed).
+    /// Meaningful only in a chord mode (the A side must be live); a
+    /// target equal to the live mode is the identity morph (the knob
+    /// changes nothing -- structurally excluded in the law).
+    kMorphMode = 63,
+    /// The morph target's Random seed, 0..4095 (inert unless the target
+    /// mode = 14; the SAME splitmix64 determinism as the live seed).
+    kMorphSeed = 64,
+    /// The MORPH AMOUNT [0,1], default 0 = the live recipe BIT FOR BIT
+    /// (the compatibility law). 1.0 = the target recipe BIT FOR BIT
+    /// (the endpoint law -- a full morph IS the target). The interior
+    /// walks the equal-power crossfade: every voice glides to its seat
+    /// in the target (the engine's own ratio glide carries the travel),
+    /// the singer lateness and stage positions travel linearly, the
+    /// gain profiles crossfade at equal power with the count
+    /// compensation (leaving the endpoint changes WHO sings, not how
+    /// loud the choir is). AUTOMATABLE: a morph ramp is the musical
+    /// gesture (a choir reshaping itself over a bar). No phase reset
+    /// on the knob (the amount is a mix position, like Voice Spread --
+    /// the target mode/seed edits ARE layer-defining and reset the
+    /// cycle home, like the chord mode/seed).
+    kMorphAmount = 65
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
@@ -369,6 +405,15 @@ struct Surface {
                               ///< +-50c ceiling)
     double chordPan;           ///< [0,1] (the per-voice equal-power pan
                               ///< spread; 0 = unity center, bit-neutral)
+
+    // R48 (param ids 63..65) -- the Morphing Layer (the recorded third
+    // stage of the Chord Architecture; defaults = 0/0/0: the morph layer
+    // is INERT, bit-neutral -- it touches the engine ZERO times)
+    double morphMode;          ///< 0..14 (the morph TARGET's mode; 0 =
+                              ///< no target, the layer inert)
+    double morphSeed;          ///< 0..4095 (the target's Random seed)
+    double morphAmount;        ///< [0,1] (0 = the live recipe bit for
+                              ///< bit; 1 = the target bit for bit)
 };
 
 /// The default surface: every value is the core's own default (see header

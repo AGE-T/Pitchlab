@@ -110,6 +110,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1046,21 +1047,27 @@ static void caseParamMetadata(CaseResult& c) {
 
     // (a) Parameter ID uniqueness: the spec table covers ids 0..38 exactly
     //     once (a 39-bit mask, no holes, no duplicates).
-    uint64_t mask = 0;
+    uint64_t maskLo = 0;   // ids 0..63
+    uint64_t maskHi = 0;   // ids 64..95 (R48: 66 params -- the mask
+                           // outgrew one uint64 at R47's 63)
     int nSpecs = 0;
-    for (uint32_t id = 0; id < 64u; ++id) {
+    for (uint32_t id = 0; id < 96u; ++id) {
         const auto& sp = paramSpec(id);
         if (sp.id != id) continue;  // paramSpec() folds out-of-range to 0
         ++nSpecs;
-        mask |= (1ULL << id);
+        if (id < 64u) maskLo |= (1ULL << id);
+        else maskHi |= (1ULL << (id - 64u));
     }
     addValue(c, "spec_table_entries", nSpecs);
     check(c, nSpecs == kNumParams,
           "spec table must have exactly " + std::to_string(kNumParams) + " entries");
-    const uint64_t wantMask =
-        (kNumParams == 64) ? ~0ULL : ((1ULL << kNumParams) - 1ULL);
-    addValue(c, "id_mask_complete", mask == wantMask ? 1.0 : 0.0);
-    check(c, mask == wantMask,
+    const uint64_t wantLo =
+        (kNumParams >= 64) ? ~0ULL : ((1ULL << kNumParams) - 1ULL);
+    const int hiBits = (kNumParams > 64) ? (kNumParams - 64) : 0;
+    const uint64_t wantHi =
+        (hiBits >= 64) ? ~0ULL : ((1ULL << hiBits) - 1ULL);
+    addValue(c, "id_mask_complete", (maskLo == wantLo && maskHi == wantHi) ? 1.0 : 0.0);
+    check(c, maskLo == wantLo && maskHi == wantHi,
           "parameter ids must be unique and contiguous 0.." +
               std::to_string(kNumParams - 1) + " (mask)");
 
@@ -2309,7 +2316,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 8, "blob version offset self-check failed (R47 v8)");
+        check(c, ver == 9, "blob version offset self-check failed (R48 v9)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2371,12 +2378,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (8 is now the CURRENT version (R47); 7, 6, 5, 4,
-    // 3, 2 and 1 are the supported legacy versions -- an unsupported
+    // (c) wrong version (9 is now the CURRENT version (R48); 8, 7, 6, 5,
+    // 4, 3, 2 and 1 are the supported legacy versions -- an unsupported
     // future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 9;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 10;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3297,10 +3304,13 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     R47: 1.10.0 (the Per-Voice Pan + the Centered Stage; the surface
     //     grows 55 -> 63 params -- ids 55..62 the per-voice stage positions,
     //     the blob rolls v7 -> v8, 16.12.0 core).
+    //     R48: 1.11.0 (the Morphing Layer; the surface grows 63 -> 66
+    //     params -- ids 63..65 the morph target mode/seed + the amount,
+    //     the blob rolls v8 -> v9, 16.13.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.10.0") == 0,
-              "the plugin version must be 1.10.0 (the R47 Per-Voice Pan "
-              "round; 63-param surface, 16.12.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.11.0") == 0,
+              "the plugin version must be 1.11.0 (the R48 Morphing Layer "
+              "round; 66-param surface, 16.13.0 core)");
     }
 }
 
@@ -3384,12 +3394,12 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         }
     }
 
-    // (b) the v8 blob roundtrip: all five chord slots + the R47 per-voice
-    // pan slots save and restore.
+    // (b) the v9 blob roundtrip: all five chord slots + the R47 per-voice
+    // pan slots + the R48 morph slots save and restore.
     {
         auto* p = makeProcessor(Setup{});
         // a non-default, ACTIVE chord surface (mode 3 + seed 777 + the
-        // dynamic layer on + two voices placed off-center)
+        // dynamic layer on + two voices placed off-center + a morph target)
         ParameterChanges ch;
         addEvent(ch, ParamId::kChordMode, 0,
                  normalizedFromPlain(ParamId::kChordMode, 3.0));
@@ -3405,6 +3415,12 @@ static void caseChordParamsAndBlob(CaseResult& c) {
                  normalizedFromPlain(vw::voicePanId(0), -0.6));
         addEvent(ch, vw::voicePanId(2), 0,
                  normalizedFromPlain(vw::voicePanId(2), 0.45));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 2.0));
+        addEvent(ch, ParamId::kMorphSeed, 0,
+                 normalizedFromPlain(ParamId::kMorphSeed, 5.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.65));
         float* dummy[1] = {nullptr};
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
@@ -3412,43 +3428,53 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         auto* p2 = makeProcessor(Setup{});
-        check(c, p2->setState(&ms) == kResultOk, "setState (v8) failed");
+        check(c, p2->setState(&ms) == kResultOk, "setState (v9) failed");
         check(c, vw::plainFromNormalized(ParamId::kChordMode,
                           p2->getParamNormalized(ParamId::kChordMode)) == 3.0,
-              "the chord mode did not survive the v8 blob");
+              "the chord mode did not survive the v9 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordSeed,
                           p2->getParamNormalized(ParamId::kChordSeed)) == 777.0,
-              "the chord seed did not survive the v8 blob");
+              "the chord seed did not survive the v9 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordMotion,
                           p2->getParamNormalized(ParamId::kChordMotion)) == 0.5,
-              "the motion did not survive the v8 blob");
+              "the motion did not survive the v9 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordDrift,
                           p2->getParamNormalized(ParamId::kChordDrift)) == 0.4,
-              "the drift did not survive the v8 blob");
+              "the drift did not survive the v9 blob");
         check(c, vw::plainFromNormalized(ParamId::kChordPan,
                           p2->getParamNormalized(ParamId::kChordPan)) == 0.75,
-              "the pan did not survive the v8 blob");
+              "the pan did not survive the v9 blob");
         check(c, std::abs(vw::plainFromNormalized(vw::voicePanId(0),
                           p2->getParamNormalized(vw::voicePanId(0))) + 0.6) <= 1e-9,
-              "voice 1's pan did not survive the v8 blob");
+              "voice 1's pan did not survive the v9 blob");
         check(c, std::abs(vw::plainFromNormalized(vw::voicePanId(2),
                           p2->getParamNormalized(vw::voicePanId(2))) - 0.45) <= 1e-9,
-              "voice 3's pan did not survive the v8 blob");
-        // the blob size grew by exactly 64 bytes (8 doubles) over v7
+              "voice 3's pan did not survive the v9 blob");
+        check(c, vw::plainFromNormalized(ParamId::kMorphMode,
+                          p2->getParamNormalized(ParamId::kMorphMode)) == 2.0,
+              "the morph target did not survive the v9 blob");
+        check(c, vw::plainFromNormalized(ParamId::kMorphSeed,
+                          p2->getParamNormalized(ParamId::kMorphSeed)) == 5.0,
+              "the morph seed did not survive the v9 blob");
+        check(c, std::abs(vw::plainFromNormalized(ParamId::kMorphAmount,
+                          p2->getParamNormalized(ParamId::kMorphAmount)) - 0.65) <= 1e-9,
+              "the morph amount did not survive the v9 blob");
+        // the blob size grew by exactly 24 bytes (3 doubles) over v8
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v8_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 592 + 64,
-              "the v8 blob must be the v7 size (592) + 64 bytes");
+        addValue(c, "v9_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64 + 24,
+              "the v9 blob must be the v8 size (656) + 24 bytes");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }
 
-    // (c) the v7 + v6 back-compat: a v7-sized blob (the v8 bytes with the
-    // version patched to 7 and the last EIGHT doubles removed) restores
-    // with the per-voice pan slots at their BIT-NEUTRAL defaults (dead
-    // center); a v6-sized blob (three more doubles removed) additionally
-    // restores the dynamic slots at 0/0/0.
+    // (c) the v8 + v7 + v6 back-compat: a v8-sized blob (the v9 bytes with
+    // the version patched to 8 and the last THREE doubles removed) restores
+    // with the morph slots at their BIT-NEUTRAL defaults (no target, amount
+    // 0); a v7-sized blob (eight more doubles removed) additionally restores
+    // the per-voice pan slots at dead center; a v6-sized blob (three more
+    // doubles removed) additionally restores the dynamic slots at 0/0/0.
     {
         auto* p = makeProcessor(Setup{});
         ParameterChanges ch;
@@ -3458,29 +3484,48 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
         p->getState(&ms);
-        // hand-craft the v7 view of the same surface
-        const int32_t v8Size = ms.getSize();
-        std::vector<char> v8(v8Size);
+        // hand-craft the v8 view of the same surface
+        const int32_t v9Size = ms.getSize();
+        std::vector<char> v9(v9Size);
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         int32_t read = 0;
-        ms.read(v8.data(), v8Size, &read);
-        check(c, read == (uint32_t)v8Size, "blob readback failed");
-        std::vector<char> v7(v8.begin(), v8.end() - 64);  // drop the 8 pan doubles
+        ms.read(v9.data(), v9Size, &read);
+        check(c, read == (uint32_t)v9Size, "blob readback failed");
+        std::vector<char> v8(v9.begin(), v9.end() - 24);  // drop the 3 morph doubles
         // patch the version field (bytes 4..7: the int32 after 'OVR1')
-        std::memcpy(v7.data() + 4, "\x07\x00\x00\x00", 4);
-        Steinberg::MemoryStream ms7(v7.data(), (Steinberg::TSize)v7.size());
+        std::memcpy(v8.data() + 4, "\x08\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms8(v8.data(), (Steinberg::TSize)v8.size());
         auto* p2 = makeProcessor(Setup{});
-        check(c, p2->setState(&ms7) == kResultOk,
-              "a hand-crafted v7 blob must still load (the append law)");
+        check(c, p2->setState(&ms8) == kResultOk,
+              "a hand-crafted v8 blob must still load (the append law)");
         check(c, vw::plainFromNormalized(ParamId::kChordMode,
                           p2->getParamNormalized(ParamId::kChordMode)) == 9.0,
+              "a v8 blob must restore the chord mode verbatim");
+        check(c, vw::plainFromNormalized(ParamId::kMorphMode,
+                          p2->getParamNormalized(ParamId::kMorphMode)) == 0.0,
+              "a v8 blob must restore the morph target at the default 0 "
+              "(no target -- the layer inert)");
+        check(c, vw::plainFromNormalized(ParamId::kMorphAmount,
+                          p2->getParamNormalized(ParamId::kMorphAmount)) == 0.0,
+              "a v8 blob must restore the morph amount at the default 0 "
+              "(bit-neutral)");
+        p2->terminate(); p2->release();
+        // the v7 view: eight more doubles dropped (the per-voice pans)
+        std::vector<char> v7(v8.begin(), v8.end() - 64);
+        std::memcpy(v7.data() + 4, "\x07\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms7(v7.data(), (Steinberg::TSize)v7.size());
+        auto* p4 = makeProcessor(Setup{});
+        check(c, p4->setState(&ms7) == kResultOk,
+              "a hand-crafted v7 blob must still load (the append law)");
+        check(c, vw::plainFromNormalized(ParamId::kChordMode,
+                          p4->getParamNormalized(ParamId::kChordMode)) == 9.0,
               "a v7 blob must restore the chord mode verbatim");
         check(c, vw::plainFromNormalized(vw::voicePanId(0),
-                          p2->getParamNormalized(vw::voicePanId(0))) == 0.0,
+                          p4->getParamNormalized(vw::voicePanId(0))) == 0.0,
               "a v7 blob must restore voice 1's pan at the default 0 "
               "(dead center)");
-        p2->terminate(); p2->release();
+        p4->terminate(); p4->release();
         // the v6 view: three more doubles dropped (the dynamic layer)
         std::vector<char> v6(v7.begin(), v7.end() - 24);
         std::memcpy(v6.data() + 4, "\x06\x00\x00\x00", 4);
@@ -4096,6 +4141,331 @@ static void caseChordMotionDeterminism(CaseResult& c) {
           "a different seed must render differently (the seeded drift/recipe)");
 }
 
+static void caseChordMorphApplyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE CROWN (the R48 morph application law): mode 4 (Maj9, a 12-singer
+    // choir) + morph target 2 (Cathedrals, another choir) + amount 0.5 on
+    // a fresh mono processor vs the HAND-DRIVEN core applying the
+    // documented law: morphRecipe(maj9, cathedrals, 0.5) -> the standard
+    // R44+R46 application shape (16x setVoiceRatio with the doubler
+    // detune of the MORPHED delays, 16x setVoiceGain, 16x
+    // setVoiceBaseDelay at the morphed lateness, setVoices(nActive of the
+    // UNION stage)) -> BIT-IDENTICAL audio. Plus the union count law (the
+    // telemetry answers at max(12, 12) -- here 12; a narrower pair pins
+    // the max) and the mid-morph LIVENESS (the render differs from BOTH
+    // endpoints).
+    const int N = 48000;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    const auto ra = octavox::chord::chordRecipe(4, 0);   // Maj9 (the A side)
+    const auto rb = octavox::chord::chordRecipe(2, 0);   // Cathedrals (B)
+    const auto rm = octavox::chord::morphRecipe(ra, rb, 0.5);
+    // the hand-driven reference: the documented law, verbatim
+    std::vector<float> ref(N, 0.0f);
+    {
+        octavox::MultichannelShifter e;
+        const octavox::Config cfg = vw::defaultConfig();
+        check(c, e.prepare(cfg, 1), "reference prepare failed");
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceRatio(
+                v, std::pow(2.0,
+                            (rm.semi[v] +
+                             vw::doublerDetuneCents(v, rm.delayMs[v]) / 100.0) /
+                                12.0));
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceGain(v, rm.gain[v]);
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceBaseDelay(v, vw::choirBaseDelaySamples(
+                                       v, rm.delayMs[v], 48000.0, cfg));
+        e.setVoices(rm.nActive);
+        float* inP[1] = {in.data()};
+        float* oP[1] = {ref.data()};
+        e.process(inP, oP, 1, N);
+    }
+    // the processor: mode 4 + target 2 + amount 0.5 at block 0
+    auto renderMorph = [&]() {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 2.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.5));
+        std::vector<float> out(N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        p->terminate();
+        p->release();
+        return out;
+    };
+    const auto out = renderMorph();
+    long lawDiffs = 0;
+    for (int i = 0; i < N; ++i)
+        if (out[i] != ref[i]) ++lawDiffs;
+    addValue(c, "morph_nActive", rm.nActive);
+    addValue(c, "maj9_nActive", ra.nActive);
+    addValue(c, "cathedrals_nActive", rb.nActive);
+    addValue(c, "morph_vs_handdriven_diffs", (double)lawDiffs);
+    check(c, lawDiffs == 0,
+          "the morphed application must be bit-identical to the "
+          "hand-driven law");
+    // the union count law (Maj9 12 + Cathedrals 12 -> 12; the max pinned
+    // by construction -- the recipes carry their own counts)
+    check(c, rm.nActive == (ra.nActive > rb.nActive ? ra.nActive
+                                                    : rb.nActive),
+          "the morph's count must be the union stage (max)");
+    // the mid-morph LIVENESS: differs from both endpoints (the plain
+    // recipes rendered through the same processor shape)
+    auto renderPlain = [&](int mode) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, (double)mode));
+        std::vector<float> o(N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* oP[1] = {o.data()};
+        driveBlock(p, inP, oP, 1, N, &ch);
+        p->terminate();
+        p->release();
+        return o;
+    };
+    const auto plainA = renderPlain(4);
+    const auto plainB = renderPlain(2);
+    long dA = 0, dB = 0;
+    for (int i = 0; i < N; ++i) {
+        if (out[i] != plainA[i]) ++dA;
+        if (out[i] != plainB[i]) ++dB;
+    }
+    addValue(c, "mid_vs_A_diffs", (double)dA);
+    addValue(c, "mid_vs_B_diffs", (double)dB);
+    check(c, dA > N / 2 && dB > N / 2,
+          "the mid-morph must differ from both endpoints (the layer is "
+          "live)");
+}
+
+static void caseChordMorphBitexact(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE INERT GATE (the R48 master neutrality law): the morph layer
+    // touches the engine ZERO times at the defaults. Three gates:
+    // (a) the default surface: explicit ZERO morph events (ids 63..65)
+    //     vs the untouched default -- BIT-IDENTICAL;
+    // (b) the stronger form: an ACTIVE chord (mode 1) + a TARGET SET
+    //     (mode 9) + explicit amount 0 vs the same chord with NO morph
+    //     events at all -- BIT-IDENTICAL (amount 0 is the live recipe,
+    //     the gate short-circuits);
+    // (c) an active chord + amount 1.0 + NO target (0) vs the same chord
+    //     with no morph events -- BIT-IDENTICAL (no target = the layer
+    //     inert at every amount).
+    const int N = 48000 * 2;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    auto render = [&](ParameterChanges* ch) {
+        auto* p = makeProcessor(Setup{}, 1);
+        std::vector<float> out(N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, ch);
+        p->terminate();
+        p->release();
+        return out;
+    };
+    // (a) the default surface: explicit zeros vs untouched
+    {
+        ParameterChanges chZ;
+        addEvent(chZ, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 0.0));
+        addEvent(chZ, ParamId::kMorphSeed, 0,
+                 normalizedFromPlain(ParamId::kMorphSeed, 0.0));
+        addEvent(chZ, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.0));
+        const auto z = render(&chZ);
+        const auto d = render(nullptr);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (z[i] != d[i]) ++diffs;
+        addValue(c, "default_zero_morph_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "explicit zero morph events must be bit-neutral at the "
+              "default surface");
+    }
+    // (b) active chord + target set + amount 0 vs no morph events
+    {
+        ParameterChanges chZ;  // the chord + the explicit inert morph
+        addEvent(chZ, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        addEvent(chZ, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(chZ, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.0));
+        ParameterChanges chBase;  // the same chord, no morph events
+        addEvent(chBase, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        const auto z = render(&chZ);
+        const auto d = render(&chBase);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (z[i] != d[i]) ++diffs;
+        addValue(c, "amount0_with_target_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "amount 0 with a target set must be the live recipe "
+              "bit-identically");
+    }
+    // (c) active chord + amount 1 + no target vs no morph events
+    {
+        ParameterChanges chN;  // the chord + amount 1 with NO target
+        addEvent(chN, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        addEvent(chN, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 1.0));
+        ParameterChanges chBase;  // the same chord, no morph events
+        addEvent(chBase, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        const auto n = render(&chN);
+        const auto d = render(&chBase);
+        long diffs = 0;
+        for (int i = 0; i < N; ++i)
+            if (n[i] != d[i]) ++diffs;
+        addValue(c, "amount1_no_target_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "amount 1 with NO target must be inert (no target = no "
+              "morph)");
+    }
+}
+
+static void caseChordMorphEndpointDeterminism(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE ENDPOINT LAW (the strongest form): a FULL morph (amount 1.0 +
+    // target B) renders BIT-IDENTICALLY to running the TARGET PLAINLY
+    // (mode B, no morph events) -- the morph collapses to its target.
+    // Plus the DETERMINISM law (the same morph schedule on a fresh pair,
+    // bit-identical) and the mid-block automation precedence (an
+    // in-block amount event takes effect inside the block).
+    const int N = 48000;
+    std::vector<float> in(N);
+    for (int i = 0; i < N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 277.0 * i / 48000.0));
+    auto render = [&](std::function<void(ParameterChanges&)> fill) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        fill(ch);
+        std::vector<float> out(N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        p->terminate();
+        p->release();
+        return out;
+    };
+    // (a) the endpoint law: mode 4 + target 2 + amount 1 == plain mode 2
+    const auto full = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 2.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 1.0));
+    });
+    const auto plain = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 2.0));
+    });
+    long epDiffs = 0;
+    for (int i = 0; i < N; ++i)
+        if (full[i] != plain[i]) ++epDiffs;
+    addValue(c, "full_morph_vs_plain_target_diffs", (double)epDiffs);
+    check(c, epDiffs == 0,
+          "a full morph (amount 1) must BE the target recipe bit for bit");
+    // (b) determinism: the same morph schedule on a fresh pair
+    const auto mid1 = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.37));
+    });
+    const auto mid2 = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.37));
+    });
+    long detDiffs = 0;
+    for (int i = 0; i < N; ++i)
+        if (mid1[i] != mid2[i]) ++detDiffs;
+    addValue(c, "same_schedule_diffs", (double)detDiffs);
+    check(c, detDiffs == 0,
+          "the same morph schedule must render bit-identically");
+    // the mid-morph must be live (differ from the plain A recipe)
+    const auto plainA = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+    });
+    long liveDiffs = 0;
+    for (int i = 0; i < N; ++i)
+        if (mid1[i] != plainA[i]) ++liveDiffs;
+    addValue(c, "mid_vs_plain_A_diffs", (double)liveDiffs);
+    check(c, liveDiffs > N / 2,
+          "the interior morph must differ from the plain A recipe");
+    // (c) the in-block automation precedence: the amount ramps across the
+    // block (offset-0 amount 0.2, offset N/2 amount 0.8) -- the render
+    // must differ from BOTH constant-amount renders (the events took
+    // effect inside the block).
+    const auto ramped = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.2));
+        addEvent(ch, ParamId::kMorphAmount, N / 2,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.8));
+    });
+    const auto c02 = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.2));
+    });
+    const auto c08 = render([](ParameterChanges& ch) {
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 4.0));
+        addEvent(ch, ParamId::kMorphMode, 0,
+                 normalizedFromPlain(ParamId::kMorphMode, 9.0));
+        addEvent(ch, ParamId::kMorphAmount, 0,
+                 normalizedFromPlain(ParamId::kMorphAmount, 0.8));
+    });
+    long d02 = 0, d08 = 0;
+    for (int i = 0; i < N; ++i) {
+        if (ramped[i] != c02[i]) ++d02;
+        if (ramped[i] != c08[i]) ++d08;
+    }
+    addValue(c, "ramp_vs_const02_diffs", (double)d02);
+    addValue(c, "ramp_vs_const08_diffs", (double)d08);
+    check(c, d02 > 0 && d08 > 0,
+          "the in-block amount events must take effect inside the block");
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -4159,6 +4529,9 @@ int main(int argc, char** argv) {
         {"chord_dynamics_bitexact", caseChordDynamicsBitexact},
         {"chord_pan_stereo", caseChordPanStereo},
         {"chord_motion_determinism", caseChordMotionDeterminism},
+        {"chord_morph_apply_law", caseChordMorphApplyLaw},
+        {"chord_morph_bitexact", caseChordMorphBitexact},
+        {"chord_morph_endpoint_and_determinism", caseChordMorphEndpointDeterminism},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

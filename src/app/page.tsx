@@ -543,7 +543,45 @@ import { LowEndAudition } from "../components/lowend-audition";
 // eliminations, host-latency verdict corrected). No new archive zip this round
 // (static-audit round); the delivery cards below remain the R23/R22/R21
 // evidence packages.
-// R47 (current round): THE PER-VOICE PAN + THE CENTERED STAGE — the
+// R48 (current round): THE MORPHING LAYER — the recorded third stage of
+// the Chord Architecture (deferred since the R44-era plan by the user's
+// bug reports), shipped on the user's "mehet az r48": the continuous
+// RECIPE MORPH. The live chord (Chord Mode + Chord Seed) is the A side;
+// the MORPH TARGET (a second recipe, id 63) is the B side; the MORPH
+// parameter (id 65, [0,1]) walks the whole stage picture between them —
+// every voice glides to its seat in the target (the motor's own 15 ms
+// ratio glide carries the travel), the singer lateness and stage
+// positions travel linearly, and the gain profiles crossfade at EQUAL
+// POWER with the COUNT COMPENSATION (wA = sqrt(1-t), wB = sqrt(t):
+// wA^2+wB^2 = 1 exactly; compX = sqrt(nMax/nX) so the endpoint's
+// per-voice amplitude survives the union count — the uncompensated law's
+// -6.02 dB edge dip on a 4 -> 16 voice morph measured and rejected).
+// THE ENDPOINT LAWS ARE BIT-EXACT: morph 0 = the live recipe BIT FOR
+// BIT; a FULL morph IS the target — probe-proven ACROSS ROUNDS (R48 at
+// amount 1 == R47 running the plain target mode, 0/144000); the identity
+// morph (target == mode) changes nothing. Surface: three APPENDED
+// parameters (ids 63..65; kNumParams 63 -> 66, kMaxQueues 68), blob
+// v8 -> v9 (every v1..v8 blob restores, morph slots inert); the UI's
+// CHORD panel gains the MORPH row (the target cycler + T-SEED + AMOUNT
+// + the live morph census "-> N voices - M tones"), 784x712 -> 784x744.
+// Two NEW presets (Choir Morph, Spectral Morph — the pack 28 -> 30).
+// Matrix: core 175/175 Release + ASan/UBSan (2 new r48 cases), wrapper
+// 34/34 (the morph apply-law BIT-IDENTICAL to the hand-driven core,
+// 0/48000), module 19/19, UI 16/16 (the morph_row case; the golden
+// frame re-pinned), validator 47/47; machine-code ymm=230 vfmadd=11
+// (R47-identical SIMD — pure scalar morph). The coexistence probe (the
+// REAL R47 + R48 bundles): ALL LAWS HOLD — 34 checks (the append law,
+// the default lockstep 0/144000, the morph live + deterministic, the
+// CROSS-ROUND endpoint law, the inert gates, the v8 blob chain).
+// Core 16.13.0, plugin 1.11.0, R48 FUIDs. Delivery:
+// PitchLab_R48_MorphingLayer_VST3.zip.
+const R48_REPORT =
+  "/home/z/my-project/octavox-work/r48/pkg/PITCHLAB_ROUND48_FINDINGS.md";
+const R48_REPORT_LOCAL = path.join(
+  process.cwd(),
+  "PITCHLAB_ROUND48_FINDINGS.md",
+);
+// R47 (previous round): THE PER-VOICE PAN + THE CENTERED STAGE — the
 // user's left-bias report on the single PAN control ("HARMONIC SERIES
 // mellett és PAN1-nél a hang bal oldalról szól. Ezt máshol is
 // tapasztaltam. Egy hang mellett is ilyen. Nem teljesen értem az egy
@@ -692,7 +730,10 @@ const ROUND23_ALT =
   "/home/z/my-project/octavox-work/r23/docs/PITCHLAB_R23_DECISION_RECORD.md";
 const LOCAL_FALLBACK = path.join(process.cwd(), "PITCHLAB_R23_YIN_RESEARCH.md");
 
-// R47: the per-voice-pan round build (the current delivery: Linux; the
+// R48: the morphing-layer round build (the current delivery: Linux; the
+// Windows twin built by CI on the push).
+const R48_DEMO_ZIP = "PitchLab_R48_MorphingLayer_VST3.zip";
+// R47: the per-voice-pan round build (the previous delivery: Linux; the
 // Windows twin built by CI on the push).
 const R47_DEMO_ZIP = "PitchLab_R47_PerVoicePan_VST3.zip";
 // R46: the stereo-link round build (the previous delivery: Linux; the
@@ -754,6 +795,7 @@ function readFirstExisting(paths: string[]): string | null {
 }
 
 function readMarkdown(): string {
+  const r48Report = readFirstExisting([R48_REPORT, R48_REPORT_LOCAL]);
   const r47Report = readFirstExisting([R47_REPORT, R47_REPORT_LOCAL]);
   const r46Report = readFirstExisting([R46_REPORT, R46_REPORT_LOCAL]);
   const r45Report = readFirstExisting([R45_REPORT, R45_REPORT_LOCAL]);
@@ -789,13 +831,20 @@ function readMarkdown(): string {
   ]);
   const r23 = readFirstExisting([ROUND23_PATH, ROUND23_ALT, LOCAL_FALLBACK]);
   const parts: string[] = [];
+  if (r48Report)
+    parts.push(r48Report.trim()); // R48 first (current round) — keeps the page H1
   if (r47Report)
-    parts.push(r47Report.trim()); // R47 first (current round) — keeps the page H1
+    parts.push(
+      (parts.length ? "\n\n---\n\n" : "") +
+        r47Report
+          .replace(/^# /m, "## ") // demote the R47 H1 (the R48 keeps the page H1)
+          .trim(),
+    );
   if (r46Report)
     parts.push(
       (parts.length ? "\n\n---\n\n" : "") +
         r46Report
-          .replace(/^# /m, "## ") // demote the R46 H1 (the R47 keeps the page H1)
+          .replace(/^# /m, "## ") // demote the R46 H1 (the R48 keeps the page H1)
           .trim(),
     );
   if (r45Report)
@@ -981,7 +1030,7 @@ function readMarkdown(): string {
 
 function readDelivery() {
   const entries: { fileName: string; url: string; sizeBytes: number; sha256: string | null }[] = [];
-  for (const name of [R47_DEMO_ZIP, R46_DEMO_ZIP, R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
+  for (const name of [R48_DEMO_ZIP, R47_DEMO_ZIP, R46_DEMO_ZIP, R45_DEMO_ZIP, R44_DEMO_ZIP, R43_WIN_ZIP, R43_DEMO_ZIP, R42_DEMO_ZIP, R41_DEMO_ZIP, R40_DEMO_ZIP, R38_DEMO_ZIP, R37_DEMO_ZIP, R36_DEMO_ZIP, R35_DEMO_ZIP, R34_DEMO_ZIP, R33_DEMO_ZIP, R32_DEMO_ZIP, R31_DEMO_ZIP, ZIP_NAME, R22_ZIP_NAME, R21_ZIP_NAME]) {
     try {
       const zipPath = path.join(process.cwd(), "public", name);
       const sizeBytes = fs.statSync(zipPath).size;

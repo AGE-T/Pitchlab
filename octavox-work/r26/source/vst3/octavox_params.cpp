@@ -60,6 +60,10 @@ constexpr ParamDomain kDomChordDrift{0.0, 1.0, 0.0};   // R43: the seeded wander
 constexpr ParamDomain kDomChordPan{0.0, 1.0, 0.0};     // R43: the pan spread
 /// R47: the per-voice stage position (hard left .. dead center .. hard right)
 constexpr ParamDomain kDomVoicePan{-1.0, 1.0, 0.0};
+// R48 (the Morphing Layer): the target mirrors the live chord's domains
+constexpr ParamDomain kDomMorphMode{0.0, 14.0, 1.0};  // the target mode
+constexpr ParamDomain kDomMorphSeed{0.0, 4095.0, 1.0}; // the target seed
+constexpr ParamDomain kDomMorphAmount{0.0, 1.0, 0.0}; // the morph amount
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -180,6 +184,13 @@ const ParamSpec kSpecs[kNumParams] = {
     {voicePanId(5), "Voice 6 Pan", "V6 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 5},
     {voicePanId(6), "Voice 7 Pan", "V7 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 6},
     {voicePanId(7), "Voice 8 Pan", "V8 Pan",  "", kDomVoicePan, 0.0, kAutomate, kUnitVoiceBase + 7},
+    // -- R48 (ids 63..65): the Morphing Layer -- the morph TARGET (the B
+    // side of the recipe morph; the live chord is the A side) + the
+    // continuous Morph amount. All three defaults inert (0/0/0: the layer
+    // touches the engine ZERO times -- bit-neutral).
+    {kMorphMode,   "Morph Target", "MorphMode", "", kDomMorphMode, 0.0, kAutomate, kUnitChord},
+    {kMorphSeed,   "Morph Seed",   "MorphSeed", "", kDomMorphSeed, 0.0, kAutomate, kUnitChord},
+    {kMorphAmount, "Morph",        "Morph",     "", kDomMorphAmount, 0.0, kAutomate, kUnitChord},
     // clang-format on
 };
 
@@ -187,7 +198,8 @@ static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
                   kStereoWidth == 38 && kSubEnable == 39 && kLowXover == 48 &&
                   kLowSolo == 49 && kChordMode == 50 && kChordSeed == 51 &&
                   kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54 &&
-                  kVoicePanBase == 55 && voicePanId(7) == 62,
+                  kVoicePanBase == 55 && voicePanId(7) == 62 &&
+                  kMorphMode == 63 && kMorphSeed == 64 && kMorphAmount == 65,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -384,10 +396,33 @@ const char* const kParamHelp[kNumParams] = {
     "Voice 8 Pan ([-1,+1], default 0 = dead center, bit-neutral; R47): "
     "where voice 8 stands on the stage (manual: own position x Voice "
     "Spread; chord: the offset on the recipe slot's position).",
+    // R48 (ids 63..65): the Morphing Layer
+    "Morph Target (0=none -- the morph layer inert at every amount; 1..13 "
+    "the fixed presets; 14=Random via the Morph Seed; R48): the B side of "
+    "the recipe morph. The live chord (Chord Mode + Chord Seed) is the A "
+    "side; the Morph parameter walks the whole stage picture between "
+    "them -- every voice glides to its seat in the target, the singer "
+    "lateness and stage positions travel, the gain profiles crossfade at "
+    "equal power with the count compensation (leaving the endpoint "
+    "changes WHO sings, not how loud the choir is). A target equal to "
+    "the live mode is the identity morph (the knob changes nothing).",
+    "Morph Seed (0..4095; meaningful only when Morph Target = 14): the "
+    "target recipe's Random seed -- the same splitmix64 determinism as "
+    "the live Chord Seed (every seed a different deterministic target "
+    "choir).",
+    "Morph ([0,1], default 0 = the live recipe BIT FOR BIT -- "
+    "bit-neutral; R48): the continuous recipe morph toward the Morph "
+    "Target. 1.0 = the target recipe BIT FOR BIT (the endpoint law: a "
+    "full morph IS the target). The interior walks the equal-power "
+    "crossfade (wA=sqrt(1-t), wB=sqrt(t): the choir does not dip while "
+    "reshaping); the voices' pitch travel rides the engine's own ratio "
+    "glide -- click-free by construction. AUTOMATABLE: a morph ramp is "
+    "the musical gesture (a choir reshaping itself over a bar). Active "
+    "only in a chord mode with a nonzero target.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 63 parameters");
+              "help text table must cover all 66 parameters");
 
 }  // namespace
 
@@ -495,6 +530,11 @@ Surface defaultSurface() {
     s.chordMotion = 0.0;
     s.chordDrift = 0.0;
     s.chordPan = 0.0;
+    // R48: the Morphing Layer defaults (0/0/0: no target, the layer
+    // INERT -- it touches the engine ZERO times, bit-neutral)
+    s.morphMode = 0.0;
+    s.morphSeed = 0.0;
+    s.morphAmount = 0.0;
     return s;
 }
 
@@ -541,6 +581,9 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
     out[kChordMotion] = s.chordMotion;
     out[kChordDrift] = s.chordDrift;
     out[kChordPan] = s.chordPan;
+    out[kMorphMode] = s.morphMode;    // R48 (ids 63..65)
+    out[kMorphSeed] = s.morphSeed;
+    out[kMorphAmount] = s.morphAmount;
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -576,6 +619,9 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
     s.chordMotion = clampPlain(kChordMotion, in[kChordMotion]);
     s.chordDrift = clampPlain(kChordDrift, in[kChordDrift]);
     s.chordPan = clampPlain(kChordPan, in[kChordPan]);
+    s.morphMode = clampPlain(kMorphMode, in[kMorphMode]);    // R48
+    s.morphSeed = clampPlain(kMorphSeed, in[kMorphSeed]);
+    s.morphAmount = clampPlain(kMorphAmount, in[kMorphAmount]);
 }
 
 //--------------------------------------------------------------------------
@@ -617,7 +663,13 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // pre-R47 session is bit-identical to a pre-R47 build at the same Voice
 // Spread: every recipe position is the recipe's own, every manual voice
 // stands center).
-constexpr int32_t kStateVersion = 8;
+// R48: version 9 appends the three Morphing Layer doubles (param ids
+// 63..65: Morph Target + Morph Seed + Morph). Version 1..8 blobs remain
+// READABLE: the morph slots take the bit-neutral defaults (0/0/0 -- no
+// target, amount 0: a restored pre-R48 session is bit-identical to a
+// pre-R48 build: the morph layer is INERT at no-target).
+constexpr int32_t kStateVersion = 9;
+constexpr int32_t kStateVersionLegacy8 = 8;
 constexpr int32_t kStateVersionLegacy7 = 7;
 constexpr int32_t kStateVersionLegacy6 = 6;
 constexpr int32_t kStateVersionLegacy5 = 5;
@@ -709,7 +761,7 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The plain values, fixed order (slot i == parameter id i; v8 = 63)
+    // The plain values, fixed order (slot i == parameter id i; v9 = 66)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
@@ -724,7 +776,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy7 &&
+        (version != kStateVersion && version != kStateVersionLegacy8 &&
+         version != kStateVersionLegacy7 &&
          version != kStateVersionLegacy6 &&
          version != kStateVersionLegacy5 &&
          version != kStateVersionLegacy4 &&
@@ -737,7 +790,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v5 = (version >= kStateVersionLegacy5);
     const bool v6 = (version >= kStateVersionLegacy6);
     const bool v7 = (version >= kStateVersionLegacy7);
-    const bool v8 = (version >= kStateVersion);
+    const bool v8 = (version >= kStateVersionLegacy8);
+    const bool v9 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -777,17 +831,19 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     // 39..48); v5 appends the R38 Low End Solo (id 49); v6 appends the two
     // R42 Chord Architecture doubles (ids 50..51); v7 appends the three
     // R43 dynamic-layer doubles (ids 52..54); v8 appends the eight R47
-    // per-voice pan doubles (ids 55..62). Pre-fill the whole array with
-    // the DEFAULT surface so a v1..v7 read leaves every missing slot at
+    // per-voice pan doubles (ids 55..62); v9 appends the three R48
+    // Morphing Layer doubles (ids 63..65). Pre-fill the whole array with
+    // the DEFAULT surface so a v1..v8 read leaves every missing slot at
     // its bit-neutral default (width 1.0, both Low End sections off,
     // duck 0, solo off, chord mode Off, motion/drift/pan 0, every voice
-    // pan dead center).
+    // pan dead center, no morph target at amount 0).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v8   ? kNumParams
+    const int blobCount = v9   ? kNumParams
+                          : v8 ? 63
                           : v7 ? 55
                           : v6 ? 52
                           : v5 ? 50

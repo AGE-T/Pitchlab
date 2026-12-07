@@ -158,8 +158,12 @@ public:
     /// hanghoz a UI-on?" -- one L [bar] R position control per voice;
     /// the voice panel grew 116 -> 140 px, every panel below shifted
     /// down by 24 px -- the golden-frame re-pin of the round).
+    /// R48: the height grew 712 -> 744 for the CHORD panel's MORPH row
+    /// (the morphing layer's three controls: the target mode cycler +
+    /// the target seed + the AMOUNT field; the chord panel grew 128 ->
+    /// 160 px, every panel below shifted down by 32 px).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 712;
+    static constexpr int kHeight = 744;
 
 private:
     struct Rect {

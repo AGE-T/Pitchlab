@@ -77,7 +77,7 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.10.0";  // R47: the Per-Voice Pan
+constexpr const char* kPluginVersion = "1.11.0";  // R48: the Morphing Layer
 // + the Centered Stage -- eight per-voice stage-position parameters (ids
 // 55..62, default 0 = dead center = bit-neutral; the manual layer's own
 // stage, the chord layer's per-slot nudge), the spectral family's
