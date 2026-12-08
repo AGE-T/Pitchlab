@@ -2332,3 +2332,43 @@ Work Log:
 Stage Summary:
 - R50 delivered: the web-only round — the / page's UI/UX refactor with the root-rot fix (the copy now derives from the round identity, never the array index; the stale-two-rounds delivery cards are gone), the lazy per-round archive (the 321 kB render wall down to one 7 kB first paint), and the friendly shell (the anchor nav + scrollspy, the at-a-glance card, the honest R49 screenshot, the per-round history table, the theme toggle, the refreshed audition + footer) — all browser-verified, lint clean, the VLM check OK.
 - Next: R51 (the recorded decision points: the deeper morph x wander preset exploration continues; the long-recorded manual-voice surface extension (host parameters for voices 9..16); whatever the user hears on the R49 build — and now, whatever they think of the new surface).
+
+## R50 PUSH CLOSURE (2026-12-08)
+
+**Push**: the delivery a38317d1 (r31-telemetry-demo), via the temp-index
+reconciliation (the sandbox platform had left local main on an unpushed
+platform commit 453b341): the index seeded from origin/r31-telemetry-demo
+(67625b7 — the R49 closure), `git add -A` over the working tree, then the
+MODE-ONLY post-pass (the R45/R49 lesson): 612 mode-flips excluded (the same
+chmod-wave count as the R49 push — the sandbox wave is stable), 6 new paths
+(src/lib/rounds.ts, src/components/round-archive.tsx,
+src/components/theme-provider.tsx, public/r49_editor_demo.png,
+r50_desktop.png, r50_mobile.png), 5 content-changed (the two src/app files,
+the two rewritten components, the worklog), 0 deletions. The push a
+fast-forward 67625b7..a38317d; local main reset onto a38317d —
+local == origin. The pre-add audit (the recorded law): upload/ carried no
+fresh token-named files (tkr.txt still covered by the R48-hardened
+.gitignore patterns; the tracked Ox.vst3 / Pasted Content files unchanged).
+
+**CI**: NO RUN — BY DESIGN. Every path of this push matches the workflow's
+web-only paths-ignore (src/**, public/**, *.png, *.md — the recorded
+"web-only pushes do not trigger the build" law, the workflow's own header
+comment); this round touched no plugin source, no workflow file, no BUNDLE —
+the plugin delivery line stays R49 (the latest plugin CI run remains
+48029177681, green, over the byte-identical r26 source line). The workflow
+stays at BUNDLE PitchLab_Lagrange6_Balanced_R49 — correct for the current
+delivery; the next plugin round rolls it inside its delivery commit (the
+R36/R46/R47 lesson).
+
+**The line state**: origin/r31-telemetry-demo carries the full R31..R49
+plugin delivery line + the R50 web-only round, every plugin round CI-green
+at its own push. The / page (the R50 friendly surface) is live:
+browser-verified end to end (the title/H1, the anchor nav + scrollspy, the
+per-round-labeled delivery history — the root-fix proof, the lazy archive,
+the theme round-trip, the audition Play with live telemetry, 390 == 390 no
+overflow, the footer at the bottom, zero page errors, the zips 200); the
+VLM visual check OK; lint clean; screenshots r50_desktop.png /
+r50_mobile.png. Next: R51 (the recorded decision points: the deeper
+morph x wander preset exploration continues; the long-recorded manual-voice
+surface extension (host parameters for voices 9..16); whatever the user
+hears on the R49 build — and now, whatever they think of the new surface).
