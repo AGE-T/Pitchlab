@@ -2,10 +2,20 @@
 // PITCHLAB HARMONIZER -- the factory preset table: implementation (R45)
 // ============================================================================
 // The single id <-> Surface-field mapping (both directions) + the preset
-// application over the default surface. The 63-parameter mapping is
+// application over the default surface. The 67-parameter mapping is
 // COMPLETE (every id): the UI's preset matcher compares the whole live
 // surface against each factory program, so a preset shows its name only
 // while the surface REALLY equals it (any hand edit -> "Custom").
+//
+// R49'S OWN FINDING (the preset decode audit): the R48 morph programs
+// (Choir Morph, Spectral Morph) shipped with their morph edits SILENTLY
+// DROPPED -- setSurfaceFieldPlain was never extended for ids 63..65 (only
+// the getter was; the decoded shipped blobs carried morphMode 0 /
+// morphAmount 0, so "Choir Morph" sounded as plain Maj9). The setter now
+// covers every id the getter does (morph AND wander), and the R49 pack
+// regeneration carries the fix -- the R48 preset files are superseded by
+// the R49 pack (the shipped-artifact law: the current delivery is the
+// authority).
 // ---------------------------------------------------------------------------
 #include "octavox_presets.h"
 
@@ -53,6 +63,7 @@ double surfaceFieldPlain(const Surface& s, uint32_t id) {
     case kMorphMode: return s.morphMode;      // R48 (the morph programs)
     case kMorphSeed: return s.morphSeed;
     case kMorphAmount: return s.morphAmount;
+    case kChordWander: return s.chordWander;  // R49 (the wander programs)
     default: return 0.0;
     }
 }
@@ -98,6 +109,13 @@ void setSurfaceFieldPlain(Surface& s, uint32_t id, double plain) {
     case kChordMotion: s.chordMotion = plain; break;
     case kChordDrift: s.chordDrift = plain; break;
     case kChordPan: s.chordPan = plain; break;
+    // R49's own fix (the R48 regression): the morph edits now LAND -- the
+    // R48 pack's morph programs shipped with these dropped (the setter
+    // lacked the cases; see the header note).
+    case kMorphMode: s.morphMode = plain; break;      // R48
+    case kMorphSeed: s.morphSeed = plain; break;
+    case kMorphAmount: s.morphAmount = plain; break;
+    case kChordWander: s.chordWander = plain; break;  // R49
     default: break;  // unreachable ids: no-op (defensive)
     }
 }

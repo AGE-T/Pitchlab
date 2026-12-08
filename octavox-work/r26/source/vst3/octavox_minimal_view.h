@@ -162,8 +162,12 @@ public:
     /// (the morphing layer's three controls: the target mode cycler +
     /// the target seed + the AMOUNT field; the chord panel grew 128 ->
     /// 160 px, every panel below shifted down by 32 px).
+    /// R49: the height grew 744 -> 776 for the CHORD panel's WANDER row
+    /// (the section-wandering stage's control: the WANDER amount field +
+    /// the live walk census; the chord panel grew 160 -> 192 px, every
+    /// panel below shifted down by 32 px).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 744;
+    static constexpr int kHeight = 776;
 
 private:
     struct Rect {

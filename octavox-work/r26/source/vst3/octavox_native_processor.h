@@ -229,6 +229,15 @@ private:
         return chordActive() && surface_.morphMode >= 0.5 &&
                surface_.morphAmount > 0.0;
     }
+    /// R49: is the WANDER layer active (a live chord with a nonzero
+    /// amount)? When false the wander branch touches the engine ZERO
+    /// times (the default surface is bit-identical to the pre-R49
+    /// behaviour -- the master neutrality law; the law itself also
+    /// returns r bit for bit at wander 0 and at the home phase -- the
+    /// double gate is the doctrine, not a load-bearing branch).
+    bool wanderActive() const {
+        return chordActive() && surface_.chordWander > 0.0;
+    }
     /// Push `n` per-voice layer gains through the pan law: pan inactive ->
     /// the BROADCAST setVoiceGain (the R42 call, bit-identical); active ->
     /// per-channel setVoiceGainChannel with layer_gain * pan_gain (the

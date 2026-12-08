@@ -71,11 +71,12 @@ constexpr int kEngineVoiceCapacity = 16;
 /// + 3 (R43: the Chord Architecture's dynamic layer -- Chord Motion +
 /// Chord Drift + Chord Pan) + 8 (R47: the per-voice pan -- one L/R
 /// position parameter per manual voice) + 3 (R48: the Morphing Layer --
-/// the morph target's mode + seed + the continuous Morph amount).
-constexpr int kNumParams = 66;
+/// the morph target's mode + seed + the continuous Morph amount)
+/// + 1 (R49: the Section-Wandering Stage -- the Chord Wander amount).
+constexpr int kNumParams = 67;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (66 here), so 68 can never bind (documented).
-constexpr int kMaxQueues = 68;
+/// per parameter id (67 here), so 69 can never bind (documented).
+constexpr int kMaxQueues = 69;
 
 //--------------------------------------------------------------------------
 // Parameter ids (VST3 ParamID = index into the fixed serialization order)
@@ -248,7 +249,30 @@ enum ParamId : uint32_t {
     /// on the knob (the amount is a mix position, like Voice Spread --
     /// the target mode/seed edits ARE layer-defining and reset the
     /// cycle home, like the chord mode/seed).
-    kMorphAmount = 65
+    kMorphAmount = 65,
+
+    // -- R49 (the Section-Wandering Stage; id 66, APPENDED: every pre-R49
+    // -- id (0..65) and every domain is unchanged -- DAW automation
+    // -- compatibility). The recorded fourth stage of the Chord
+    // -- Architecture: the choir's spatial breath. ONE amount parameter:
+    // -- the section block walk (each register section slowly trades its
+    // -- place across the stage as one body, +-0.40), the within-section
+    // -- shuffle (each singer drifts around the moving section, +-0.15)
+    // -- and the doubler trail walk (each section doubler's Haas trail
+    // -- breathes within [8, 40] ms) all ride the SAME amount, on
+    // -- seeded splitmix64 LFO clocks (three INDEPENDENT stream families,
+    // -- never correlating with the R43 pitch drift) derived from the
+    // -- live CHORD SEED -- the seed that fixes the chord fixes its
+    // -- stage walk. Default 0 = bit-neutral (the layer touches the
+    // -- engine ZERO times).
+    /// The section-wandering amount [0,1], default 0 = off (the wander
+    /// layer is INERT, bit-neutral). > 0: the whole standing picture
+    /// breathes -- the sections trade places on the stage over tens of
+    /// seconds, the doublers' trails breathe within the section band.
+    /// Active only in a chord mode (inert at Off); the edit is
+    /// layer-defining (the cycle restarts at its home phase, like the
+    /// drift); bit-exact deterministic everywhere.
+    kChordWander = 66
 };
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
@@ -414,6 +438,13 @@ struct Surface {
     double morphSeed;          ///< 0..4095 (the target's Random seed)
     double morphAmount;        ///< [0,1] (0 = the live recipe bit for
                               ///< bit; 1 = the target bit for bit)
+
+    // R49 (param id 66) -- the Section-Wandering Stage (the recorded
+    // fourth stage of the Chord Architecture; default = 0: the wander
+    // layer is INERT, bit-neutral -- it touches the engine ZERO times)
+    double chordWander;        ///< [0,1] (the section block walk + the
+                              ///< within-section shuffle + the doubler
+                              ///< trail walk, all on the one amount)
 };
 
 /// The default surface: every value is the core's own default (see header
@@ -454,11 +485,11 @@ struct StateData {
     Config cfg;      ///< full engine config (cfg.sample_rate = the rate the
                      ///< engine is to be prepared at)
     int32_t channels;///< informational: bus channel count at save time
-    Surface surface; ///< the 55 plain values
+    Surface surface; ///< the 67 plain values
 };
 
-/// Write magic + version + Config(21 fields) + channels + 55 plain doubles
-/// (v7; see the version history at the layout constants).
+/// Write magic + version + Config(21 fields) + channels + 67 plain doubles
+/// (v10; see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 

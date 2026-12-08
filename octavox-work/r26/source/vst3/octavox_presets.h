@@ -12,9 +12,9 @@
 // The table is PARAMETER-SPACE (id + plain), the exact quantized grid of
 // octavox_params.h -- both consumers land on the same values the host
 // surface defines (the pack through the Surface fields, the UI through
-// normalizedFromPlain/performEdit). The 30 rows are the R42 base pack +
+// normalizedFromPlain/performEdit). The 32 rows are the R42 base pack +
 // the R43 dynamic-layer programs + the R44 choir programs + the R48
-// morph programs, VERBATIM.
+// morph programs + the R49 wander programs, VERBATIM.
 // ---------------------------------------------------------------------------
 #ifndef OCTAVOX_PRESETS_H
 #define OCTAVOX_PRESETS_H
@@ -127,6 +127,21 @@ constexpr PresetParam kChoirMorph[] = {
 constexpr PresetParam kSpectralMorph[] = {
     {kChordMode, 9.0}, {kMorphMode, 13.0}, {kMorphAmount, 0.5},
     {kChordPan, 0.8}, {kWetDry, 0.9}, {kStereoWidth, 1.0}};
+// R49 (the Section-Wandering Stage): the first two wander programs --
+// the standing picture as a STORED gesture (the Chord Wander parameter
+// automated by the program itself; the user grabs the knob from here
+// and rides it live). Wandering Choir: the Maj9 choir rearranging
+// itself on the stage. Processional Morph: the deeper morph-preset
+// exploration (the recorded decision point) -- the choir RESHAPES
+// (Cathedrals -> Maj9 at 0.45) while the stage BREATHES: the two
+// recipe-space transforms composed, the R49 law's own showcase.
+constexpr PresetParam kWanderingChoir[] = {
+    {kChordMode, 4.0}, {kChordPan, 0.65}, {kChordDrift, 0.18},
+    {kChordWander, 0.55}, {kWetDry, 0.85}, {kStereoWidth, 1.0}};
+constexpr PresetParam kProcessionalMorph[] = {
+    {kChordMode, 2.0}, {kMorphMode, 4.0}, {kMorphAmount, 0.45},
+    {kChordWander, 0.50}, {kChordPan, 0.80}, {kWetDry, 0.85},
+    {kFeedback, 0.22}, {kStereoWidth, 1.0}};
 
 }  // namespace preset_edits
 
@@ -163,6 +178,8 @@ constexpr FactoryPreset kFactoryPresets[] = {
     {"Cathedral Choir", preset_edits::kCathedralChoir, 6},
     {"Choir Morph", preset_edits::kChoirMorph, 6},
     {"Spectral Morph", preset_edits::kSpectralMorph, 6},
+    {"Wandering Choir", preset_edits::kWanderingChoir, 6},
+    {"Processional Morph", preset_edits::kProcessionalMorph, 8},
 };
 constexpr int kFactoryPresetCount =
     static_cast<int>(sizeof(kFactoryPresets) / sizeof(kFactoryPresets[0]));

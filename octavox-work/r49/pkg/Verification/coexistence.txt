@@ -1,0 +1,87 @@
+R49 coexistence probe (the Section-Wandering Stage)
+  R49 bundle: vst3/build_r49/VST3/Release/PitchLab_Lagrange6_Balanced_R49.vst3
+  R48 bundle: /home/z/my-project/octavox-work/r48/pkg/PitchLab_Lagrange6_Balanced_R48.vst3
+
+[1] the simultaneous load (the side-by-side law)
+  R49(a) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49(a): exactly one Audio Module Class with the expected id
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  [ok] the factory names differ by the round tag
+  [ok] the versions rolled (1.11.0 -> 1.12.0)
+
+[2] the append law (66 -> 67)
+  R48 parameters: 66, R49 parameters: 67
+  [ok] R48 exposes 66 parameters
+  [ok] R49 exposes 67 parameters (id 66 appended)
+
+[3] the default-surface lockstep (the neutrality law)
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  default surface diffs: 0 / 144000
+  [ok] the default lockstep is bit-identical (0/144000)
+
+[4a] the wander is LIVE + the determinism
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] the same wander surface on a fresh pair is bit-identical
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  walked vs plain: 134990 diffs
+  [ok] the walked render differs from the plain recipe (the stage moved)
+
+[4b] the CROSS-ROUND MORPH LAW at wander 0 (the crown)
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  R49 (mode 4 + target 2 + amount 1, wander 0) vs R48 (plain mode 2): 0 / 144000 diffs
+  [ok] the morph's endpoint law survives the wander layer (a full morph IS the target -- bit-identical across the two rounds)
+
+[4c] the identity gates (the unchanged surfaces)
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  wander 0 (target set, amount 0) vs plain: 0 diffs
+  [ok] wander 0 with an active chord = the plain recipe bit for bit
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  plain mode 4 R49 vs R48: 0 diffs
+  [ok] the unchanged surface renders identically across rounds
+
+[5] the inert gates
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] amount 0 with a target set = the live recipe (inert)
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] amount 1 with NO target = inert
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  plain mode 4 R48 vs R47: 0 diffs
+  [ok] the unchanged surface renders identically across rounds
+
+[6] the state chain (a v9 blob from R48 restores into R49)
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  [ok] R48 getState
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] the v9 blob restores into R49 (the append law)
+  restored: wander 0.000, mode 0.643, seed 0.190, morph target 0.143, amount 0.550
+  [ok] the restored wander slot sits at its inert default 0
+  [ok] the chord surface survives the v9 restore verbatim
+  [ok] the morph surface survives the v9 restore verbatim
+  R48 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R48" id 9F1D258AADD948965E66F2547AA94123 version 1.11.0
+  [ok] R48: exactly one Audio Module Class with the expected id
+  [ok] the same v9 blob restores into a fresh R48
+  restored R49 session vs restored R48 session: 0 / 144000 diffs
+  [ok] the restored blob drives both rounds bit-identically
+
+=====================================================
+ALL LAWS HOLD (0 failures)

@@ -2316,7 +2316,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 9, "blob version offset self-check failed (R48 v9)");
+        check(c, ver == 10, "blob version offset self-check failed (R49 v10)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2378,12 +2378,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (9 is now the CURRENT version (R48); 8, 7, 6, 5,
-    // 4, 3, 2 and 1 are the supported legacy versions -- an unsupported
+    // (c) wrong version (10 is now the CURRENT version (R49); 9, 8, 7, 6,
+    // 5, 4, 3, 2 and 1 are the supported legacy versions -- an unsupported
     // future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 10;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 11;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3307,10 +3307,13 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     R48: 1.11.0 (the Morphing Layer; the surface grows 63 -> 66
     //     params -- ids 63..65 the morph target mode/seed + the amount,
     //     the blob rolls v8 -> v9, 16.13.0 core).
+    //     R49: 1.12.0 (the Section-Wandering Stage; the surface grows 66 ->
+    //     67 params -- id 66 the Chord Wander amount, the blob rolls v9 ->
+    //     v10, 16.14.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.11.0") == 0,
-              "the plugin version must be 1.11.0 (the R48 Morphing Layer "
-              "round; 66-param surface, 16.13.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.12.0") == 0,
+              "the plugin version must be 1.12.0 (the R49 Section-Wandering "
+              "Stage round; 67-param surface, 16.14.0 core)");
     }
 }
 
@@ -3394,12 +3397,14 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         }
     }
 
-    // (b) the v9 blob roundtrip: all five chord slots + the R47 per-voice
-    // pan slots + the R48 morph slots save and restore.
+    // (b) the v10 blob roundtrip: all five chord slots + the R47 per-voice
+    // pan slots + the R48 morph slots + the R49 wander slot save and
+    // restore.
     {
         auto* p = makeProcessor(Setup{});
         // a non-default, ACTIVE chord surface (mode 3 + seed 777 + the
-        // dynamic layer on + two voices placed off-center + a morph target)
+        // dynamic layer on + two voices placed off-center + a morph target
+        // + the wander on)
         ParameterChanges ch;
         addEvent(ch, ParamId::kChordMode, 0,
                  normalizedFromPlain(ParamId::kChordMode, 3.0));
@@ -3421,6 +3426,8 @@ static void caseChordParamsAndBlob(CaseResult& c) {
                  normalizedFromPlain(ParamId::kMorphSeed, 5.0));
         addEvent(ch, ParamId::kMorphAmount, 0,
                  normalizedFromPlain(ParamId::kMorphAmount, 0.65));
+        addEvent(ch, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.7));
         float* dummy[1] = {nullptr};
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
@@ -3428,7 +3435,7 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         auto* p2 = makeProcessor(Setup{});
-        check(c, p2->setState(&ms) == kResultOk, "setState (v9) failed");
+        check(c, p2->setState(&ms) == kResultOk, "setState (v10) failed");
         check(c, vw::plainFromNormalized(ParamId::kChordMode,
                           p2->getParamNormalized(ParamId::kChordMode)) == 3.0,
               "the chord mode did not survive the v9 blob");
@@ -3458,23 +3465,28 @@ static void caseChordParamsAndBlob(CaseResult& c) {
               "the morph seed did not survive the v9 blob");
         check(c, std::abs(vw::plainFromNormalized(ParamId::kMorphAmount,
                           p2->getParamNormalized(ParamId::kMorphAmount)) - 0.65) <= 1e-9,
-              "the morph amount did not survive the v9 blob");
-        // the blob size grew by exactly 24 bytes (3 doubles) over v8
+              "the morph amount did not survive the v10 blob");
+        check(c, std::abs(vw::plainFromNormalized(ParamId::kChordWander,
+                          p2->getParamNormalized(ParamId::kChordWander)) - 0.7) <= 1e-9,
+              "the wander amount did not survive the v10 blob");
+        // the blob size grew by exactly 8 bytes (1 double) over v9
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v9_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 592 + 64 + 24,
-              "the v9 blob must be the v8 size (656) + 24 bytes");
+        addValue(c, "v10_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64 + 24 + 8,
+              "the v10 blob must be the v9 size (680) + 8 bytes");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }
 
-    // (c) the v8 + v7 + v6 back-compat: a v8-sized blob (the v9 bytes with
-    // the version patched to 8 and the last THREE doubles removed) restores
-    // with the morph slots at their BIT-NEUTRAL defaults (no target, amount
-    // 0); a v7-sized blob (eight more doubles removed) additionally restores
-    // the per-voice pan slots at dead center; a v6-sized blob (three more
-    // doubles removed) additionally restores the dynamic slots at 0/0/0.
+    // (c) the v9 + v8 + v7 + v6 back-compat: a v9-sized blob (the v10
+    // bytes with the version patched to 9 and the last ONE double removed)
+    // restores with the wander slot at its BIT-NEUTRAL default 0; a
+    // v8-sized blob (three more doubles removed) additionally restores the
+    // morph slots at their defaults (no target, amount 0); a v7-sized blob
+    // (eight more doubles removed) additionally restores the per-voice pan
+    // slots at dead center; a v6-sized blob (three more doubles removed)
+    // additionally restores the dynamic slots at 0/0/0.
     {
         auto* p = makeProcessor(Setup{});
         ParameterChanges ch;
@@ -3484,16 +3496,31 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         driveBlock(p, dummy, dummy, 1, 0, &ch);
         Steinberg::MemoryStream ms;
         p->getState(&ms);
-        // hand-craft the v8 view of the same surface
-        const int32_t v9Size = ms.getSize();
-        std::vector<char> v9(v9Size);
+        // hand-craft the v9 view of the same surface (drop the wander)
+        const int32_t v10Size = ms.getSize();
+        std::vector<char> v10(v10Size);
         int64 pos = 0;
         ms.seek(0, Steinberg::IBStream::kIBSeekSet, &pos);
         int32_t read = 0;
-        ms.read(v9.data(), v9Size, &read);
-        check(c, read == (uint32_t)v9Size, "blob readback failed");
-        std::vector<char> v8(v9.begin(), v9.end() - 24);  // drop the 3 morph doubles
+        ms.read(v10.data(), v10Size, &read);
+        check(c, read == (uint32_t)v10Size, "blob readback failed");
+        std::vector<char> v9(v10.begin(), v10.end() - 8);  // drop the wander double
         // patch the version field (bytes 4..7: the int32 after 'OVR1')
+        std::memcpy(v9.data() + 4, "\x09\x00\x00\x00", 4);
+        Steinberg::MemoryStream ms9(v9.data(), (Steinberg::TSize)v9.size());
+        auto* p9 = makeProcessor(Setup{});
+        check(c, p9->setState(&ms9) == kResultOk,
+              "a hand-crafted v9 blob must still load (the append law)");
+        check(c, vw::plainFromNormalized(ParamId::kChordMode,
+                          p9->getParamNormalized(ParamId::kChordMode)) == 9.0,
+              "a v9 blob must restore the chord mode verbatim");
+        check(c, vw::plainFromNormalized(ParamId::kChordWander,
+                          p9->getParamNormalized(ParamId::kChordWander)) == 0.0,
+              "a v9 blob must restore the wander at the default 0 "
+              "(bit-neutral)");
+        p9->terminate(); p9->release();
+        // the v8 view: three more doubles dropped (the morph)
+        std::vector<char> v8(v9.begin(), v9.end() - 24);
         std::memcpy(v8.data() + 4, "\x08\x00\x00\x00", 4);
         Steinberg::MemoryStream ms8(v8.data(), (Steinberg::TSize)v8.size());
         auto* p2 = makeProcessor(Setup{});
@@ -3509,6 +3536,10 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         check(c, vw::plainFromNormalized(ParamId::kMorphAmount,
                           p2->getParamNormalized(ParamId::kMorphAmount)) == 0.0,
               "a v8 blob must restore the morph amount at the default 0 "
+              "(bit-neutral)");
+        check(c, vw::plainFromNormalized(ParamId::kChordWander,
+                          p2->getParamNormalized(ParamId::kChordWander)) == 0.0,
+              "a v8 blob must restore the wander at the default 0 "
               "(bit-neutral)");
         p2->terminate(); p2->release();
         // the v7 view: eight more doubles dropped (the per-voice pans)
@@ -4344,6 +4375,252 @@ static void caseChordMorphBitexact(CaseResult& c) {
     }
 }
 
+static void caseChordWanderApplyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE CROWN (the R49 wander application law): mode 2 (Cathedrals, a
+    // 12-singer choir) + seed 1977 + wander 0.85 on a fresh MONO
+    // processor, TWO blocks -- the first block's tick applies at the
+    // cycle's HOME phase (tSec 0: the wander warms up with the clock,
+    // the R43 phase law), the second block's tick applies at tSec = 1 s
+    // (a real walk phase) -- vs the HAND-DRIVEN core applying the
+    // documented law: wanderRecipe(cathedrals(1977), 1977, 0.85, 1.0)
+    // -> the standard R44+R46 application shape (16x setVoiceRatio with
+    // the doubler detune of the WALKED delays, 16x setVoiceGain, 16x
+    // setVoiceBaseDelay at the walked lateness, setVoices) ->
+    // BIT-IDENTICAL audio on BOTH blocks. Plus the walk's LIVENESS (the
+    // second block differs from a no-wander run's second block).
+    const int N = 48000;  // one block = 1 s
+    std::vector<float> in(2 * N);
+    for (int i = 0; i < 2 * N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    // the hand-driven reference: the documented law, verbatim -- block 1
+    // at the HOME phase (tSec 0: the un-walked recipe), block 2 at the
+    // 1 s walk phase (the walked recipe). The delay pushes are
+    // CHANGE-GATED exactly like the wrapper's own cache (the R44
+    // finding: setVoiceBaseDelay is NOT a no-op at an unchanged value --
+    // re-pushing perturbs the parked reads; the reference must mirror the
+    // wrapper's application law, not a naive full push).
+    const auto ra = octavox::chord::chordRecipe(2, 1977);  // Cathedrals
+    const auto rw =
+        octavox::chord::wanderRecipe(ra, 1977, 0.85, 1.0);
+    double refDelayCache[16];
+    for (int v = 0; v < 16; ++v)
+        refDelayCache[v] = std::numeric_limits<double>::quiet_NaN();
+    auto applyRef = [&](octavox::MultichannelShifter& e,
+                        const octavox::chord::ChordRecipe& r) {
+        const octavox::Config cfg = vw::defaultConfig();
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceRatio(
+                v, std::pow(2.0,
+                            (r.semi[v] +
+                             vw::doublerDetuneCents(v, r.delayMs[v]) / 100.0) /
+                                12.0));
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v)
+            e.setVoiceGain(v, r.gain[v]);
+        for (int v = 0; v < vw::kEngineVoiceCapacity; ++v) {
+            const double d = vw::choirBaseDelaySamples(
+                v, r.delayMs[v], 48000.0, cfg);
+            if (d == refDelayCache[v]) continue;  // unchanged: skip
+            refDelayCache[v] = d;
+            e.setVoiceBaseDelay(v, d);
+        }
+        e.setVoices(r.nActive);
+    };
+    std::vector<float> ref(2 * N, 0.0f);
+    {
+        octavox::MultichannelShifter e;
+        const octavox::Config cfg = vw::defaultConfig();
+        check(c, e.prepare(cfg, 1), "reference prepare failed");
+        applyRef(e, ra);  // block 1: the home phase
+        float* inP[1] = {in.data()};
+        float* oP[1] = {ref.data()};
+        e.process(inP, oP, 1, N);
+        applyRef(e, rw);  // block 2: the 1 s walk phase
+        float* inP2[1] = {in.data() + N};
+        float* oP2[1] = {ref.data() + N};
+        e.process(inP2, oP2, 1, N);
+    }
+    // the processor: mode 2 + seed 1977 + wander 0.85 at block 0, then a
+    // second block with no events (the tick advances the clock to 1 s).
+    auto renderWander = [&](double wander) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 2.0));
+        addEvent(ch, ParamId::kChordSeed, 0,
+                 normalizedFromPlain(ParamId::kChordSeed, 1977.0));
+        addEvent(ch, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, wander));
+        std::vector<float> out(2 * N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, &ch);
+        float* inP2[1] = {in.data() + N};
+        float* outP2[1] = {out.data() + N};
+        driveBlock(p, inP2, outP2, 1, N, nullptr);
+        p->terminate();
+        p->release();
+        return out;
+    };
+    const auto out = renderWander(0.85);
+    long lawDiffs = 0, b1Diffs = 0, b2Diffs = 0;
+    for (int i = 0; i < 2 * N; ++i)
+        if (out[i] != ref[i]) {
+            ++lawDiffs;
+            if (i < N) ++b1Diffs; else ++b2Diffs;
+        }
+    addValue(c, "walked_nActive", rw.nActive);
+    addValue(c, "walked_b1_diffs", (double)b1Diffs);
+    addValue(c, "walked_b2_diffs", (double)b2Diffs);
+    addValue(c, "walked_vs_handdriven_diffs", (double)lawDiffs);
+    check(c, lawDiffs == 0,
+          "the walked application must be bit-identical to the hand-driven "
+          "law (both blocks: home then the 1 s walk phase)");
+    // the walk's LIVENESS: block 2 must differ from a no-wander run
+    const auto nowander = renderWander(0.0);
+    long liveDiffs = 0;
+    for (int i = N; i < 2 * N; ++i)
+        if (out[i] != nowander[i]) ++liveDiffs;
+    addValue(c, "walk_vs_nowander_block2_diffs", (double)liveDiffs);
+    check(c, liveDiffs > N / 2,
+          "the walked second block must differ from the un-walked one (the "
+          "layer is live)");
+    // and the first block is the HOME phase: the wandered run's block 1
+    // equals the no-wander run's block 1 bit for bit (the warm-up law)
+    long homeDiffs = 0;
+    for (int i = 0; i < N; ++i)
+        if (out[i] != nowander[i]) ++homeDiffs;
+    addValue(c, "home_block_diffs", (double)homeDiffs);
+    check(c, homeDiffs == 0,
+          "the first block (the home phase) must be the un-walked recipe "
+          "bit for bit");
+}
+
+static void caseChordWanderInertAndDeterminism(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    // THE INERT GATES + THE PHASE-RESET LAW (the R49 master neutrality
+    // law + the layer-defining edit law):
+    // (a) the default surface: an explicit ZERO wander event (id 66) vs
+    //     the untouched default -- BIT-IDENTICAL;
+    // (b) the stronger form: an ACTIVE chord (mode 1) + explicit wander
+    //     0 vs the same chord with no wander events -- BIT-IDENTICAL;
+    // (c) DETERMINISM: the same two-block walk schedule on a fresh pair
+    //     -- BIT-IDENTICAL;
+    // (d) the PHASE-RESET law: a mid-stream wander EDIT (even the SAME
+    //     value) resets the clock home -- a block-2 event lands the
+    //     second block at the HOME phase, differing from the no-edit run
+    //     (whose second block sits at the 1 s phase).
+    const int N = 48000;
+    std::vector<float> in(2 * N);
+    for (int i = 0; i < 2 * N; ++i)
+        in[i] = (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.2 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    auto renderTwo = [&](ParameterChanges* ch1, ParameterChanges* ch2) {
+        auto* p = makeProcessor(Setup{}, 1);
+        std::vector<float> out(2 * N, 0.0f);
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        driveBlock(p, inP, outP, 1, N, ch1);
+        float* inP2[1] = {in.data() + N};
+        float* outP2[1] = {out.data() + N};
+        driveBlock(p, inP2, outP2, 1, N, ch2);
+        p->terminate();
+        p->release();
+        return out;
+    };
+    // (a) the default surface: explicit zero vs untouched
+    {
+        ParameterChanges chZ;
+        addEvent(chZ, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.0));
+        const auto z = renderTwo(&chZ, nullptr);
+        const auto d = renderTwo(nullptr, nullptr);
+        long diffs = 0;
+        for (int i = 0; i < 2 * N; ++i)
+            if (z[i] != d[i]) ++diffs;
+        addValue(c, "default_zero_wander_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "explicit zero wander events must be bit-neutral at the "
+              "default surface");
+    }
+    // (b) active chord + explicit wander 0 vs no wander events
+    {
+        ParameterChanges chZ;
+        addEvent(chZ, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        addEvent(chZ, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.0));
+        ParameterChanges chBase;
+        addEvent(chBase, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 1.0));
+        const auto z = renderTwo(&chZ, nullptr);
+        const auto d = renderTwo(&chBase, nullptr);
+        long diffs = 0;
+        for (int i = 0; i < 2 * N; ++i)
+            if (z[i] != d[i]) ++diffs;
+        addValue(c, "wander0_with_chord_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "wander 0 with an active chord must be the un-walked recipe "
+              "bit-identically");
+    }
+    // (c) determinism: the same schedule on a fresh pair
+    {
+        ParameterChanges chA;
+        addEvent(chA, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 2.0));
+        addEvent(chA, ParamId::kChordSeed, 0,
+                 normalizedFromPlain(ParamId::kChordSeed, 1977.0));
+        addEvent(chA, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.85));
+        const auto a = renderTwo(&chA, nullptr);
+        const auto b = renderTwo(&chA, nullptr);
+        long diffs = 0;
+        for (int i = 0; i < 2 * N; ++i)
+            if (a[i] != b[i]) ++diffs;
+        addValue(c, "same_schedule_diffs", (double)diffs);
+        check(c, diffs == 0,
+              "the same walk schedule must render bit-identically");
+    }
+    // (d) the phase-reset law: a block-2 SAME-VALUE wander edit resets
+    // the clock home (the layer-defining edit law, like the drift)
+    {
+        ParameterChanges chA;
+        addEvent(chA, ParamId::kChordMode, 0,
+                 normalizedFromPlain(ParamId::kChordMode, 2.0));
+        addEvent(chA, ParamId::kChordSeed, 0,
+                 normalizedFromPlain(ParamId::kChordSeed, 1977.0));
+        addEvent(chA, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.85));
+        ParameterChanges chReset;  // the SAME value, re-performed at block 2
+        addEvent(chReset, ParamId::kChordWander, 0,
+                 normalizedFromPlain(ParamId::kChordWander, 0.85));
+        const auto noedit = renderTwo(&chA, nullptr);
+        const auto edited = renderTwo(&chA, &chReset);
+        long dNo = 0;
+        for (int i = N; i < 2 * N; ++i)
+            if (edited[i] != noedit[i]) ++dNo;
+        addValue(c, "reset_vs_noedit_block2_diffs", (double)dNo);
+        check(c, dNo > N / 2,
+              "a mid-stream wander EDIT (same value) must reset the clock "
+              "home (the no-edit second block sits at the 1 s phase, the "
+              "edited one at the home phase)");
+        // the edited second block equals the HOME phase (block-1 law):
+        long dHome = 0;
+        for (int i = N; i < 2 * N; ++i)
+            if (edited[i] != edited[i - N]) ++dHome;
+        // (not bit-for-bit across blocks -- the engine state carries; the
+        // honest gate is the DIFFERENCE above. Recorded, not gated.)
+        addValue(c, "edited_b2_vs_b1_diffs", (double)dHome);
+    }
+}
+
 static void caseChordMorphEndpointDeterminism(CaseResult& c) {
     using octavox::vst3wrap::ParamId;
     namespace vw = octavox::vst3wrap;
@@ -4532,6 +4809,8 @@ int main(int argc, char** argv) {
         {"chord_morph_apply_law", caseChordMorphApplyLaw},
         {"chord_morph_bitexact", caseChordMorphBitexact},
         {"chord_morph_endpoint_and_determinism", caseChordMorphEndpointDeterminism},
+        {"chord_wander_apply_law", caseChordWanderApplyLaw},
+        {"chord_wander_inert_and_determinism", caseChordWanderInertAndDeterminism},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

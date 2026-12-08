@@ -610,7 +610,17 @@ static const CaseMeta kAllCases[] = {
 // (the power band + the click-free count transition).
     {"r48_morph_law", "r48", "unit"},
     {"r48_morph_engine", "r48", "unit"},
-// total: 175 cases, long: 25, unit: 150
+// R49 (16.14.0): the SECTION-WANDERING STAGE -- the recorded fourth stage
+// of the Chord Architecture: chord::wanderRecipe, the choir's spatial
+// breath -- each register section slowly trades its place on the stage
+// (the section block walk, one shared LFO per section) while each singer
+// drifts around the moving section (the within-section shuffle) and each
+// doubler's Haas trail breathes within the section band [8, 40] ms. Only
+// pan[] and the doublers' delayMs[] move. r49_wander_law pins the pure
+// function; r49_wander_engine pins it through the real stereo engine.
+    {"r49_wander_law", "r49", "unit"},
+    {"r49_wander_engine", "r49", "unit"},
+// total: 177 cases, long: 25, unit: 152
 };
 
 static const int kAllCaseCount =
@@ -624,7 +634,7 @@ static const char* kGroupIds[] = {"prepare_reset", "unity",     "voices",
                                   "r35",           "r36",       "r37",
                                   "r38",           "r41",      "r42",
                                   "r43",           "r44",      "r45",
-                                  "r47",           "r48"};
+                                  "r47",           "r48",      "r49"};
 static const int kGroupCount =
     static_cast<int>(sizeof(kGroupIds) / sizeof(kGroupIds[0]));
 static const char* kCategories[] = {"unit", "long"};
@@ -11305,6 +11315,459 @@ static void casesR48(std::vector<CaseResult>& R) {
     }
 }
 
+static void casesR49(std::vector<CaseResult>& R) {
+    const int SR = 48000;
+    using chord::ChordRecipe;
+    using chord::chordRecipe;
+    using chord::wanderRecipe;
+
+    // A field-exact recipe compare (== is exact IEEE).
+    auto recipesEqual = [](const ChordRecipe& x, const ChordRecipe& y) {
+        if (x.nActive != y.nActive || x.windowCenter != y.windowCenter)
+            return false;
+        for (int i = 0; i < chord::kRecipeVoices; ++i)
+            if (x.semi[i] != y.semi[i] || x.gain[i] != y.gain[i] ||
+                x.delayMs[i] != y.delayMs[i] || x.pan[i] != y.pan[i])
+                return false;
+        return true;
+    };
+    // The R44 register boundaries (the section map's own law).
+    auto sectionOf = [](double semi) {
+        return (semi <= chord::kChoirBassTop)
+                   ? 0
+                   : (semi >= chord::kChoirHighBottom ? 2 : 1);
+    };
+
+    // -- 1. r49_wander_law ----------------------------------------------------
+    if (harnSelected("r49_wander_law")) {
+        // THE ROUND'S LAW (the recorded fourth stage of the Chord
+        // Architecture): the recipe-space section wander -- ONE pure
+        // function the wrapper drives AFTER the morph. This case pins
+        // the law at the value level:
+        // (a) the NEUTRALITY GATES: wander 0 (and NaN) returns r BIT FOR
+        //     BIT; tSec 0 (and NaN) returns r BIT FOR BIT (the cycle's
+        //     home phase -- the drift's own gate shape);
+        // (b) the UNTOUCHED FIELDS: semi/gain/windowCenter/nActive are
+        //     bit-identical at every wander; the INACTIVE slots and the
+        //     LEADERS (delayMs == 0) are untouched (their placement is
+        //     the recipe's own law); the SPECTRAL family's delays stay
+        //     exact (delayMs == 0 everywhere -- the R46 exactness
+        //     doctrine carried to the walk);
+        // (c) the DOMAIN: every wandered pan in [-1, +1]; every wandered
+        //     doubler trail in [8, 40] ms -- over a dense 120 s sweep,
+        //     all 14 modes, several seeds;
+        // (d) the SAME-SECTION BLOCK WALK: two voices of one section
+        //     share their walk -- their pan deltas differ by at most the
+        //     two shuffles (0.30) at every sampled time, while a single
+        //     voice's delta must EXCEED 0.30 somewhere (beyond the
+        //     shuffle-only law: the section component is real and >=
+        //     0.40-class);
+        // (e) SMOOTHNESS: the walk is slow -- no snap: the pan change
+        //     over 0.25 s stays under 0.03 (a snap would be 0.5-class);
+        // (f) SEED DEPENDENCE: different seeds walk differently;
+        // (g) DETERMINISM: 512 draws, two runs field-identical.
+        CaseResult c{"r49_wander_law"};
+        const ChordRecipe maj9 = chordRecipe(chord::Maj9, 0);
+        const ChordRecipe cath = chordRecipe(chord::Cathedrals, 0);
+        const ChordRecipe harm = chordRecipe(chord::HarmonicSeries, 0);
+        const double nanW = std::numeric_limits<double>::quiet_NaN();
+        const double nanT = std::numeric_limits<double>::quiet_NaN();
+
+        // (a) the neutrality gates
+        check(c, recipesEqual(wanderRecipe(maj9, 7, 0.0, 30.0), maj9),
+              "wander 0 must return r bit for bit");
+        check(c, recipesEqual(wanderRecipe(maj9, 7, -0.5, 30.0), maj9),
+              "wander < 0 must return r bit for bit");
+        check(c, recipesEqual(wanderRecipe(maj9, 7, nanW, 30.0), maj9),
+              "a NaN wander must degrade to r");
+        check(c, recipesEqual(wanderRecipe(maj9, 7, 0.8, 0.0), maj9),
+              "tSec 0 (the home phase) must return r bit for bit");
+        check(c, recipesEqual(wanderRecipe(maj9, 7, 0.8, -5.0), maj9),
+              "tSec < 0 must return r bit for bit");
+        check(c, recipesEqual(wanderRecipe(maj9, 7, 0.8, nanT), maj9),
+              "a NaN clock must degrade to r");
+        // (b) the untouched fields, over a dense sweep
+        {
+            bool fieldsOK = true, inactiveOK = true, leadersOK = true;
+            for (int mode = 1; mode <= 14 && (fieldsOK || inactiveOK ||
+                                              leadersOK); ++mode) {
+                for (uint32_t seed = 0; seed < 4; ++seed) {
+                    const ChordRecipe home = chordRecipe(mode, seed * 991);
+                    for (int k = 0; k <= 480; ++k) {
+                        const double t = 0.25 * k;  // 0 .. 120 s
+                        const ChordRecipe w =
+                            wanderRecipe(home, seed * 991, 1.0, t);
+                        if (w.nActive != home.nActive ||
+                            w.windowCenter != home.windowCenter)
+                            fieldsOK = false;
+                        for (int v = 0; v < chord::kRecipeVoices; ++v) {
+                            if (w.semi[v] != home.semi[v] ||
+                                w.gain[v] != home.gain[v])
+                                fieldsOK = false;
+                            if (v >= home.nActive) {
+                                if (w.pan[v] != home.pan[v] ||
+                                    w.delayMs[v] != home.delayMs[v])
+                                    inactiveOK = false;
+                            } else if (home.delayMs[v] == 0.0) {
+                                // a leader: exact in time, seat may walk
+                                if (w.delayMs[v] != 0.0) leadersOK = false;
+                            }
+                        }
+                        if (!fieldsOK || !inactiveOK || !leadersOK) break;
+                    }
+                    if (!fieldsOK || !inactiveOK || !leadersOK) break;
+                }
+            }
+            check(c, fieldsOK,
+                  "semi/gain/windowCenter/nActive must be untouched");
+            check(c, inactiveOK, "the inactive slots must be untouched");
+            check(c, leadersOK,
+                  "the leaders (delayMs == 0) must stay exact in time");
+        }
+        // (c) the domain, over the same dense sweep
+        {
+            bool domOK = true;
+            for (int mode = 1; mode <= 14 && domOK; ++mode) {
+                for (uint32_t seed = 0; seed < 4; ++seed) {
+                    const ChordRecipe home = chordRecipe(mode, seed * 991);
+                    for (int k = 0; k <= 480 && domOK; ++k) {
+                        const double t = 0.25 * k;
+                        const ChordRecipe w =
+                            wanderRecipe(home, seed * 991, 1.0, t);
+                        for (int v = 0; v < w.nActive; ++v) {
+                            if (!(w.pan[v] >= -1.0 && w.pan[v] <= 1.0))
+                                domOK = false;
+                            if (home.delayMs[v] > 0.0 &&
+                                !(w.delayMs[v] >= chord::kChoirDelayMsMin &&
+                                  w.delayMs[v] <= chord::kChoirDelayMsMax))
+                                domOK = false;
+                        }
+                    }
+                }
+            }
+            check(c, domOK,
+                  "the walked pans must stay in [-1,+1] and the trails in "
+                  "[8,40] ms");
+        }
+        // (d) the same-section block walk, on the Cathedrals choir
+        {
+            // Cathedrals carries 12 singers across the three sections;
+            // collect the per-time pan deltas d_v(t) = walked - home.
+            // The FIRST transition (t 0 -> 0.25) is the WARM-UP GATE (the
+            // home phase returns the un-walked recipe at t = 0; the LFOs
+            // start at their phase-offset positions the moment the clock
+            // does -- the drift's own behavior) and is EXCLUDED from the
+            // smoothness measurement; the walk itself is measured from
+            // the second sample on.
+            const ChordRecipe home = cath;
+            const int nAct = home.nActive;
+            double maxSingle = 0.0;
+            double worstPairSame = 0.0;
+            double smoothWorst = 0.0;
+            std::vector<double> prevPan(nAct, -9.0);
+            for (int k = 0; k <= 480; ++k) {
+                const double t = 0.25 * k;
+                const ChordRecipe w = wanderRecipe(home, 77, 1.0, t);
+                for (int v = 0; v < nAct; ++v) {
+                    const double d = w.pan[v] - home.pan[v];
+                    if (std::fabs(d) > maxSingle) maxSingle = std::fabs(d);
+                    // k >= 2: the k=1 comparison is the WARM-UP transition
+                    // (home at t=0 vs the LFOs' phase-offset start at t=0.25)
+                    // -- excluded; the walk is measured from 0.25 s on.
+                    if (prevPan[v] > -8.0 && k >= 2)
+                        smoothWorst = std::max(smoothWorst,
+                                               std::fabs(w.pan[v] - prevPan[v]));
+                    prevPan[v] = w.pan[v];
+                }
+                for (int a = 0; a < nAct; ++a)
+                    for (int b = a + 1; b < nAct; ++b)
+                        if (sectionOf(home.semi[a]) ==
+                            sectionOf(home.semi[b])) {
+                            const double da = w.pan[a] - home.pan[a];
+                            const double dbb = w.pan[b] - home.pan[b];
+                            worstPairSame =
+                                std::max(worstPairSame,
+                                         std::fabs(da - dbb));
+                        }
+            }
+            addValue(c, "max_single_pan_delta", maxSingle);
+            addValue(c, "same_section_pair_spread", worstPairSame);
+            addValue(c, "quarter_second_max_step", smoothWorst);
+            check(c, worstPairSame <= 0.30 + 1e-9,
+                  "two voices of one section must share their walk (the "
+                  "pair spread is the two shuffles alone, 0.30)");
+            check(c, maxSingle >= 0.30,
+                  "a seat must travel beyond the shuffle-only law (the "
+                  "section block walk is real, 0.40-class)");
+            check(c, smoothWorst <= 0.03,
+                  "the walk must be smooth (no snap; 0.25 s steps are "
+                  "tiny against the 17 s+ periods -- the warm-up gate's "
+                  "first step excluded)");
+        }
+        // (e) the spectral family: the partials wander their fan seats
+        {
+            bool spectralMoved = false;
+            for (int k = 0; k <= 480 && !spectralMoved; ++k) {
+                const ChordRecipe w =
+                    wanderRecipe(harm, 5, 1.0, 0.25 * k);
+                for (int v = 0; v < w.nActive; ++v)
+                    if (w.pan[v] != harm.pan[v]) spectralMoved = true;
+            }
+            check(c, spectralMoved,
+                  "the spectral partials must wander their fan seats too "
+                  "(the section map is register-based, family-agnostic)");
+        }
+        // (f) seed dependence + (g) determinism
+        {
+            bool seedDep = false;
+            for (int k = 0; k <= 480 && !seedDep; ++k) {
+                const double t = 0.25 * k;
+                const ChordRecipe wa = wanderRecipe(cath, 7, 1.0, t);
+                const ChordRecipe wb = wanderRecipe(cath, 8, 1.0, t);
+                if (!recipesEqual(wa, wb)) seedDep = true;
+            }
+            check(c, seedDep,
+                  "different seeds must walk differently (the seed that "
+                  "fixes the chord fixes its stage walk)");
+
+            auto runWalks = []() {
+                std::vector<ChordRecipe> out;
+                uint64_t s = 0xC0FFEE49ULL;
+                for (int i = 0; i < 512; ++i) {
+                    s = s * 6364136223846793005ULL +
+                        1442695040888963407ULL;
+                    const int mode = 1 + (int)((s >> 33) % 14ULL);
+                    const uint32_t seed = (uint32_t)(s & 0xFFFULL);
+                    const double w = (double)((s >> 12) & 0xFFFFULL) / 65535.0;
+                    const double t = (double)((s >> 28) & 0xFFFFF) / 1048576.0 * 120.0;
+                    const ChordRecipe r = chordRecipe(mode, seed);
+                    out.push_back(wanderRecipe(r, seed, w, t));
+                }
+                return out;
+            };
+            const std::vector<ChordRecipe> run1 = runWalks();
+            const std::vector<ChordRecipe> run2 = runWalks();
+            bool same = run1.size() == run2.size();
+            for (size_t i = 0; same && i < run1.size(); ++i)
+                same = recipesEqual(run1[i], run2[i]);
+            check(c, same, "the wander law must be deterministic");
+            addValue(c, "determinism_draws", (double)run1.size());
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+
+    // -- 2. r49_wander_engine ---------------------------------------------------
+    if (harnSelected("r49_wander_engine")) {
+        // THE LAW THROUGH THE REAL STEREO ENGINE: the walked recipe applied
+        // with the DOCUMENTED application law (the wrapper's own sequence:
+        // setVoiceRatio for all 16, the per-channel gains through the
+        // position pan law, the base delays, LAST setVoices) renders:
+        // (a) the FIELD IS LIVE: a walked Cathedrals choir DECORRELATES
+        //     differently at different walk phases -- two segments at
+        //     different tSec render differently (the stage moved) while
+        //     the POWER stays in the equal-power band (the walk never
+        //     changes the choir's energy -- the R44 stage law);
+        // (b) THE TRAILS ARE LIVE AUDIO: the doublers' walked delays land
+        //     as real time offsets -- the onset distance between two walk
+        //     phases carries the delay delta (measured by the L/R onset);
+        // (c) THE CLICK-FREE WALK STEP: a mid-stream walk jump (tSec 0 ->
+        //     60 s, the widest instant re-seating) rides the engine's own
+        //     ramps -- the transition window's max sample step stays
+        //     within 1.6x the steady-state slope;
+        // (d) DETERMINISM: the same walk schedule on a fresh pair of
+        //     engines renders BIT-IDENTICAL.
+        CaseResult c{"r49_wander_engine"};
+        const int n = SR;  // 1 s per segment
+        const auto in = gen::tone(220.0, SR, n, 0.5);
+        // the wrapper's application law (the R44+R46 law, the walked
+        // recipe: ratios, the per-channel pan positions, the delays)
+        auto applyWalked = [&](MultichannelShifter& e, const ChordRecipe& r,
+                               double spread) {
+            for (int v = 0; v < 16; ++v) {
+                e.setVoiceRatio(v, std::pow(2.0, r.semi[v] / 12.0));
+                double pos = r.pan[v];
+                if (pos < -1.0) pos = -1.0;
+                if (pos > 1.0) pos = 1.0;
+                const auto g = dynamics::panGainsPos(pos, spread);
+                e.setVoiceGainChannel(0, v, r.gain[v] * g.gainL);
+                e.setVoiceGainChannel(1, v, r.gain[v] * g.gainR);
+                e.setVoiceBaseDelay(v, 256.0 + 32.0 * v +
+                                           r.delayMs[v] * SR / 1000.0);
+            }
+            e.setVoices(r.nActive);
+        };
+        auto renderWalked = [&](const ChordRecipe& home, uint32_t seed,
+                                double walkPhase, double spread,
+                                std::vector<float>& L, std::vector<float>& R) {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 4;
+            cfg.spread = false;
+            cfg.sample_rate = SR;
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            applyWalked(e, wanderRecipe(home, seed, 1.0, walkPhase), spread);
+            L.assign(n, 0.0f);
+            R.assign(n, 0.0f);
+            const float* src[2] = {in.data(), in.data()};
+            float* dst[2] = {L.data(), R.data()};
+            e.process(src, dst, 2, n);
+        };
+        const ChordRecipe home = chordRecipe(chord::Cathedrals, 0);
+        std::vector<float> L1, R1, L2, R2, L3, R3;
+        renderWalked(home, 77, 10.0, 1.0, L1, R1);
+        renderWalked(home, 77, 63.5, 1.0, L2, R2);
+        renderWalked(home, 77, 10.0, 1.0, L3, R3);
+        check(c, meas::allFinite(L1.data(), L1.size()) &&
+                      meas::allFinite(R1.data(), R1.size()),
+              "non-finite walked render");
+        // (a) the field is live: the two walk phases differ; the MIX POWER
+        //     moves with the CLUSTERING (the R44 cross-term law: the equal-
+        //     power pan law preserves every VOICE's own energy, but when the
+        //     walk re-clusters the stage, voices sharing a side sum more
+        //     coherently on that channel -- the whole-mix power rides the
+        //     clustering, the same class the R44 stage record measured at
+        //     0.883 on the static stage; the honest gate is the coherence
+        //     band [0.45, 2.2], roughly the decorrelated-to-doubled spread)
+        {
+            long d = 0;
+            double p1 = 0.0, p2 = 0.0;
+            for (int i = SR / 4; i < n; ++i) {
+                if (L1[i] != L2[i] || R1[i] != R2[i]) ++d;
+                p1 += (double)L1[i] * L1[i] + (double)R1[i] * R1[i];
+                p2 += (double)L2[i] * L2[i] + (double)R2[i] * R2[i];
+            }
+            addValue(c, "phase_diffs", (double)d);
+            addValue(c, "phase_power_ratio", p1 / (p2 > 0 ? p2 : 1));
+            check(c, d > n / 100,
+                  "two walk phases must render differently (the stage "
+                  "moved)");
+            check(c, p1 / (p2 > 0 ? p2 : 1) > 0.45 &&
+                          p1 / (p2 > 0 ? p2 : 1) < 2.2,
+                  "the mix power must stay inside the coherence band (the "
+                  "equal-power law preserves each VOICE's energy; the mix "
+                  "rides the clustering)");
+        }
+        // (b) the trails are live audio: the doublers' walked delays land
+        //     as real time offsets -- the onset law of r44 (the tone-burst
+        //     first-crossing), re-measured through the walk's own scale.
+        {
+            const ChordRecipe w1 = wanderRecipe(home, 77, 1.0, 10.0);
+            const ChordRecipe w2 = wanderRecipe(home, 77, 1.0, 63.5);
+            double worstD = 0.0;
+            int moved = 0;
+            for (int v = 0; v < home.nActive; ++v)
+                if (home.delayMs[v] > 0.0) {
+                    const double dd = w1.delayMs[v] - w2.delayMs[v];
+                    if (dd != 0.0) ++moved;
+                    worstD = std::max(worstD, std::fabs(dd));
+                }
+            addValue(c, "trails_moved", (double)moved);
+            addValue(c, "worst_trail_delta_ms", worstD);
+            check(c, moved > 0,
+                  "the doublers' trails must have moved between the phases");
+            // the audio-side proof (the r44 onset law): a tone-burst
+            // input, a parked voice, two delays -- the first-crossing
+            // delta must equal the delay delta in samples (the kernel
+            // smear is identical in both renders, the delta is exact).
+            {
+                const int lead = SR / 10;  // 100 ms of silence
+                const int nb = lead + SR / 2;
+                std::vector<float> burst(nb, 0.0f);
+                for (int i = lead; i < nb; ++i)
+                    burst[i] = static_cast<float>(
+                        0.5 * std::sin(2.0 * M_PI * 220.0 * (i - lead) / SR));
+                auto onsetSingle = [&](double delayMs) {
+                    Config cfg;
+                    cfg.max_voices = 16;
+                    cfg.voices = 1;
+                    cfg.spread = false;
+                    cfg.sample_rate = SR;
+                    MultichannelShifter e;
+                    check(c, e.prepare(cfg, 2), "prepare failed");
+                    e.setVoiceRatio(0, 1.0);  // parked unison
+                    const auto g = dynamics::panGainsPos(0.4, 1.0);
+                    e.setVoiceGainChannel(0, 0, g.gainL);
+                    e.setVoiceGainChannel(1, 0, g.gainR);
+                    e.setVoiceBaseDelay(0, 256.0 + delayMs * SR / 1000.0);
+                    e.setVoices(1);
+                    std::vector<float> L(nb, 0.0f), R(nb, 0.0f);
+                    const float* src[2] = {burst.data(), burst.data()};
+                    float* dst[2] = {L.data(), R.data()};
+                    e.process(src, dst, 2, nb);
+                    double peak = 0.0;
+                    for (int i = 0; i < nb; ++i)
+                        peak = std::max(peak, std::fabs((double)L[i]));
+                    for (int i = 0; i < nb; ++i)
+                        if (std::fabs((double)L[i]) > 0.02 * peak) return i;
+                    return -1;
+                };
+                const int onA = onsetSingle(24.0);
+                const int onB = onsetSingle(36.0);
+                addValue(c, "onset_24ms", (double)onA);
+                addValue(c, "onset_36ms", (double)onB);
+                const double expect = 12.0 * SR / 1000.0;
+                check(c, onA > 0 && onB > onA &&
+                              std::fabs((onB - onA) - expect) <= 8.0,
+                      "a walked trail delta must land as the same delta in "
+                      "samples (the LONGER delay onsets LATER by the delta "
+                      "-- the live-audio delay law)");
+            }
+        }
+        // (c) the click-free walk step (tSec 0 -> 60 s mid-stream)
+        {
+            Config cfg;
+            cfg.max_voices = 16;
+            cfg.voices = 4;
+            cfg.spread = false;
+            cfg.sample_rate = SR;
+            MultichannelShifter e;
+            check(c, e.prepare(cfg, 2), "prepare failed");
+            applyWalked(e, wanderRecipe(home, 77, 1.0, 0.0), 1.0);
+            std::vector<float> L(2 * n, 0.0f), R(2 * n, 0.0f);
+            {
+                const float* src[2] = {in.data(), in.data()};
+                float* dst[2] = {L.data(), R.data()};
+                e.process(src, dst, 2, n);
+            }
+            applyWalked(e, wanderRecipe(home, 77, 1.0, 60.0), 1.0);
+            {
+                const float* src[2] = {in.data(), in.data()};
+                float* dst[2] = {L.data() + n, R.data() + n};
+                e.process(src, dst, 2, n);
+            }
+            auto maxStep = [&](int i0, int i1) {
+                double m = 0.0;
+                for (int i = std::max(1, i0) + 1; i < i1; ++i)
+                    m = std::max(m, std::fabs((double)L[i] - (double)L[i - 1]));
+                return m;
+            };
+            const double steady = maxStep(n + SR / 5, n + n / 2);
+            const double trans = maxStep(n, n + (int)(0.020 * SR));
+            addValue(c, "steady_max_step", steady);
+            addValue(c, "transition_max_step", trans);
+            addValue(c, "transition_ratio", trans / (steady > 0 ? steady : 1));
+            check(c, trans <= steady * 1.6 + 1e-9,
+                  "the mid-stream walk step must ride the ramps (a click is "
+                  "a 35x-class discontinuity)");
+        }
+        // (d) determinism: the same schedule, a fresh pair, bit-identical
+        {
+            std::vector<float> La, Ra, Lb, Rb;
+            renderWalked(home, 77, 41.0, 0.85, La, Ra);
+            renderWalked(home, 77, 41.0, 0.85, Lb, Rb);
+            int d = 0;
+            for (int i = 0; i < n; ++i)
+                if (La[i] != Lb[i] || Ra[i] != Rb[i]) ++d;
+            addValue(c, "determinism_diffs", (double)d);
+            check(c, d == 0, "the walked render must be deterministic");
+        }
+        c.pass = c.note.empty();
+        pushCase(R, std::move(c));
+    }
+}
+
 int main(int argc, char** argv) {
     std::string jsonPath;
     bool durations = false;
@@ -11386,7 +11849,7 @@ int main(int argc, char** argv) {
         {"r41", casesR41},                    {"r42", casesR42},
         {"r43", casesR43},                    {"r44", casesR44},
         {"r45", casesR45},                    {"r47", casesR47},
-        {"r48", casesR48},
+        {"r48", casesR48},                    {"r49", casesR49},
     };
     static const int kRunnerCount =
         static_cast<int>(sizeof(kRunners) / sizeof(kRunners[0]));

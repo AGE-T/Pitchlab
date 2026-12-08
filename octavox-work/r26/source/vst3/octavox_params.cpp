@@ -64,6 +64,8 @@ constexpr ParamDomain kDomVoicePan{-1.0, 1.0, 0.0};
 constexpr ParamDomain kDomMorphMode{0.0, 14.0, 1.0};  // the target mode
 constexpr ParamDomain kDomMorphSeed{0.0, 4095.0, 1.0}; // the target seed
 constexpr ParamDomain kDomMorphAmount{0.0, 1.0, 0.0}; // the morph amount
+/// R49: the section-wandering amount (the stage breath scaler)
+constexpr ParamDomain kDomChordWander{0.0, 1.0, 0.0};
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -191,6 +193,11 @@ const ParamSpec kSpecs[kNumParams] = {
     {kMorphMode,   "Morph Target", "MorphMode", "", kDomMorphMode, 0.0, kAutomate, kUnitChord},
     {kMorphSeed,   "Morph Seed",   "MorphSeed", "", kDomMorphSeed, 0.0, kAutomate, kUnitChord},
     {kMorphAmount, "Morph",        "Morph",     "", kDomMorphAmount, 0.0, kAutomate, kUnitChord},
+    // -- R49 (id 66): the Section-Wandering Stage -- the choir's spatial
+    // breath on ONE amount parameter (the section block walk + the
+    // within-section shuffle + the doubler trail walk). Default inert
+    // (0: the layer touches the engine ZERO times -- bit-neutral).
+    {kChordWander, "Chord Wander", "Wander",    "", kDomChordWander, 0.0, kAutomate, kUnitChord},
     // clang-format on
 };
 
@@ -199,7 +206,8 @@ static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
                   kLowSolo == 49 && kChordMode == 50 && kChordSeed == 51 &&
                   kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54 &&
                   kVoicePanBase == 55 && voicePanId(7) == 62 &&
-                  kMorphMode == 63 && kMorphSeed == 64 && kMorphAmount == 65,
+                  kMorphMode == 63 && kMorphSeed == 64 && kMorphAmount == 65 &&
+                  kChordWander == 66,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -419,10 +427,25 @@ const char* const kParamHelp[kNumParams] = {
     "glide -- click-free by construction. AUTOMATABLE: a morph ramp is "
     "the musical gesture (a choir reshaping itself over a bar). Active "
     "only in a chord mode with a nonzero target.",
+    // R49 (id 66): the Section-Wandering Stage
+    "Chord Wander ([0,1], default 0 = off; R49): the choir's spatial "
+    "breath -- the standing picture becomes a living choir. Each SECTION "
+    "of the register (bass below -5 st, middle around, high above +8) "
+    "slowly trades its place across the stage as one body (the section "
+    "block walk, +-0.40) while each singer drifts around the moving "
+    "section (the within-section shuffle, +-0.15); each section doubler's "
+    "Haas trail breathes within the section band [8, 40] ms (never combs "
+    "into the leader, never detaches into an echo). All three walks ride "
+    "the ONE amount on seeded splitmix64 LFO clocks -- three INDEPENDENT "
+    "stream families derived from the live CHORD SEED (the seed that "
+    "fixes the chord fixes its stage walk; never correlating with the R43 "
+    "pitch drift). The edit is layer-defining (the cycle restarts at its "
+    "home phase, like the drift); bit-exact deterministic everywhere; "
+    "inert at chord Off.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 66 parameters");
+              "help text table must cover all 67 parameters");
 
 }  // namespace
 
@@ -535,6 +558,9 @@ Surface defaultSurface() {
     s.morphMode = 0.0;
     s.morphSeed = 0.0;
     s.morphAmount = 0.0;
+    // R49: the Section-Wandering Stage default (0: the wander layer
+    // INERT -- it touches the engine ZERO times, bit-neutral)
+    s.chordWander = 0.0;
     return s;
 }
 
@@ -584,6 +610,7 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
     out[kMorphMode] = s.morphMode;    // R48 (ids 63..65)
     out[kMorphSeed] = s.morphSeed;
     out[kMorphAmount] = s.morphAmount;
+    out[kChordWander] = s.chordWander;  // R49 (id 66)
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -622,6 +649,7 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
     s.morphMode = clampPlain(kMorphMode, in[kMorphMode]);    // R48
     s.morphSeed = clampPlain(kMorphSeed, in[kMorphSeed]);
     s.morphAmount = clampPlain(kMorphAmount, in[kMorphAmount]);
+    s.chordWander = clampPlain(kChordWander, in[kChordWander]);  // R49
 }
 
 //--------------------------------------------------------------------------
@@ -668,7 +696,12 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // READABLE: the morph slots take the bit-neutral defaults (0/0/0 -- no
 // target, amount 0: a restored pre-R48 session is bit-identical to a
 // pre-R48 build: the morph layer is INERT at no-target).
-constexpr int32_t kStateVersion = 9;
+// R49: version 10 appends the Section-Wandering double (param id 66:
+// Chord Wander). Version 1..9 blobs remain READABLE: the wander slot
+// takes the bit-neutral default 0 (a restored pre-R49 session is
+// bit-identical to a pre-R49 build: the wander layer is INERT at 0).
+constexpr int32_t kStateVersion = 10;
+constexpr int32_t kStateVersionLegacy9 = 9;
 constexpr int32_t kStateVersionLegacy8 = 8;
 constexpr int32_t kStateVersionLegacy7 = 7;
 constexpr int32_t kStateVersionLegacy6 = 6;
@@ -761,7 +794,7 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The plain values, fixed order (slot i == parameter id i; v9 = 66)
+    // The plain values, fixed order (slot i == parameter id i; v10 = 67)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
@@ -776,7 +809,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy8 &&
+        (version != kStateVersion && version != kStateVersionLegacy9 &&
+         version != kStateVersionLegacy8 &&
          version != kStateVersionLegacy7 &&
          version != kStateVersionLegacy6 &&
          version != kStateVersionLegacy5 &&
@@ -791,7 +825,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v6 = (version >= kStateVersionLegacy6);
     const bool v7 = (version >= kStateVersionLegacy7);
     const bool v8 = (version >= kStateVersionLegacy8);
-    const bool v9 = (version >= kStateVersion);
+    const bool v9 = (version >= kStateVersionLegacy9);
+    const bool v10 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -832,21 +867,23 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     // R42 Chord Architecture doubles (ids 50..51); v7 appends the three
     // R43 dynamic-layer doubles (ids 52..54); v8 appends the eight R47
     // per-voice pan doubles (ids 55..62); v9 appends the three R48
-    // Morphing Layer doubles (ids 63..65). Pre-fill the whole array with
-    // the DEFAULT surface so a v1..v8 read leaves every missing slot at
+    // Morphing Layer doubles (ids 63..65); v10 appends the R49
+    // Section-Wandering double (id 66). Pre-fill the whole array with
+    // the DEFAULT surface so a v1..v9 read leaves every missing slot at
     // its bit-neutral default (width 1.0, both Low End sections off,
     // duck 0, solo off, chord mode Off, motion/drift/pan 0, every voice
-    // pan dead center, no morph target at amount 0).
+    // pan dead center, no morph target at amount 0, the wander 0).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v9   ? kNumParams
-                          : v8 ? 63
-                          : v7 ? 55
-                          : v6 ? 52
-                          : v5 ? 50
+    const int blobCount = v10  ? kNumParams
+                          : v9  ? 66
+                          : v8  ? 63
+                          : v7  ? 55
+                          : v6  ? 52
+                          : v5  ? 50
                           : v4  ? 49
                           : v3  ? 39
                                 : 38;

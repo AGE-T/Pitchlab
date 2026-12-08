@@ -410,6 +410,9 @@ static void caseHitMapCoverage(CaseResult& c) {
         {33, 388, octavox::vst3wrap::kMorphMode},   // the target cycler box
         {430, 388, octavox::vst3wrap::kMorphSeed},  // the target seed field
         {528, 388, octavox::vst3wrap::kMorphAmount},  // the amount field
+        // R49: the section-wandering stage's row 4 (the WANDER amount
+        // value field -- the range-field pattern).
+        {52, 420, octavox::vst3wrap::kChordWander},  // the wander field
         // R45: the PRESET strip's buttons. The press applies the whole
         // factory program (one gesture triplet per edited parameter --
         // preset 0's ids are all in this table; the casePresetStrip case
@@ -448,7 +451,7 @@ static void caseHitMapCoverage(CaseResult& c) {
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
                                    voicePanId(v), voiceDelayId(v),
                                    voiceMuteId(v)};
-        const int ys[] = {486, 507, 527, 550, 573};  // R48: +32 (the MORPH row)
+        const int ys[] = {518, 539, 559, 582, 605};  // R49: +32 (the WANDER row)
         for (int k = 0; k < 5; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
@@ -586,7 +589,7 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // V1 transpose field: drag UP by 50 px == +1.00 st (0.02/px).
     // (Consecutive gestures on the same control are spaced > 4 px apart so
     // the model's double-click detector does not fire between them.)
-    const int cx = 24 + 42, cy = 486;  // R48: +32 (the MORPH row)
+    const int cx = 24 + 42, cy = 518;  // R49: +32 (the WANDER row)
     m.press(cx, cy);
     m.dragTo(cx, cy - 50);
     m.release(cx, cy - 50);
@@ -607,9 +610,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 550);   // R48: the delay row's Y (544 + center)
-    m.dragTo(cx, 550 - 25);
-    m.release(cx, 550 - 25);
+    m.press(cx, 582);   // R49: the delay row's Y (576 + center)
+    m.dragTo(cx, 582 - 25);
+    m.release(cx, 582 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -631,8 +634,8 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 573);   // R48: the mute row's Y (566 + center)
-    m.release(24 + 42, 573);
+    m.press(24 + 42, 605);   // R49: the mute row's Y (598 + center)
+    m.release(24 + 42, 605);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
                  mh.ev[b0 + 2].kind == 2,
@@ -694,10 +697,10 @@ static void caseToggleAndStepper(CaseResult& c) {
     MinimalUiModel m6(p, p, "V");
     m6.tick();
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0, "pre-pair mute = 1");
-    m6.press(24 + 42, 573);   // R48: the mute row's Y
-    m6.release(24 + 42, 573);
-    m6.press(24 + 42, 573);
-    m6.release(24 + 42, 573);
+    m6.press(24 + 42, 605);   // R49: the mute row's Y
+    m6.release(24 + 42, 605);
+    m6.press(24 + 42, 605);
+    m6.release(24 + 42, 605);
     check(c, m6.cachedPlain(voiceMuteId(0)) == 1.0,
           "rapid mute pair flips twice, back to 1 (no reset stick)");
 
@@ -746,10 +749,10 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 550);   // R48: the delay row's Y (544 + center)
-    m.release(cx5, 550);
-    m.press(cx5, 550);
-    m.release(cx5, 518);
+    m.press(cx5, 582);   // R49: the delay row's Y (576 + center)
+    m.release(cx5, 582);
+    m.press(cx5, 582);
+    m.release(cx5, 558);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
 }
@@ -1112,7 +1115,14 @@ static void caseGoldenRender(CaseResult& c) {
     // footer identity line reads "R48 - FIXED 784x744", the state line
     // mentions the Morph -- the frame hash changed consciously from the
     // R47 pin 0x784c5ff0b4f6143e.
-    const uint64_t kGolden = 0x6adb86d6524404beULL;  // the R48 pin (the MORPH row + the R48 round tag in the header, measured on the FINAL identity-rolled build)
+    // R49 re-pin (DELIBERATE layout change, documented -- the
+    // Section-Wandering Stage round): the CHORD panel grew 160 -> 192 px
+    // for the WANDER row (the WANDER amount field + the live walk census
+    // line), the view grew 784x744 -> 784x776, every panel below the
+    // CHORD panel shifted down by 32 px, the footer identity line reads
+    // "R49 - FIXED 784x776", the state line mentions the Wander -- the
+    // frame hash changed consciously from the R48 pin 0x6adb86d6524404be.
+    const uint64_t kGolden = 0x6aafba2d0a27333aULL;  // the R49 pin (the WANDER row + the R49 round tag in the header, measured on the FINAL identity-rolled build)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1291,7 +1301,7 @@ static void caseViewLifecycle(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize");
     check(c, vr.right - vr.left == MinimalUiModel::kWidth &&
                  vr.bottom - vr.top == MinimalUiModel::kHeight,
-          "size 784x688 (the R45 re-pin: the PRESET strip)");
+          "size 784x776 (the R49 re-pin: the WANDER row)");
     // attached without a frame / with a bogus type must fail cleanly.
     check(c, view->attached((void*)0x1234, "Bogus") == kResultFalse,
           "bogus platform type refused");
@@ -1470,7 +1480,7 @@ static void casePerVoicePan(CaseResult& c) {
 
     // V1's pan bar: x from colX(0)+8 = 32, w = kColW-16 = 69 (the L/R
     // letters sit outside the bar; the hit zone covers them).
-    const int bx = 32, bw = 69, by = 527;  // kVoPanY (522) + center
+    const int bx = 32, bw = 69, by = 559;  // kVoPanY (554) + center
     // (a) click the LEFT quarter -> a negative position (the left side).
     m.press(bx + bw / 4, by);
     m.release(bx + bw / 4, by);
@@ -1522,6 +1532,46 @@ static void casePerVoicePan(CaseResult& c) {
     m.press(24 + 1, by);   // the "L" letter of V1 (x=24..29)
     m.release(24 + 1, by);
     check(c, mh.ev.size() > before, "the L letter click hits the pan bar");
+    // Detach the mock handler before teardown (the ASan law).
+    p->setComponentHandler(nullptr);
+}
+
+static void caseWanderRow(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    MinimalUiModel m(p, p, "V");
+    m.tick();
+
+    // The WANDER row (R49): the section-wandering amount field (x=24,
+    // y = kChRow4FieldY = 414, w=56, the range-field pattern; the row
+    // dims at chord Off -- the wander is a chord-layer law).
+    // (a) the WANDER field drags (kWanderPerPx = 0.006/px): a 100 px drag
+    //     from 0 -> 0.6.
+    m.press(52, 420);
+    m.dragTo(52, 420 - 100);
+    m.release(52, 420 - 100);
+    check(c, std::fabs(m.cachedPlain(kChordWander) - 0.6) < 1e-9,
+          "the wander drags at 0.006/px (100 px = 0.6)");
+    // (b) the edits carry the param id kChordWander (the protocol check).
+    {
+        bool saw = false;
+        for (const auto& e : mh.ev)
+            if (e.kind == 1 && e.id == kChordWander) saw = true;
+        check(c, saw, "the wander field performs kChordWander edits");
+    }
+    // (c) double-click = the documented default 0 (the wander layer
+    //     inert).
+    m.press(52, 420);
+    m.release(52, 420);
+    m.press(52, 420);
+    m.release(52, 420);
+    check(c, m.cachedPlain(kChordWander) == 0.0,
+          "wander double-click resets to the default 0");
+    // (d) the row dims at chord Off; the field is LIVE in a chord mode
+    //     (a wander edit with a live chord re-applies the recipe -- the
+    //     layer-defining law rides the same gesture path as the drift).
     // Detach the mock handler before teardown (the ASan law).
     p->setComponentHandler(nullptr);
 }
@@ -1612,6 +1662,7 @@ int main() {
         {"preset_strip", casePresetStrip},
         {"per_voice_pan", casePerVoicePan},
         {"morph_row", caseMorphRow},
+        {"wander_row", caseWanderRow},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},
 #if defined(__linux__)

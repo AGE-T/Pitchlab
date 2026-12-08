@@ -101,40 +101,46 @@ constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
 // R47: the panel grew 116 -> 140 px for the per-voice PAN row (the
 // center-anchored L [bar] R position control -- the user's "Tudnánk
 // pannolást adni minden egyes hanghoz a UI-on?"; the delay/mute rows
-// shifted down by 24/26 px, every panel below by 24 px).
-constexpr int kVoicePanelY = 456, kVoicePanelH = 140;
+// shifted down by 24/26 px, every panel below by 24 px);
+// R49: +32 px for the CHORD panel's WANDER row (every panel below
+// shifts 32 px, as at R48).
+constexpr int kVoicePanelY = 488, kVoicePanelH = 140;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 462;
-constexpr int kVoOffY = 480;   // transpose value field (h 13)
-constexpr int kVoGainY = 502;  // gain bar (h 10)
-constexpr int kVoPanY = 522;   // R47: the per-voice pan bar (h 10)
-constexpr int kVoDelayY = 544; // delay value field (h 13)
-constexpr int kVoMuteY = 566;  // mute button (h 14)
+constexpr int kVoHdrY = 494;
+constexpr int kVoOffY = 512;   // transpose value field (h 13)
+constexpr int kVoGainY = 534;  // gain bar (h 10)
+constexpr int kVoPanY = 554;   // R47: the per-voice pan bar (h 10)
+constexpr int kVoDelayY = 576; // delay value field (h 13)
+constexpr int kVoMuteY = 598;  // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,604,752,112) -- R43: +32 px; R45: +32 px more;
+// Telemetry panel: frame(16,636,752,112) -- R43: +32 px; R45: +32 px more;
 // R47: +24 px for the voice panel's PAN row; R48: +32 px for the CHORD
-// panel's MORPH row.
-constexpr int kTelPanelY = 604, kTelPanelH = 112;
-constexpr int kTelTitleY = 610, kTelRuleY = 624;
-constexpr int kTelHzY = 634, kTelCentsY = 650, kTelConfY = 666,
-              kTelRatioY = 680;
-// Footer: rule at 724 + one faint line (R43: +32 px; R45: +32 px more;
-// R47: +24 px; R48: +32 px for the CHORD panel's MORPH row).
-constexpr int kFtrRuleY = 724, kFtrTextY = 730;
+// panel's MORPH row; R49: +32 px for the CHORD panel's WANDER row.
+constexpr int kTelPanelY = 636, kTelPanelH = 112;
+constexpr int kTelTitleY = 642, kTelRuleY = 656;
+constexpr int kTelHzY = 666, kTelCentsY = 682, kTelConfY = 698,
+              kTelRatioY = 712;
+// Footer: rule at 756 + one faint line (R43: +32 px; R45: +32 px more;
+// R47: +24 px; R48: +32 px; R49: +32 px for the CHORD panel's WANDER row).
+constexpr int kFtrRuleY = 756, kFtrTextY = 762;
 
 // CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
-// layer + R48, III the morphing layer): frame(16,288,752,160) -- sits
-// between the Low End panel and the Voice panel (the chord layer is the
-// VOICE layer's macro -- visually above the per-voice columns). Row 1:
-// the mode cycler (box + the mode name) left, the seed value field
-// middle, the R button right. Row 2 (R43): the MOTION / DRIFT / SPREAD
-// value fields (the dynamic layer's three controls). Row 3 (R48): the
-// MORPH row -- the target mode cycler (box + name), the target seed
-// field, and the AMOUNT value field (the recipe morph's controls; the
-// live chord is the A side, the target the B side, the amount walks
-// between them). R45: +32 px for the PRESET strip; R48: the panel grew
-// 128 -> 160 px for the MORPH row (every panel below shifts 32 px).
-constexpr int kChPanelY = 288, kChPanelH = 160;
+// layer + R48, III the morphing layer + R49, IV the section-wandering
+// stage): frame(16,288,752,192) -- sits between the Low End panel and
+// the Voice panel (the chord layer is the VOICE layer's macro --
+// visually above the per-voice columns). Row 1: the mode cycler (box +
+// the mode name) left, the seed value field middle, the R button right.
+// Row 2 (R43): the MOTION / DRIFT / SPREAD value fields (the dynamic
+// layer's three controls). Row 3 (R48): the MORPH row -- the target
+// mode cycler (box + name), the target seed field, and the AMOUNT value
+// field (the recipe morph's controls; the live chord is the A side, the
+// target the B side, the amount walks between them). Row 4 (R49): the
+// WANDER row -- the section-wandering amount field + the live walk
+// census (the law's ceilings at the current knob). R45: +32 px for the
+// PRESET strip; R48: the panel grew 128 -> 160 px for the MORPH row;
+// R49: 160 -> 192 px for the WANDER row (every panel below shifts
+// 32 px).
+constexpr int kChPanelY = 288, kChPanelH = 192;
 constexpr int kChRowLabelY = 296, kChRowBoxY = 310, kChRowFieldY = 312;
 constexpr int kChModeX = 24;                       // the cycler box
 constexpr int kChModeNameX = 50;                    // the mode name text
@@ -152,7 +158,11 @@ constexpr int kChTargetX = 24;                      // the target cycler box
 constexpr int kChTargetNameX = 50;                  // the target name text
 constexpr int kChTargetSeedX = 400;                 // the target seed field
 constexpr int kChAmountX = 500;                     // the amount field
-constexpr int kChStateY = 288 + 142;                // the state line
+// R49 row 4: the section-wandering stage's controls (the WANDER amount
+// field + the live walk census; the range-field pattern).
+constexpr int kChRow4LabelY = 400, kChRow4FieldY = 414;
+constexpr int kChWanderX = 24;                      // the wander field
+constexpr int kChStateY = 288 + 174;                // the state line
 // The seed drag sensitivity: 2 seeds per pixel (a full 0..4095 sweep in
 // ~40 px of vertical drag -- the range-field convention).
 constexpr double kSeedPerPx = 2.0;
@@ -161,6 +171,8 @@ constexpr double kMotionPerPx = 0.016;  // +-1 in ~125 px
 constexpr double kDriftPerPx = 0.006;   // 0..1 in ~167 px
 constexpr double kPanPerPx = 0.006;     // 0..1 in ~167 px
 constexpr double kAmountPerPx = 0.006;  // R48: the morph amount (0..1 in
+                                        // ~167 px, the drift/pan class)
+constexpr double kWanderPerPx = 0.006;  // R49: the wander amount (0..1 in
                                         // ~167 px, the drift/pan class)
 
 // Drag sensitivities (relative value fields).
@@ -386,6 +398,12 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
                  x, y))
         return set(Ctl::ValueRel, kMorphAmount,
                    R{kChAmountX, kChRow3FieldY, kChDynFieldW, kLeFieldH});
+    // R49 row 4: the section-wandering amount field (the range-field
+    // pattern).
+    if (contains(R{kChWanderX - 4, kChRow4FieldY - 4, kChDynFieldW + 8, 21},
+                 x, y))
+        return set(Ctl::ValueRel, kChordWander,
+                   R{kChWanderX, kChRow4FieldY, kChDynFieldW, kLeFieldH});
 
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
@@ -635,6 +653,8 @@ void MinimalUiModel::dragTo(int x, int y) {
             sens = kSeedPerPx;     // R48: the target seed field
         else if (gesture_.param == kMorphAmount)
             sens = kAmountPerPx;   // R48: the morph amount field
+        else if (gesture_.param == kChordWander)
+            sens = kWanderPerPx;   // R49: the wander amount field
         const double plain =
             gesture_.startPlain + static_cast<double>(gesture_.startY - y) * sens;
         applyPlain(gesture_.param, plain);
@@ -1058,17 +1078,49 @@ void MinimalUiModel::render(UiRenderer& r) const {
                        buf, C::kColText);
             }
         }
-        // The state line (row 3): the precedence law, made visible. R47:
+        // R49 row 4: the WANDER row -- the section-wandering stage, the
+        // choir's spatial breath (the recorded fourth stage of the Chord
+        // Architecture). The row dims at chord Off (the wander is a
+        // chord-layer law); the AMOUNT highlights when live (> 0). The
+        // census shows the LAW'S CEILINGS at the current knob (the walk
+        // itself is time-dependent -- the audio thread's clock owns it;
+        // the UI states what the knob currently does, the honest
+        // time-independent surface).
+        {
+            const bool wanderLive =
+                chordOn && plain_[kChordWander] > 0.0;
+            const uint32_t rowDim = chordOn ? C::kColDim : C::kColFaint;
+            r.text(kChWanderX, kChRow4LabelY, "WANDER", rowDim);
+            r.frame(kChWanderX, kChRow4FieldY, kChDynFieldW, kLeFieldH,
+                    C::kColLine);
+            std::snprintf(buf, sizeof(buf), "%.2f", plain_[kChordWander]);
+            r.textCenter(kChWanderX + kChDynFieldW / 2, kChRow4FieldY + 3,
+                         buf, wanderLive ? C::kColAccent : rowDim);
+            if (wanderLive) {
+                // the live walk census: the law's ceilings at the current
+                // amount (a seat travels +-0.55, a doubler's trail +-12 ms,
+                // both clamped -- never past a hard side, never out of the
+                // section band)
+                std::snprintf(buf, sizeof(buf),
+                              "-> the sections walk +-%.2f · the trails +-%.1f ms",
+                              0.55 * plain_[kChordWander],
+                              12.0 * plain_[kChordWander]);
+                r.text(kChWanderX + kChDynFieldW + 16, kChRow4FieldY + 3,
+                       buf, C::kColText);
+            }
+        }
+        // The state line: the precedence law, made visible. R47:
         // the PAN field is retitled SPREAD (it is the stage WIDTH scaler,
         // not a left/right balance) and the per-voice Pan row in the
         // voice panel places each voice (manual: its own position;
-        // chord: an offset on the recipe slot).
+        // chord: an offset on the recipe slot). R49: the wander joins
+        // the state line (the stage breathes).
         r.text(kChModeX, kChStateY,
                chordOn
                    ? "chord owns the voice layer -- Pitch transposes; "
                      "Motion/Drift ride the recipe, Spread opens the "
-                     "stage, Morph walks it toward the target, the Pan "
-                     "knobs nudge voices V1-V8"
+                     "stage, Morph walks it toward the target, Wander "
+                     "breathes it, the Pan knobs nudge voices V1-V8"
                    : "OFF -- manual voices govern (Transpose, Gain, Pan, "
                      "Mute, Delay, Map); Spread scales the Pan knobs' "
                      "stage",
@@ -1174,7 +1226,7 @@ void MinimalUiModel::render(UiRenderer& r) const {
     // ---- footer ----------------------------------------------------------
     r.hline(16, kFtrRuleY, 752, C::kColLine);
     r.text(16, kFtrTextY, "PITCHLAB MINIMAL EDITOR", C::kColFaint);
-    r.textRight(kByTextRight, kFtrTextY, "R48 - FIXED 784x744", C::kColFaint);
+    r.textRight(kByTextRight, kFtrTextY, "R49 - FIXED 784x776", C::kColFaint);
 }
 
 //==========================================================================

@@ -40,6 +40,39 @@ namespace chord {
 
 namespace {
 
+// -- R49 (the Section-Wandering Stage): the law constants --------------------
+// The three walk ceilings. The SECTION BLOCK WALK (the whole section trades
+// its place across the stage as one body): +-0.40 in stage units. The
+// WITHIN-SECTION SHUFFLE (each singer drifts around the moving section):
+// +-0.15. At wander 1 a seat travels +-0.55 around its home -- a section
+// crossing most of the stage, never silently snapping (the clamp keeps
+// the field). The DOUBLER TRAIL WALK: the Haas trail breathes +-12 ms
+// around the recipe's lateness, clamped INTO the section band [8, 40] ms
+// (never combs into the leader below 8 ms, never detaches into an echo
+// above 40 -- the R44 lateness domain law).
+constexpr double kWanderSectionPan = 0.40;
+constexpr double kWanderVoicePan = 0.15;
+constexpr double kWanderDelayMs = 12.0;
+// The three LFO period laws (all SLOWER-or-faster than the R43 pitch
+// drift's 21..34 s by design: the stage rearranges on the tens-of-seconds
+// scale; the ensemble breath is the fastest -- the sections' spread
+// breathes; the within-section shuffle is the slowest -- a singer settles
+// into the moving section over most of a minute).
+constexpr double kWanderSecPeriodLo = 25.0, kWanderSecPeriodSpan = 19.0;    // [25, 44)
+constexpr double kWanderVoicePeriodLo = 31.0, kWanderVoicePeriodSpan = 21.0; // [31, 52)
+constexpr double kWanderDelayPeriodLo = 17.0, kWanderDelayPeriodSpan = 12.0; // [17, 29)
+// The three INDEPENDENT stream salts (the R43 pitch drift's own
+// 0x5A17C0FFEE00D31E family is a fourth, separate stream -- the wander
+// clocks and the pitch drift must never correlate; a different constant
+// family per axis by construction).
+constexpr uint64_t kWanderSecSalt = 0x1C0FFEE00D31F57ULL;
+constexpr uint64_t kWanderVoiceSalt = 0x2D1FFEE00D31E6AULL;
+constexpr uint64_t kWanderDelaySalt = 0x3E2FFEE00D31D7BULL;
+// 2^53 as the double fraction denominator (the drift module's own
+// convention: (draw >> 11) / 2^53 is a 53-bit fraction in [0, 1) -- exact
+// in double arithmetic).
+constexpr double kWanderFracDen = 9007199254740992.0;
+
 // -- the three gain-profile families (i = 0..15) -----------------------------
 constexpr double kGainFlat[kRecipeVoices] = {
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
@@ -658,6 +691,116 @@ int recipeToneCount(const ChordRecipe& r) {
         if (!seen) ++tones;
     }
     return tones;
+}
+
+// ---------------------------------------------------------------------------
+// R49: THE SECTION-WANDERING STAGE -- the implementation. The full law
+// record lives at the header declaration (include/octavox/chord.hpp).
+// Implementation notes:
+//   * the neutrality gates return the input recipe BY VALUE with ZERO
+//     arithmetic (wander 0 / NaN, tSec 0 / NaN: the layer touches the
+//     engine ZERO times at the default surface -- the master neutrality
+//     law, the same gate shape as the R43 drift's own tSec gate);
+//   * the three LFO axes carry INDEPENDENT stream salts (the drift's
+//     0x5A17C0FFEE00D31E family is a fourth, separate stream -- the
+//     wander clocks and the pitch drift must never correlate); every
+//     draw is splitmix64 INTEGER arithmetic, so the periods and phase
+//     offsets are bit-exact reproducible everywhere (the R42 doctrine);
+//   * the section map is REGISTER-based (the R44 boundaries
+//     kChoirBassTop -5 / kChoirHighBottom +8), evaluated on the CURRENT
+//     recipe -- whatever the morph mixed: a spectral partial above +8 st
+//     walks with the high section, a choir bass below -5 with the bass
+//     section; family-agnostic by construction;
+//   * only pan[] and the doublers' delayMs[] move; semi/gain/windowCenter/
+//     nActive are the recipe's own law -- the wander is a STAGE-BREATH
+//     layer (who sings what and how loud is never the wander's business).
+// ---------------------------------------------------------------------------
+ChordRecipe wanderRecipe(const ChordRecipe& r, uint32_t seed, double wander,
+                         double tSec) {
+    if (!(wander > 0.0)) return r;  // wander 0 (or NaN): r, bit for bit
+    if (!(tSec > 0.0)) return r;    // the cycle's home phase (the drift's
+                                    // own gate shape; the wander warms up
+                                    // as the clock advances)
+    if (r.nActive <= 0) return r;   // the inert recipe: nothing to wander
+
+    ChordRecipe w = r;  // start from the input: only pan[] and the
+                         // doublers' delayMs[] are touched below
+    for (int v = 0; v < r.nActive && v < kRecipeVoices; ++v) {
+        // (1) the SECTION BLOCK WALK: the section's shared pan offset.
+        // The section map from the R44 register boundaries.
+        const int sec = (r.semi[v] <= kChoirBassTop)
+                             ? 0
+                             : (r.semi[v] >= kChoirHighBottom ? 2 : 1);
+        // The section stream: one LFO per section (bass / middle / high)
+        // -- every voice of the section carries the SAME block offset.
+        uint64_t stS = kWanderSecSalt ^
+                        (static_cast<uint64_t>(seed) << 32) ^
+                        (static_cast<uint64_t>(sec) * 0x9E3779B97F4A7C15ULL);
+        const uint64_t aS = splitmix64(stS);  // the period fraction
+        const uint64_t bS = splitmix64(stS);  // the phase offset
+        const double periodS =
+            kWanderSecPeriodLo +
+            kWanderSecPeriodSpan *
+                (static_cast<double>(aS >> 11) / kWanderFracDen);
+        const double offS = static_cast<double>(bS >> 11) / kWanderFracDen;
+        const double phaseS = tSec / periodS + offS;
+        const double fracS = phaseS - std::floor(phaseS);
+        const double triSec = 1.0 - std::fabs(1.0 - 2.0 * fracS);
+
+        // (2) the WITHIN-SECTION SHUFFLE: the singer's own pan drift
+        // around the moving section (its own per-voice stream).
+        uint64_t stV = kWanderVoiceSalt ^
+                        (static_cast<uint64_t>(seed) << 32) ^
+                        (static_cast<uint64_t>(v) * 0x9E3779B97F4A7C15ULL);
+        const uint64_t aV = splitmix64(stV);
+        const uint64_t bV = splitmix64(stV);
+        const double periodV =
+            kWanderVoicePeriodLo +
+            kWanderVoicePeriodSpan *
+                (static_cast<double>(aV >> 11) / kWanderFracDen);
+        const double offV = static_cast<double>(bV >> 11) / kWanderFracDen;
+        const double phaseV = tSec / periodV + offV;
+        const double fracV = phaseV - std::floor(phaseV);
+        const double triVoice = 1.0 - std::fabs(1.0 - 2.0 * fracV);
+
+        // The stage seat: home + the section block walk + the shuffle,
+        // clamped into the field (never past a hard side).
+        double pan = r.pan[v] + wander *
+                         (kWanderSectionPan * (2.0 * triSec - 1.0) +
+                          kWanderVoicePan * (2.0 * triVoice - 1.0));
+        if (!(pan >= -1.0)) pan = -1.0;  // NaN-safe clamp
+        if (pan > 1.0) pan = 1.0;
+        w.pan[v] = pan;
+
+        // (3) the DOUBLER TRAIL WALK: only a section doubler's Haas trail
+        // breathes (delayMs > 0 -- the R46 micro-detune's own gate; the
+        // leaders and the spectral family stay exact in time). The walk
+        // is clamped INTO the section band [8, 40] ms: never combs into
+        // the leader, never detaches into an echo (the R44 domain law).
+        if (r.delayMs[v] > 0.0) {
+            uint64_t stD = kWanderDelaySalt ^
+                            (static_cast<uint64_t>(seed) << 32) ^
+                            (static_cast<uint64_t>(v) *
+                             0x9E3779B97F4A7C15ULL);
+            const uint64_t aD = splitmix64(stD);
+            const uint64_t bD = splitmix64(stD);
+            const double periodD =
+                kWanderDelayPeriodLo +
+                kWanderDelayPeriodSpan *
+                    (static_cast<double>(aD >> 11) / kWanderFracDen);
+            const double offD =
+                static_cast<double>(bD >> 11) / kWanderFracDen;
+            const double phaseD = tSec / periodD + offD;
+            const double fracD = phaseD - std::floor(phaseD);
+            const double triDelay = 1.0 - std::fabs(1.0 - 2.0 * fracD);
+            double d = r.delayMs[v] +
+                       wander * kWanderDelayMs * (2.0 * triDelay - 1.0);
+            if (!(d >= kChoirDelayMsMin)) d = kChoirDelayMsMin;  // NaN-safe
+            if (d > kChoirDelayMsMax) d = kChoirDelayMsMax;
+            w.delayMs[v] = d;
+        }
+    }
+    return w;
 }
 
 }  // namespace chord

@@ -330,8 +330,8 @@ void caseComponentInit(CaseResult& c) {
     check(c, inBuses == 1 && outBuses == 1,
           "expected symmetric single Main audio buses");
     // the parameter surface is published at initialization (host contract)
-    check(c, g_edit->getParameterCount() == 66,
-          "getParameterCount() != 66 on the loaded instance after initialize (the R48 morph append)");
+    check(c, g_edit->getParameterCount() == 67,
+          "getParameterCount() != 67 on the loaded instance after initialize (the R49 wander append)");
     addValue(c, "parameter_count", (double)g_edit->getParameterCount());
     c.pass = c.note.empty();
 }
@@ -982,9 +982,9 @@ void caseMinimalEditorSurface(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize failed");
     addValue(c, "view_width", (double)(vr.right - vr.left));
     addValue(c, "view_height", (double)(vr.bottom - vr.top));
-    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 744,
-          "expected the fixed 784x744 editor size (the R48 re-pin: the "
-          "CHORD panel's MORPH row)");
+    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 776,
+          "expected the fixed 784x776 editor size (the R49 re-pin: the "
+          "CHORD panel's WANDER row)");
 #if defined(__linux__)
     check(c, view->isPlatformTypeSupported("X11EmbedWindowID") == kResultTrue,
           "X11EmbedWindowID must be supported");

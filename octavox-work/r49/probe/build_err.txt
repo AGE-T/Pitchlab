@@ -1,0 +1,100 @@
+/usr/bin/ld: /tmp/ccOG4sQ3.o: warning: relocation against `_ZN9Steinberg8FUnknown3iidE' in read-only section `.text'
+/usr/bin/ld: /tmp/ccp77iFm.o: in function `Session::load(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, Steinberg::Vst::HostApplication*, VST3::UID const&, char const*)':
+r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x157): undefined reference to `VST3::Hosting::PluginFactory::classInfos() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x1c8): undefined reference to `VST3::Hosting::ClassInfo::category[abi:cxx11]() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x1f5): undefined reference to `VST3::Hosting::ClassInfo::name[abi:cxx11]() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x212): undefined reference to `VST3::Hosting::ClassInfo::ID() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x350): undefined reference to `VST3::Hosting::ClassInfo::version[abi:cxx11]() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x36c): undefined reference to `VST3::Hosting::ClassInfo::ID() const'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x55e): undefined reference to `Steinberg::Vst::IComponent::iid'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x5bb): undefined reference to `Steinberg::Vst::IAudioProcessor::iid'
+/usr/bin/ld: r49_coexistence.cpp:(.text._ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc[_ZN7Session4loadERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPN9Steinberg3Vst15HostApplicationERKN4VST33UIDEPKc]+0x60c): undefined reference to `Steinberg::Vst::IEditController::iid'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `std::_Sp_counted_ptr_inplace<VST3::Hosting::(anonymous namespace)::LinuxModule, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()':
+module_linux.cpp:(.text+0x3c4): undefined reference to `VST3::Hosting::PluginFactory::PluginFactory(Steinberg::IPtr<Steinberg::IPluginFactory> const&)'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `VST3::Hosting::(anonymous namespace)::LinuxModule::~LinuxModule()':
+module_linux.cpp:(.text+0x494): undefined reference to `VST3::Hosting::PluginFactory::PluginFactory(Steinberg::IPtr<Steinberg::IPluginFactory> const&)'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `VST3::Hosting::(anonymous namespace)::LinuxModule::~LinuxModule()':
+module_linux.cpp:(.text+0x564): undefined reference to `VST3::Hosting::PluginFactory::PluginFactory(Steinberg::IPtr<Steinberg::IPluginFactory> const&)'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `VST3::Hosting::(anonymous namespace)::LinuxModule::load(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)':
+module_linux.cpp:(.text+0xa19): undefined reference to `Steinberg::IPluginFactory::iid'
+/usr/bin/ld: module_linux.cpp:(.text+0xa55): undefined reference to `VST3::Hosting::PluginFactory::PluginFactory(Steinberg::IPtr<Steinberg::IPluginFactory> const&)'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `VST3::Hosting::Module::create(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)':
+module_linux.cpp:(.text+0x175c): undefined reference to `VST3::Hosting::PluginFactory::PluginFactory(Steinberg::IPtr<Steinberg::IPluginFactory> const&)'
+/usr/bin/ld: /tmp/ccCTK8eG.o: in function `VST3::Hosting::Module::getSnapshots(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)':
+module_linux.cpp:(.text+0x2d79): undefined reference to `VST3::Hosting::Module::Snapshot::decodeUID(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)'
+/usr/bin/ld: module_linux.cpp:(.text+0x2ea9): undefined reference to `VST3::Hosting::Module::Snapshot::decodeScaleFactor(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterChanges::release()':
+parameterchanges.cpp:(.text+0x5e): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterChanges::~ParameterChanges()':
+parameterchanges.cpp:(.text+0x56b): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterChanges::~ParameterChanges()':
+parameterchanges.cpp:(.text+0x68b): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterValueQueue::release()':
+parameterchanges.cpp:(.text+0x7be): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterChanges::queryInterface(char const*, void**)':
+parameterchanges.cpp:(.text+0x842): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x84d): undefined reference to `Steinberg::Vst::IParameterChanges::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x86f): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x893): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x8b3): undefined reference to `Steinberg::Vst::IParameterChanges::iid'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterValueQueue::queryInterface(char const*, void**)':
+parameterchanges.cpp:(.text+0x8f2): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x8fd): undefined reference to `Steinberg::Vst::IParamValueQueue::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x91f): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x943): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: parameterchanges.cpp:(.text+0x963): undefined reference to `Steinberg::Vst::IParamValueQueue::iid'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `Steinberg::Vst::ParameterValueQueue::addRef()':
+parameterchanges.cpp:(.text+0x4a): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/cckkgDT1.o: in function `std::vector<Steinberg::IPtr<Steinberg::Vst::ParameterValueQueue>, std::allocator<Steinberg::IPtr<Steinberg::Vst::ParameterValueQueue> > >::~vector()':
+parameterchanges.cpp:(.text._ZNSt6vectorIN9Steinberg4IPtrINS0_3Vst19ParameterValueQueueEEESaIS4_EED2Ev[_ZNSt6vectorIN9Steinberg4IPtrINS0_3Vst19ParameterValueQueueEEESaIS4_EED5Ev]+0x6b): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostMessage::queryInterface(char const*, void**)':
+hostclasses.cpp:(.text+0x42): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x4d): undefined reference to `Steinberg::Vst::IMessage::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x6f): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x7f): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: hostclasses.cpp:(.text+0x9b): undefined reference to `Steinberg::Vst::IMessage::iid'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostAttributeList::queryInterface(char const*, void**)':
+hostclasses.cpp:(.text+0xd2): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0xdd): undefined reference to `Steinberg::Vst::IAttributeList::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0xff): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x10f): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: hostclasses.cpp:(.text+0x12b): undefined reference to `Steinberg::Vst::IAttributeList::iid'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostApplication::queryInterface(char const*, void**)':
+hostclasses.cpp:(.text+0x1be): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x1c7): undefined reference to `Steinberg::Vst::IHostApplication::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x1df): undefined reference to `Steinberg::Vst::IHostApplication::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x207): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x233): undefined reference to `Steinberg::Vst::IHostApplication::iid'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostApplication::getName(char16_t*)':
+hostclasses.cpp:(.text+0x2bf): undefined reference to `Steinberg::Vst::StringConvert::convert(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, char16_t*)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostAttributeList::release()':
+hostclasses.cpp:(.text+0x3de): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostMessage::~HostMessage()':
+hostclasses.cpp:(.text+0x46a): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostMessage::~HostMessage()':
+hostclasses.cpp:(.text+0x500): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostMessage::release()':
+hostclasses.cpp:(.text+0x563): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: hostclasses.cpp:(.text+0x5bf): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccOG4sQ3.o:hostclasses.cpp:(.text+0x7e3): more undefined references to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)' follow
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostApplication::createInstance(char*, char*, void**)':
+hostclasses.cpp:(.text+0x83a): undefined reference to `Steinberg::Vst::IMessage::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x848): undefined reference to `Steinberg::Vst::IAttributeList::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x863): undefined reference to `Steinberg::Vst::IMessage::iid'
+/usr/bin/ld: hostclasses.cpp:(.text+0x8b3): undefined reference to `Steinberg::Vst::IAttributeList::iid'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostApplication::HostApplication()':
+hostclasses.cpp:(.text+0x1841): undefined reference to `Steinberg::Vst::PlugInterfaceSupport::PlugInterfaceSupport()'
+/usr/bin/ld: /tmp/ccOG4sQ3.o: in function `Steinberg::Vst::HostAttributeList::addRef()':
+hostclasses.cpp:(.text+0x2a): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccAu14Y2.o: in function `Steinberg::MemoryStream::queryInterface(char const*, void**)':
+memorystream.cpp:(.text+0x172): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: memorystream.cpp:(.text+0x17d): undefined reference to `Steinberg::IBStream::iid'
+/usr/bin/ld: memorystream.cpp:(.text+0x19f): undefined reference to `Steinberg::FUnknown::iid'
+/usr/bin/ld: memorystream.cpp:(.text+0x1c3): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: memorystream.cpp:(.text+0x1e3): undefined reference to `Steinberg::IBStream::iid'
+/usr/bin/ld: /tmp/ccAu14Y2.o: in function `Steinberg::MemoryStream::release()':
+memorystream.cpp:(.text+0x21e): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: /tmp/ccAu14Y2.o: in function `Steinberg::MemoryStream::addRef()':
+memorystream.cpp:(.text+0x7a): undefined reference to `Steinberg::FUnknownPrivate::atomicAdd(int&, int)'
+/usr/bin/ld: warning: creating DT_TEXTREL in a PIE
+collect2: error: ld returned 1 exit status

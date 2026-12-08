@@ -5,13 +5,13 @@
 # (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
-#   linux-core    the DSP core suite (R48: 175 cases), Release AND ASan/UBSan
+#   linux-core    the DSP core suite (R49: 177 cases), Release AND ASan/UBSan
 #                 (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 34 + module-integration 19 + UI 16 tests
+#                 -> wrapper 36 + module-integration 19 + UI 17 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -73,14 +73,14 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R48
+  BUNDLE: PitchLab_Lagrange6_Balanced_R49
 
 jobs:
   # --------------------------------------------------------------------------
-  # The DSP core: the case suite (R48: 175), Release + ASan/UBSan legs
+  # The DSP core: the case suite (R49: 177), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (R48, 175 cases; Release + ASan/UBSan)"
+    name: "Linux DSP core - the case suite (R49, 177 cases; Release + ASan/UBSan)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -138,7 +138,7 @@ jobs:
   # The Linux VST3 bundle: build + the full verification battery
   # --------------------------------------------------------------------------
   linux-vst3:
-    name: Linux VST3 bundle - build + 31/19/16/47 verification
+    name: Linux VST3 bundle - build + 36/19/17/47 verification
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -180,7 +180,7 @@ jobs:
           echo "BUNDLE_DIR=$BUNDLE_DIR" >> "$GITHUB_ENV"
           echo "BIN_DIR=$BIN_DIR" >> "$GITHUB_ENV"
 
-      - name: Wrapper tests (the 31-case in-process suite)
+      - name: Wrapper tests (the 36-case in-process suite)
         run: |
           set -euo pipefail
           mkdir -p evidence_ci
@@ -195,7 +195,7 @@ jobs:
             | tee evidence_ci/module_integration_stdout.txt
           grep -q "passed, 0 failed" evidence_ci/module_integration_stdout.txt
 
-      - name: UI tests (the 15-case suite, real X11 under Xvfb)
+      - name: UI tests (the 17-case suite, real X11 under Xvfb)
         run: |
           set -euo pipefail
           "$BIN_DIR/octavox_ui_tests" 2>&1 | tee evidence_ci/ui_tests.txt

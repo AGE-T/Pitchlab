@@ -342,6 +342,21 @@ void OctavoxNativeProcessor::applyChordToEngine() {
         if (target.nActive > 0)
             r = chord::morphRecipe(r, target, surface_.morphAmount);
     }
+    // The dynamic clock, computed ONCE (the R43/R44/R46 composition and
+    // the R49 wander share the same phase -- one clock, one home).
+    const double tSec = static_cast<double>(dynSamplePos_) / sampleRate();
+    // R49 (the Section-Wandering Stage): the choir's spatial breath --
+    // a SECOND pure recipe-space transform, applied AFTER the morph (the
+    // wander breathes over whatever picture the morph mixed; everything
+    // downstream -- the R43/R44/R46 composition, the pan push, the delay
+    // push, setVoices -- sees one recipe, whatever its origin). The gate:
+    // a live chord + a nonzero amount; at the default (and at wander 0,
+    // or at the cycle's home phase) the branch is skipped entirely -- the
+    // R48 law untouched, bit-identical (the master neutrality law; the
+    // law itself also returns r bit for bit at wander 0 / tSec 0 -- the
+    // double gate is the doctrine, not a load-bearing branch).
+    if (wanderActive())
+        r = chord::wanderRecipe(r, seed, surface_.chordWander, tSec);
     const double g = globalRatio();
     // The R43/R44/R46 composition:
     //   semi_eff = shepard.semi + doublerDetune/100 + drift/100
@@ -356,7 +371,6 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     double semiEff[kEngineVoiceCapacity];
     double gainEff[kEngineVoiceCapacity];
     const bool dyn = dynamicsActive();
-    const double tSec = static_cast<double>(dynSamplePos_) / sampleRate();
     const double motion = surface_.chordMotion;
     const double drift = surface_.chordDrift;
     for (int v = 0; v < kEngineVoiceCapacity; ++v) {
@@ -658,6 +672,18 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         // morph is a chord-layer law: inert at chord Off.
         if (chordActive()) applyChordToEngine();
         return;
+    case ParamId::kChordWander:  // R49: the section-wandering amount
+        surface_.chordWander = plain;
+        dynSamplePos_ = 0;  // the wander is TIME-DEPENDENT (the drift's
+                            // own law): the edit is layer-defining, the
+                            // cycle restarts at its home phase (an
+                            // automated wander ramp re-anchors the walk
+                            // the same way a drift edit does)
+        // Inert at chord Off (the wander is a chord-layer law); at wander
+        // 0 the re-application is the unchanged recipe (idempotent,
+        // keeps one code path).
+        if (chordActive()) applyChordToEngine();
+        return;
     default: break;
     }
     // R47: the per-voice pan parameters (ids 55..62) -- the voice's own
@@ -911,9 +937,12 @@ tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
     // re-applies at the home phase and starts the clock) and BEFORE the
     // audio: in-block events (offset > 0) take precedence for the rest of
     // the block (the precedence law). At the default surface (motion 0,
-    // drift 0) the tick touches the engine ZERO times -- the master
-    // neutrality law.
-    if (dynamicsActive()) {
+    // drift 0, wander 0) the tick touches the engine ZERO times -- the
+    // master neutrality law. R49: the gate now also covers the WANDER
+    // layer (the wander is time-dependent like the drift -- the section
+    // walks need the per-block re-application; the morph needs none, its
+    // targets are mix positions re-applied by the events themselves).
+    if (dynamicsActive() || wanderActive()) {
         applyChordToEngine();
         dynSamplePos_ += static_cast<uint64_t>(n > 0 ? n : 0);
     }

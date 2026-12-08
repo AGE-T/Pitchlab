@@ -2648,6 +2648,24 @@ double AlignedDelayLine::trackedHz() const {
 // upstream of the unchanged application law; every pre-R48 output is
 // bit-identical by construction -- the wrapper's morphActive() gate
 // short-circuits at the default surface).
-const char* versionString() { return "octavox-native 16.13.0"; }
+//
+// R49 (16.14.0, the Section-Wandering Stage): chord::wanderRecipe -- the
+// recorded fourth stage of the Chord Architecture, the choir's SPATIAL
+// BREATH: each section of the choir slowly trades its place on the stage
+// (the SECTION BLOCK WALK, +-0.40, one shared LFO per register section --
+// bass/middle/high from the R44 boundaries, family-agnostic) while each
+// singer drifts around the moving section (the WITHIN-SECTION SHUFFLE,
+// +-0.15, a per-voice LFO), and each section doubler's Haas trail breathes
+// within the section band [8, 40] ms (the DOUBLER TRAIL WALK, +-12 ms,
+// clamped -- never combs into the leader, never detaches into an echo).
+// Three INDEPENDENT splitmix64 stream families (never correlating with
+// the R43 pitch drift's own); only pan[] and the doublers' delayMs[] move
+// -- semi/gain/windowCenter/nActive are the recipe's own law. The ENGINE
+// is UNTOUCHED (the wander is a pure recipe-space transform applied AFTER
+// the unchanged morph; every pre-R49 output is bit-identical by
+// construction -- the wrapper's wanderActive() gate short-circuits at the
+// default surface, and the law itself returns r bit for bit at wander 0
+// and at the cycle's home phase).
+const char* versionString() { return "octavox-native 16.14.0"; }
 
 }  // namespace octavox

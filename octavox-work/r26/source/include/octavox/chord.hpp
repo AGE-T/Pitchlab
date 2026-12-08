@@ -229,6 +229,68 @@ ChordRecipe chordRecipe(int mode, uint32_t seed);
 // ---------------------------------------------------------------------------
 ChordRecipe morphRecipe(const ChordRecipe& a, const ChordRecipe& b, double t);
 
+// ---------------------------------------------------------------------------
+// R49: THE SECTION-WANDERING STAGE -- the choir's spatial breath (the
+// recorded fourth stage of the accepted Chord Architecture split, R42
+// static / R43 dynamic / R44 the choir voicing / R48 the morphing layer).
+// ONE pure recipe-space transform, the exact surface the wrapper drives
+// AFTER the morph (the wander breathes over whatever picture the morph
+// mixed): each SECTION of the choir slowly trades its place on the stage,
+// and each section's DOUBLERS let their Haas trails breathe within the
+// band -- the standing picture becomes a living choir, rearranging itself
+// over tens of seconds without ever leaving its seats.
+//
+// THE LAW (pinned, exact IEEE arithmetic; splitmix64 integer draws only --
+// the drift module's own doctrine, with INDEPENDENT stream salts so the
+// wander clocks never correlate with the R43 pitch drift):
+//
+//   wander <= 0 (or NaN)  -> r BIT FOR BIT (the neutrality gate: the layer
+//                            touches the engine ZERO times at the default)
+//   tSec <= 0 (or NaN)    -> r BIT FOR BIT (the cycle's home phase -- the
+//                            wander warms up as the clock advances; the
+//                            drift's own tSec gate shape)
+//   per ACTIVE voice v (v < r.nActive; inactive slots and the recipe's
+//   every other field are UNTOUCHED):
+//     section(v) from the recipe's own register position (the R44
+//               boundaries): bass (r.semi[v] <= -5) / middle / high
+//               (r.semi[v] >= +8) -- the section map is REGISTER-based,
+//               family-agnostic (the spectral partials wander their
+//               fan seats by the same law)
+//     pan[v]    = clamp(r.pan[v] + wander * (0.40 * (2*triSec_s - 1)
+//                                            + 0.15 * (2*triVoice_v - 1)),
+//                        -1, +1)
+//               -- the SECTION BLOCK WALK (the whole section trades its
+//                  place across the stage as one body, +-0.40) plus the
+//                  WITHIN-SECTION SHUFFLE (each singer drifts around the
+//                  moving section, +-0.15): at wander 1 a seat travels
+//                  +-0.55 around its home -- a section crossing most of
+//                  the stage, never silently snapping (the clamp keeps
+//                  the field)
+//     if r.delayMs[v] > 0 (a section DOUBLER -- the R46 micro-detune's
+//                          own gate; the leaders and the spectral family
+//                          stay exact in time):
+//       delayMs[v] = clamp(r.delayMs[v] + wander * 12.0 * (2*triDelay_v - 1),
+//                           8.0, 40.0)
+//               -- the Haas trail breathes WITHIN the section band (never
+//                  combs into the leader below 8 ms, never detaches into
+//                  an echo above 40 ms -- the R44 lateness domain law)
+//
+//   the LFO clocks (all splitmix64 over (seed, voice-or-section), integer
+//   draws, exact triangles -- one stream family per axis, all independent
+//   of the R43 drift's own stream):
+//     section pan walk   periods [25, 44) s   (the whole-stage rearrange)
+//     voice pan shuffle  periods [31, 52) s   (the within-section drift)
+//     doubler trail walk periods [17, 29) s   (the ensemble breath --
+//                                             faster than the stage walk,
+//                                             the sections' spread breathes)
+//
+// DETERMINISM: same (r, seed, wander, tSec) -> bitwise-identical recipe on
+// every platform (integer draws; the only float ops are +, *, /, floor,
+// fabs -- all exactly-rounded IEEE basics; NO libm transcendental).
+// ---------------------------------------------------------------------------
+ChordRecipe wanderRecipe(const ChordRecipe& r, uint32_t seed, double wander,
+                         double tSec);
+
 /// The user-facing mode name ("Off", "Powerchord Wall", ..., "Random").
 /// ASCII, never null; the UI and the parameter help consume it.
 const char* chordModeName(int mode);
