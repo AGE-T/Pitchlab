@@ -396,3 +396,227 @@ commit, the R36/R46/R47 BUNDLE lesson).
 4. The float doctrine class: accept per-build determinism for
    signalsmith/bungee, or restrict the merge to double-precision engines.
 5. Phase ordering (varispeed-first proof, or straight to a spectral bank).
+
+**OUTCOME (recorded at the R51 close — the owner's review of §6–§9):**
+
+- **1 CONFIRMED** — the section-bank hybrid (b+) is the approved direction
+  ("Hogyan bontanád és valósítanád meg ezt a mergelést?" → the round
+  breakdown below accepted; "egyetértek a javaslatoddal").
+- **2 DECIDED, WITH A TWIST** — the owner does not insist on the ~200 ms
+  class ("késleltetés futás alatt lehet több is"): latency is released as
+  **scheduling headroom**. This flips the policy to **align-all-to-max with
+  an ADAPTIVE L** (the deepest *active* bank dictates; shallow configs stay
+  shallow — the collector adapter's inherited monotone-Λ + kLatencyChanged
+  mechanism), and it unlocks the pool architecture (§11.3): with L in the
+  300–500 ms class the bank computation itself moves off the audio thread.
+- **NEW, APPROVED** — **parallelization**: the WORLD pool pattern is promoted
+  to THE bank kernel (one process-wide bounded worker pool serving every
+  bank and instance; the audio thread never waits; the two-lane determinism
+  law, §11.4). The CPU-bound "per-voice NO" rows of §7 become
+  "per-voice OK-if-pooled" — the binding law becomes total average load ≤
+  pool threads, not cores-per-voice.
+- **Admission policy DECIDED** — static, measured table first (the R52
+  paced capacity matrix as law); dynamic RTF-based capping is a later
+  extension if needed.
+- **3, 4 remain OPEN** (Bungee MPL-2.0; the float doctrine class) — both
+  gate R54, not R52/R53.
+- **5 settled by the plan** — the seam round opens with **vardelay** (the
+  least-dependency engine) proving the kernel; the varispeed windowed-splice
+  geometry lands with the spectral round (R53).
+
+---
+
+## 11. The implementation plan (the approved direction)
+
+### 11.0 The four iron rules (every round of this line is governed by them)
+
+1. **Bank 0 is frozen** — the current aligned-delay core is the default
+   bank, all 16 voices; external banks are default-off. At the default
+   surface the output is bit-identical to the R49 record (the lockstep law,
+   0/144000).
+2. **The recipe machinery does not change** — the chord/morph/wander/
+   dynamics layers (R42..R49) are backend-neutral by construction; one
+   ratio path (`g·2^(semi/12)`); the banks receive exactly the surface the
+   core receives today.
+3. **One surface expansion, not many small ones** — the full bank parameter
+   schema lands in ONE step (blob v11, the append-only law; the R47/R48
+   lesson: every appended id re-audits every open-ended id test).
+4. **A full delivery per round** — the closed-round discipline (core /
+   wrapper / module / UI / validator suites + coexistence probe + zip +
+   push), never a half-finished feature branch.
+
+### 11.1 The target architecture
+
+```
+Processor (wrapper)
+├── Recipe layers (R42..R49) — UNTOUCHED
+├── applyChordToEngine — extended:
+│     bank 0:  engine_.setVoiceRatio/GainChannel/...      (the frozen core, as today)
+│     bank k:  bankHosts_[k].applyVoice(v, VoiceSurface)  (the same motor API)
+├── BankHost[k] — new, one per bank:
+│     ├── mono input (channel 0 — the R46 detector-link precedent)
+│     ├── engine instances (cardinality per §11.2)
+│     ├── curve-ring (per-sample ratio — the glide writes here)
+│     ├── output compensation band: Λmax − Λbank (skip at zero — a branch, not
+│     │   arithmetic: the −0.0 lesson)
+│     └── output: per-voice gain/pan pair (the wrapper's panGainsPos) →
+│         summed post-core, pre-chain-end
+└── Wet = core + banks → low_end → width (the chain stages see all banks)
+```
+
+**The motor API** (what the recipe layers already drive, lifted to an
+interface):
+
+```cpp
+struct VoiceSurface { double ratio; double gainL, gainR;
+                      double delaySamples; bool active; };
+class IVoiceBank {
+  void prepare(double fs, int maxBlock);          // main thread
+  void setVoices(int n);
+  void applyVoice(int v, const VoiceSurface&);    // block boundary, audio thread (wait-free write)
+  void process(const float* in0, float* outL, float* outR, int n);
+  int  latencySamples() const;                    // the bank's Λ contract
+};
+```
+
+**The source layout** (verbatim-move discipline from the collector
+`002f8ed1` — byte-identical engine sources, source-attributed; the
+`pitchlab` namespace kept, it does not collide with `octavox`):
+
+```
+octavox-work/r26/source/
+├── exteng/                    # NEW — the collector engine-kit extraction
+│   ├── core/                  # pitch_engine.h, engine_registry, types, errors, resampler, rng, curve
+│   ├── engines/               # vardelay, varispeed, pv_*, timepitch, world, signalsmith, stft, stream_engine_base
+│   ├── analysis/              # pitch_tracker_streaming (pYIN — the psync modes + signalsmith formant base)
+│   └── external/              # vendored: pocketfft (BSD-3), world (mod-BSD), signalsmith* (MIT), stftpitchshift (MIT)
+├── src/voice_bank_host.{h,cpp}# NEW — the kernel
+└── vst3/…                     # extended: bank routing, param schema, blob v11
+```
+
+CMake: `octavox_exteng` static lib (PIC); own code `-Werror`, vendored `-w`
+(the collector's warning policy carried verbatim); an ORIGIN.toml per
+vendored library (the collector's vendoring discipline).
+
+### 11.2 Bank cardinality (the measured policy)
+
+| class (measured RTF) | instantiation | engines |
+|---|---|---|
+| cheap (≤ ~0.06) | **per voice** (≤16 instances) | pv.classic, pv.phaselocked, vardelay, varispeed |
+| medium (~0.07–0.2) | **per section, unison-shared** (instances follow distinct pitches, not voices) | timepitch psync/fd, stft, signalsmith |
+| heavy | **per section + admission cap** (3–6, re-measured under the deep L) | WORLD |
+
+The unison-share: sections often sing in unison/octaves — the bank
+instantiates after *distinct pitches*; voices over the cap stay on bank 0.
+The per-voice "NO" rows of §7 become "OK-if-pooled" under §11.3 — the
+binding law is **total average load ≤ pool threads**.
+
+### 11.3 The pool kernel (the approved parallelization)
+
+The WORLD pattern promoted to the general bank kernel — one mechanism
+serves every model, WORLD stops being a special case:
+
+```
+Audio thread (block boundary):
+  ring write (in + feedback) → bank-0 core voices (frozen, inline)
+  → job dispatch (atomics only: mark the due work window)
+  → mix ready partials in FIXED order (bank index, voice index — the
+    summation order is pinned for bit-exactness)
+  → not-ready frames: latency-compensated dry at the voice's gain/pan
+    position (counted telemetry)
+  → low_end → width → out
+Worker pool (process-wide, ≤ clamp(cores−2, 1, 8) threads):
+  bank × instance × work window → engine process() calls
+  (sequential per instance = determinism; completion order is free;
+   in-order commit per instance under the commit mutex — the WORLD law)
+Main thread: prepare/allocation, engine swap (retire/fade/adopt), L reporting
+```
+
+Inherited verbatim from the audited WORLD implementation: never-wait audio
+thread (`wake()` = epoch + notify, no lock, no alloc); pool threads live
+only while banks are attached (join on last detach, never at DLL unload);
+help-while-join fork-join; the fixed 4-part analysis partition stays
+WORLD-internal (core-count-independent determinism).
+
+**What a deep L buys** (the scheduling window = L − Λ_bank, @48k):
+
+| declared L | varispeed bank | pv/stft bank | WORLD bank (Λ 217 ms) |
+|---|---|---|---|
+| 100 ms | ~99 ms | ~45 ms | — (does not fit) |
+| 300 ms | ~299 ms | ~245 ms | 83 ms — tight |
+| 500 ms | ~499 ms | ~445 ms | 283 ms — ample |
+
+The measured 80 ms headroom held 3 Harvest instances fault-free; headroom
+and burst capacity scale roughly linearly → at ~280 ms the 3× envelope
+(6–8 instances) is realistic — **to be measured in R52, not assumed**
+(the paced capacity matrix). Deep windows also allow **phase-offsetting the
+banks' chunk grids** against each other — even pool load, no burst misses
+(the measured "40 ms misses" class).
+
+### 11.4 The two-lane determinism law (the one doctrine amendment)
+
+- **Offline lane** (bounce, every test suite, nulltests, the coexistence
+  probes): the pool MAY wait → bit-exact holds — the hash pins, the
+  lockstep 0/144000, the apply-law crowns all run in this lane (the
+  collector's "render determinism as an offline bounce" law).
+- **Realtime lane**: never waits → counted dry fallback; the **paced
+  zero-fallback gate** (the collector CI law: ≥8 hw threads, wall-clock
+  paced drive, 0 fallback frames asserted) is the admission instrument.
+
+Plus the **adaptive L** (§10 outcome): the plugin reports the deepest
+*active* bank's Λ (monotone per activation, `kLatencyChanged` on the 50 ms
+timer — the collector adapter's proven mechanism). Shallow configs stay
+shallow; core voices are latency-compensated to the reported max by a ring
+read offset (L − 2304 samples).
+
+### 11.5 The kernel's remaining design decisions (recorded)
+
+- **Geometry table**, two modes: *wet-grid* (long jobs, engine-native
+  seams: vardelay, pv, timepitch-Fixed, world, signalsmith, stft) and
+  *windowed-splice* (0.2 s windows / 15 ms splices: varispeed,
+  timepitch-psync). 2 job slots per bank (the collector's 3 is
+  memory-weighted for one voice; the choir's budget prefers 2).
+- **Curve-ring from the wrapper's block application** — no BlockAutomation
+  (the wrapper IS the automation source, event-segmented blocks); the glide
+  writes per-sample into the ring from the SHARED `Config::kGlideMult`
+  constant (the core keeps its internal glide — one chord change glides at
+  the same rate on core and bank voices; a testable law).
+- **One atomic adopt** — the doctrine amendment is minimal: the main thread
+  prepares the next job set (allocation never on the audio thread), the
+  audio thread adopts at a block boundary with a single
+  release/acquire pointer swap; the retiring set is freed by the main
+  thread after the telemetry poll. No prep thread (job spans ≥20 s give
+  ample headroom); no seqlock (choir parameters already arrive as events).
+- **Engine swap = retire/fade/adopt** (the collector's seam law) — no new
+  click-class transition.
+- **State**: blob v11; the full bank schema in one step — ids 67..~79
+  (4 banks × [enable, engine, mix] + master); engine configurations are
+  **preset-baked first** (the choir philosophy: "WORLD Mid Bank" as a
+  program; ~13 new params, small host surface); the generated
+  (engineId, key) → ParamID surface is a later extension if wanted.
+
+### 11.6 The round breakdown (each round a full delivery)
+
+| Round | Content | Proves | Main risk |
+|---|---|---|---|
+| **R52 — the seam + the pool** | exteng extraction (core + vardelay, no deps) · the kernel WITH the pool + dispatch/mix/fallback + the two-lane law · the FULL param schema in one step (blob v11, FUIDs, 1.13.0, BUNDLE + workflow branch-trigger roll inside the delivery commit) · **the paced capacity matrix** (1/2/4/8/16 instances × block × rate — the admission table as measured law) | default neutrality (lockstep 0/144000), the bank apply-law crown, the RT alloc gate, the zero-fallback gate | the seam's depth — hence the least-dependency engine first |
+| **R53 — the spectral banks** | pocketfft vendoring + pv.classic/phaselocked (the spectral "glass") + varispeed with the windowed-splice geometry | the second kernel geometry; live latency compensation (pv 2656 vs core 2304) | pocketfft wiring (single header — small) |
+| **R54 — the character banks** | timepitch psync/fd (with pYIN) + signalsmith (float class + tracked base) · the listening gates: RC2b octave-null disposition, the A/B, granular disposition — decided on the merged surface | the glide law cross-backend crown; the float doctrine class in operation (per-build hash pins) | the listening decisions are owner gates |
+| **R55 — the deep banks** | WORLD: 3–6 bank config under the re-measured deep-L envelope, admission caps, starvation telemetry | the pooled WORLD config inside the measured envelope | pool saturation on weak machines — admission + telemetry |
+| **R56 — the surface closure** | generated bank panels in the choir editor (the collector's descriptor-driven pattern) · the preset pack (curated bank recipes) · the coexistence probe's backend-neutrality law · the web delivery | full-surface coherence; the v10 → v11 blob chain | — |
+
+**Deliberately not carried over**: the full 3143-line adapter (its
+registry-wide worst-case lane sizing is the 240–480 MB blocker); the
+harness/experiments/results tree (the measurement evidence stays on the
+collector branch, cited); the pixel-art editor (only the generated-panel
+pattern); granular (4.3–13.6 cores ×16; the collector's own A/B leans to
+removal — it stays as a harness reference); bungee until the MPL-2.0
+decision (stft is the MIT twin).
+
+### 11.7 The remaining owner gates
+
+1. Bungee: vendor-unmodified under MPL-2.0, or drop (gates R54).
+2. The float doctrine class: accept per-build determinism for
+   signalsmith/bungee, or restrict to double-precision engines (gates R54).
+3. The R52 go (the seam round opens on the owner's word — the round
+   discipline of this line).
