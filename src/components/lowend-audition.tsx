@@ -550,12 +550,13 @@ export function LowEndAudition() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <CardTitle className="text-base sm:text-lg">
-              R36 · Belehallgatás — a SUB és a HARMONIKUS generátor önálló effektként
+              Belehallgatás — a SUB és a harmonikus generátor önálló effektként
             </CardTitle>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              A JAVÍTOTT DSP-lánc (16.5.1 — az R36 audit öt javításával) a böngészőben fut,
-              1:1 törvénytükörként. A némító módokkal a két generátor ÖNÁLLÓ effektként
-              hallgatható; a telemetria mutatja, mit csinál a tracker és a kapuk.
+              A javított low-end DSP-lánc (16.5.1 — az R36 audit öt javításával) a
+              böngészőben fut, 1:1 törvénytükörként. A némító módokkal a két
+              generátor önálló effektként hallgatható; a telemetria mutatja, mit
+              csinál a tracker és a kapuk.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -665,7 +666,7 @@ export function LowEndAudition() {
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label className="text-xs text-muted-foreground">
-              Hallgatási mód — az „önálló effektként" választó
+              Hallgatási mód — az „önálló effektként” választó
             </Label>
             <Tabs
               value={params.mode}
