@@ -2277,3 +2277,41 @@ Work Log:
 Stage Summary:
 - R49 delivered: the Chord Architecture's recorded fourth stage — the choir's SPATIAL BREATH (the section block walk + the within-section shuffle + the doubler trail walk, all on one seeded amount, bit-neutral at 0), with the full matrix green (core 177/177 Release + ASan, wrapper 36/36 with the two-block apply-law crown, module 19/19, UI 17/17, validator 47/47, nulltest PASS, machine-code R48-identical SIMD) and the coexistence probe ALL LAWS HOLD — including the cross-round morph-at-wander-0 law (0/144000) and the v9 blob chain driving both rounds bit-identically; the round's own honest audit caught and fixed TWO R48 regressions (the silently-dropped morph preset edits; the vacuous probe [6]).
 - Next: the R49 PUSH + R50 (the recorded decision points: the deeper morph x wander preset exploration continues; the long-recorded manual-voice surface extension (host parameters for voices 9..16); whatever the user hears on the R49 build).
+
+## R49 PUSH CLOSURE (2026-12-08)
+
+**Push**: the delivery 73a3d9bd (r31-telemetry-demo), via the temp-index
+reconciliation (the sandbox-reset pattern: the reset again lost the remote +
+~/.secrets; the token re-secured from upload/tkr.txt — the SAME filename as
+the R48 session, still covered by the R48-hardened .gitignore patterns, so
+`git add -A` swept nothing token-shaped; the pre-add audit found no fresh
+token-named files). The reconciliation: the temp index seeded from
+origin/r31-telemetry-demo (c3d08f9f — the R48 closure), `git add -A` over
+the working tree, then the MODE-ONLY post-pass (the R45/R47 lesson):
+612 mode-flips excluded (paths whose blob is unchanged but whose disk mode
+flipped in the sandbox's chmod wave — restored to origin's mode), 0
+deletions, 115 new paths (the octavox-work/r49 tree 109 — out/pkg/probe,
+mirroring the r48 pattern — + the two round docs + the public zip and its
+sha256 sidecar + the two browser screenshots), 24 content-changed (the
+r26 source line + the workflow + the web + the worklog). The written tree
+a04b32d4; the push a fast-forward c3d08f9..73a3d9b. Local main reset onto
+73a3d9bd — local == origin.
+
+**CI**: the run 48029177681 GREEN end-to-end on the FIRST TRY (320 s
+total): linux-core (the R49 177-case suite, Release + ASan/UBSan) 271 s,
+linux-vst3 (build + the 36/19/17/47 verification legs under Xvfb + the
+machine-code record) 120 s, windows-vst3 (the Zig 0.13.0 cross-build, the
+PE32+ twin machine-code verified) 193 s — the R48's cosmetic job-name
+label miss (31 vs 34) FIXED in this roll (the job name now reads
+"36/19/17/47", matching the wrapper/UI counts that rolled at R48).
+
+**The line state**: origin/r31-telemetry-demo carries the full R31..R49
+delivery line, every round CI-green at its own push. The R49 delivery
+(PitchLab_R49_SectionWandering_VST3.zip, sha256 7fdd6c7b...) is downloadable
+from the app's / page (browser-verified: the R49 findings first, the ROUND
+49 badge, the META table's 5-row R49 story, the card, the zip 200 with the
+sha256 badge, no overflow at 390 px, the footer at the bottom, zero console
+errors; screenshots r49_desktop.png / r49_mobile.png). Next: R50 (the
+recorded decision points: the deeper morph x wander preset exploration
+continues; the long-recorded manual-voice surface extension (host
+parameters for voices 9..16); whatever the user hears on the R49 build).
