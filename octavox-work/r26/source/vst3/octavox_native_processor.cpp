@@ -8,6 +8,8 @@
 #include "octavox_ids.h"
 #include "octavox_minimal_view.h"
 
+#include "exteng.h"  // R52: the bank engine list (bankEngineIdOf)
+
 #include "base/source/fstreamer.h"
 #include "base/source/fobject.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
@@ -242,6 +244,23 @@ tresult PLUGIN_API OctavoxNativeProcessor::setActive(TBool state) {
         if (!engineReady_) return Steinberg::kResultFalse;
         applyFullSurface();
         active_ = true;
+        // R52: the bank layer — construct the hosts (main thread) + the
+        // wet scratch; the activation itself is ASYNC (a pool worker
+        // prepares; the audio thread never allocates).
+        banksConstruct();
+        {
+            const int cap =
+                static_cast<int>(processSetup.maxSamplesPerBlock) > 0
+                    ? static_cast<int>(processSetup.maxSamplesPerBlock)
+                    : 4096;
+            bankWetInj_[0].assign(static_cast<std::size_t>(cap), 0.0f);
+            bankWetInj_[1].assign(static_cast<std::size_t>(cap), 0.0f);
+            for (int b = 0; b < kBankCount; ++b) {
+                bankWetB_[b][0].assign(static_cast<std::size_t>(cap), 0.0f);
+                bankWetB_[b][1].assign(static_cast<std::size_t>(cap), 0.0f);
+            }
+            bankWetCap_ = cap;
+        }
         // R31: fresh activation = fresh telemetry state, and the host is
         // told the (possibly changed) latency (the R30 U-2 principle).
         telemetry_.reset();
@@ -249,6 +268,7 @@ tresult PLUGIN_API OctavoxNativeProcessor::setActive(TBool state) {
     } else {
         active_ = false;  // suspend: engine state is kept; reset = the
                           // setActive(false)->(true) cycle (documented)
+        banksTeardown();  // R52: the hosts quiesce (join-in-last-detach)
     }
     return Steinberg::kResultOk;
 }
@@ -260,7 +280,19 @@ tresult PLUGIN_API OctavoxNativeProcessor::setProcessing(TBool /*state*/) {
 }
 
 uint32 PLUGIN_API OctavoxNativeProcessor::getLatencySamples() {
-    return engineReady_ ? static_cast<uint32>(engine_.latencySamples()) : 0u;
+    // R52: the reported latency = the deepest ACTIVE path (align-all):
+    // the frozen core or the deepest active bank's chain-Λ.
+    uint32 lat = engineReady_ ? static_cast<uint32>(engine_.latencySamples()) : 0u;
+    if (banksAnyActive_) {
+        for (int b = 0; b < kBankCount; ++b) {
+            const bank::IVoiceBank* h = bankHosts_[b].get();
+            if (h == nullptr || !h->activationDone()) continue;
+            if (!bankShouldRun(b)) continue;
+            const int64_t bl = h->latencySamples();
+            if (bl > static_cast<int64_t>(lat)) lat = static_cast<uint32>(bl);
+        }
+    }
+    return lat;
 }
 
 uint32 PLUGIN_API OctavoxNativeProcessor::getTailSamples() {
@@ -439,6 +471,19 @@ void OctavoxNativeProcessor::applyChordToEngine() {
     }
     engine_.setVoices(r.nActive);
     lastChordVoices_ = r.nActive;
+    // R52: the BANK mirror — the same motor surface to the active banks
+    // (the zero-touch law: banksAnyActive_ false at the default surface).
+    if (banksAnyActive_) {
+        double panPos[kEngineVoiceCapacity];
+        for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+            const double userOff = (v < kMaxVoices) ? surface_.pan[v] : 0.0;
+            double pos = r.pan[v] + userOff;
+            if (pos < -1.0) pos = -1.0;
+            if (pos > 1.0) pos = 1.0;
+            panPos[v] = pos;
+        }
+        banksPushSurfaces(semiEff, gainEff, panPos, r.delayMs, r.nActive, g);
+    }
 }
 
 void OctavoxNativeProcessor::pushVoiceGains(const double* gains, int n) {
@@ -495,6 +540,7 @@ void OctavoxNativeProcessor::applyManualVoices() {
         engine_.setVoices(n >= 1 && n <= kMaxVoices ? n : 1);
     }
     lastChordVoices_ = 0;
+    banksPushManual();  // R52: the manual layer's bank mirror
 }
 
 void OctavoxNativeProcessor::retargetRatios() {
@@ -684,7 +730,26 @@ void OctavoxNativeProcessor::applyParamToEngine(uint32_t id, double plain) {
         // keeps one code path).
         if (chordActive()) applyChordToEngine();
         return;
+    case ParamId::kBankMaster:  // R52: the banks master gate
+        surface_.bankMaster = plain;
+        banksConfigDirty_ = true;
+        return;
     default: break;
+    }
+    // R52: the bank parameters (ids 68..79) — the surface mirror + the
+    // config-dirty flag (the async activation/sync runs at the block
+    // boundary; the mix parameters ride the block's slew).
+    if (id >= static_cast<uint32_t>(ParamId::kBankEnableBase) &&
+        id <= static_cast<uint32_t>(ParamId::kBankMixBase + 3 * (kBankCount - 1))) {
+        const uint32_t rel = id - static_cast<uint32_t>(ParamId::kBankEnableBase);
+        const int b = static_cast<int>(rel / 3u);
+        switch (rel % 3u) {
+        case 0: surface_.bankEnable[b] = plain; break;
+        case 1: surface_.bankEngine[b] = plain; break;
+        default: surface_.bankMix[b] = plain; break;
+        }
+        banksConfigDirty_ = true;
+        return;
     }
     // R47: the per-voice pan parameters (ids 55..62) -- the voice's own
     // stage position. The pan is a voice-layer law (BOTH layers): in a
@@ -801,6 +866,7 @@ void OctavoxNativeProcessor::applyFullSurface() {
     applyLowEndToEngine();                          // R35
     engine_.setBypass(surface_.bypass >= 0.5);
     if (chordActive()) applyChordToEngine();        // R42 (the final rule)
+    else banksPushManual();                         // R52 (the manual mirror)
 }
 
 //==========================================================================
@@ -824,6 +890,7 @@ void OctavoxNativeProcessor::processChunk(const float* const* in, float* const* 
     if (!alias) {
         const float* src[2] = {in[0] + pos, channels_ > 1 ? in[1] + pos : nullptr};
         float* dst[2] = {out[0] + pos, channels_ > 1 ? out[1] + pos : nullptr};
+        banksProcessChunk(src[0], len);  // R52: the wet injection (pre-core)
         engine_.process(src, dst, channels_, len);
     } else {
         // Copy this chunk's input into scratch first (the core requires
@@ -836,6 +903,7 @@ void OctavoxNativeProcessor::processChunk(const float* const* in, float* const* 
             const float* src[2] = {scratch_[0].data(),
                                    channels_ > 1 ? scratch_[1].data() : nullptr};
             float* dst[2] = {out[0] + p, channels_ > 1 ? out[1] + p : nullptr};
+            banksProcessChunk(src[0], seg);  // R52: the wet injection
             engine_.process(src, dst, channels_, seg);
             p += seg;
         }
@@ -945,6 +1013,24 @@ tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
     if (dynamicsActive() || wanderActive()) {
         applyChordToEngine();
         dynSamplePos_ += static_cast<uint64_t>(n > 0 ? n : 0);
+    }
+
+    // R52: the bank layer's per-block sync — the async activation requests,
+    // the emission alignment, the mix slew; then the chunk path carries the
+    // wet. At the default surface this returns after ONE compare (the
+    // zero-touch law: the default output is bit-identical to the R49
+    // record).
+    banksSync(n);
+    // R52: a just-activated bank needs the CURRENT voice surfaces (a
+    // one-shot re-apply at the block boundary — the core's pushes are
+    // idempotent at unchanged values, the delay push is cache-gated: the
+    // R43 spectral neutrality law covers exactly this class).
+    if (banksAnyActive_ && banksNeedSurfacePush_) {
+        banksNeedSurfacePush_ = false;
+        if (chordActive())
+            applyChordToEngine();
+        else
+            banksPushManual();
     }
 
     int pos = 0;
@@ -1086,6 +1172,180 @@ tresult PLUGIN_API OctavoxNativeProcessor::setComponentState(IBStream* state) {
 
 tresult PLUGIN_API OctavoxNativeProcessor::getEditorState(IBStream* state) {
     return getState(state);
+}
+
+//==========================================================================
+// R52: the bank kernel layer
+//==========================================================================
+
+bool OctavoxNativeProcessor::bankEngineIdOf(int b, const char** id) const {
+    *id = nullptr;
+    if (b < 0 || b >= kBankCount) return false;
+    if (surface_.bankMaster < 0.5) return false;
+    if (surface_.bankEnable[b] < 0.5) return false;
+    int idx = static_cast<int>(std::lround(surface_.bankEngine[b]));
+    if (idx < 0) idx = 0;
+    const int count = exteng::bankEngineCount();
+    if (count < 1) return false;
+    if (idx >= count) idx = count - 1;  // the append-only choice clamp
+    *id = exteng::bankEngineIds()[static_cast<std::size_t>(idx)];
+    return *id != nullptr;
+}
+
+bool OctavoxNativeProcessor::bankShouldRun(int b) const {
+    const char* id = nullptr;
+    return bankEngineIdOf(b, &id);
+}
+
+void OctavoxNativeProcessor::banksConstruct() {
+    // Main thread (setActive). R52 law: all four hosts exist as vardelay
+    // hosts (the only bank engine this round; the engine parameter's
+    // runtime change is inert until R53's swap machinery — documented).
+    // The pool threads run idle while no bank is prepared (the
+    // async-activation law's cost).
+    for (int b = 0; b < kBankCount; ++b) {
+        if (bankHosts_[b] == nullptr)
+            bankHosts_[b] = bank::makeBank("native.vardelay");
+        banksAnyActive_ = banksAnyActive_ || bankHosts_[b] != nullptr;
+    }
+    for (int b = 0; b < kBankCount; ++b) banksWereReady_[b] = false;
+    banksConfigDirty_ = true;
+    for (int b = 0; b < kBankCount; ++b) bankMixCur_[b] = 0.0;
+}
+
+void OctavoxNativeProcessor::banksTeardown() {
+    // Main thread: the hosts' destructors quiesce (detach + inflight drain).
+    for (int b = 0; b < kBankCount; ++b) bankHosts_[b].reset();
+    banksAnyActive_ = false;
+    banksConfigDirty_ = true;
+}
+
+void OctavoxNativeProcessor::banksSync(int n) {
+    if (!banksAnyActive_ && surface_.bankMaster < 0.5) return;
+    // (Re)compute the activity cache + issue async activation requests.
+    bool any = false;
+    if (surface_.bankMaster >= 0.5) {
+        for (int b = 0; b < kBankCount; ++b) {
+            const char* id = nullptr;
+            const bool want = bankEngineIdOf(b, &id);
+            any = any || want;
+            bank::IVoiceBank* h = bankHosts_[b].get();
+            if (want && h != nullptr && !h->activationDone()) {
+                bank::BankConfig cfg;
+                cfg.engineId = id;
+                cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
+                cfg.crossfadeFrames = 1024.0;
+                cfg.instances = bank::kMaxBankVoices;
+                h->setRealtimeLane(banksRealtimeLane_);
+                h->requestActivate(sampleRate(),
+                                   static_cast<int>(processSetup.maxSamplesPerBlock) > 0
+                                       ? static_cast<int>(processSetup.maxSamplesPerBlock)
+                                       : 4096,
+                                   cfg);
+            }
+        }
+    }
+    banksAnyActive_ = any;
+    // The activation transitions -> one surface push at the next boundary.
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        const bool ready = h != nullptr && h->activationDone();
+        if (ready && !banksWereReady_[b]) banksNeedSurfacePush_ = true;
+        banksWereReady_[b] = ready;
+    }
+    // The emission alignment (align-all: L = max(core, active banks)).
+    const int64_t L = static_cast<int64_t>(getLatencySamples());
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h != nullptr) h->setEmissionLatency(L);
+    }
+    // The mix gates' 10 ms slew (the click-free engage/retire law).
+    const double step = sampleRate() > 0.0
+                            ? n / (0.010 * sampleRate())
+                            : 1.0;
+    for (int b = 0; b < kBankCount; ++b) {
+        const double target =
+            (banksAnyActive_ && bankShouldRun(b)) ? surface_.bankMix[b] : 0.0;
+        double cur = bankMixCur_[b];
+        if (cur < target) cur = std::min(target, cur + step);
+        else if (cur > target) cur = std::max(target, cur - step);
+        bankMixCur_[b] = cur;
+    }
+}
+
+void OctavoxNativeProcessor::banksProcessChunk(const float* in0, int n) {
+    if (!banksAnyActive_ || n <= 0) return;
+    if (bankWetCap_ < n) return;  // never on the audio path (setActive law)
+    float* injL = bankWetInj_[0].data();
+    float* injR = bankWetInj_[1].data();
+    std::memset(injL, 0, sizeof(float) * static_cast<std::size_t>(n));
+    std::memset(injR, 0, sizeof(float) * static_cast<std::size_t>(n));
+    // The FIX-ORDER law: bank index ascending (the pinned summation order).
+    for (int b = 0; b < kBankCount; ++b) {
+        const double mix = bankMixCur_[b];
+        if (mix <= 0.0) continue;
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h == nullptr || !h->activationDone()) continue;
+        float* wl = bankWetB_[b][0].data();
+        float* wr = bankWetB_[b][1].data();
+        std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
+        std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
+        h->process(in0, wl, wr, n);
+        for (int i = 0; i < n; ++i) {
+            injL[i] += static_cast<float>(wl[i] * mix);
+            injR[i] += static_cast<float>(wr[i] * mix);
+        }
+    }
+    engine_.setBankWet(injL, injR);
+}
+
+void OctavoxNativeProcessor::banksPushSurfaces(const double* semi,
+                                               const double* gains,
+                                               const double* panPos,
+                                               const double* delayMs,
+                                               int nActive, double g) {
+    if (!banksAnyActive_) return;  // the zero-touch law
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h == nullptr || !h->activationDone()) continue;
+        h->setVoices(nActive);
+        for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+            bank::VoiceSurface s;
+            s.active = v < nActive;
+            s.ratio = g * std::pow(2.0, semi[v] / 12.0);
+            if (panActive()) {
+                const dynamics::PanGains pg =
+                    dynamics::panGainsPos(panPos[v], surface_.chordPan);
+                s.gainL = gains[v] * pg.gainL;
+                s.gainR = gains[v] * pg.gainR;
+            } else {
+                s.gainL = gains[v];
+                s.gainR = gains[v];
+            }
+            s.delaySamples = choirBaseDelaySamples(v, delayMs[v], sampleRate(), cfg_);
+            h->applyVoice(v, s);
+        }
+    }
+}
+
+void OctavoxNativeProcessor::banksPushManual() {
+    if (!banksAnyActive_) return;
+    double semi[kEngineVoiceCapacity];
+    double gains[kEngineVoiceCapacity];
+    double panPos[kEngineVoiceCapacity];
+    double delayMs[kEngineVoiceCapacity];
+    int n = static_cast<int>(std::lround(surface_.voices));
+    if (n < 1) n = 1;
+    if (n > kMaxVoices) n = kMaxVoices;
+    for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+        const bool live = v < kMaxVoices;
+        const bool on = live && v < n && surface_.mute[v] < 0.5;
+        semi[v] = live ? surface_.offset[v] : 0.0;
+        gains[v] = on ? surface_.gain[v] : 0.0;
+        panPos[v] = live ? surface_.pan[v] : 0.0;
+        delayMs[v] = live ? surface_.baseMs[v] : 0.0;
+    }
+    banksPushSurfaces(semi, gains, panPos, delayMs, n, globalRatio());
 }
 
 }  // namespace vst3wrap

@@ -61,6 +61,9 @@
 // octavox_params.h -- the setState/getState rename ordering)
 
 #include <vector>
+#include <memory>
+
+#include "voice_bank_host.h"  // R52: the bank kernel (src/, include path)
 
 namespace octavox {
 namespace vst3wrap {
@@ -278,6 +281,41 @@ private:
     void ensureScratch(int n);
     /// One core process() call for [pos, end) with aliasing protection.
     void processChunk(const float* const* in, float* const* out, int pos, int end);
+
+    // -- R52: the bank kernel layer (see PITCHLAB_R51 §11) ------------------
+    /// The bank hosts (constructed at setActive — the async-activation law;
+    /// nullptr slots are inert). Never touched at the default surface.
+    std::unique_ptr<bank::IVoiceBank> bankHosts_[kBankCount];
+    bool banksAnyActive_ = false;   ///< cached: master && any bank enabled
+    bool banksConfigDirty_ = true;  ///< audio thread: (re)activation due
+    double bankMixCur_[kBankCount] = {};   ///< the slewed mix gate (10 ms)
+    std::vector<float> bankWetInj_[2];     ///< the injection pair
+    std::vector<float> bankWetB_[kBankCount][2];  ///< per-bank wet scratch
+    int bankWetCap_ = 0;
+    bool banksRealtimeLane_ = true;  ///< the lane flag cache (R52)
+    bool banksNeedSurfacePush_ = false;  ///< a bank activated: re-push voices
+    bool banksWereReady_[kBankCount] = {};  ///< the activation transitions
+    /// The enabled engine id for bank b (false: disabled/unknown -> inert).
+    bool bankEngineIdOf(int b, const char** id) const;
+    /// R52: does bank b run (master + enable + a valid engine)?
+    bool bankShouldRun(int b) const;
+    /// Main thread: construct the hosts + the wet scratch (setActive).
+    void banksConstruct();
+    /// Main thread: destroy the hosts (setActive(false)/destructor).
+    void banksTeardown();
+    /// Audio thread, once per block BEFORE the segmentation loop: issue the
+    /// async activation requests for newly enabled banks; refresh the
+    /// emission-latency alignment; slew the mix gates.
+    void banksSync(int n);
+    /// Audio thread: compute the block's bank wet into bankWetInj_ (the
+    /// fix-order law: bank order ascending) from the chunk's mono input.
+    void banksProcessChunk(const float* in0, int n);
+    /// The bank mirror of the voice surface (the same motor values the core
+    /// receives; called from applyChordToEngine / the manual paths).
+    void banksPushSurfaces(const double* semi, const double* gains,
+                           const double* panPos, const double* delayMs,
+                           int nActive, double g);
+    void banksPushManual();
 };
 
 }  // namespace vst3wrap

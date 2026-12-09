@@ -72,11 +72,13 @@ constexpr int kEngineVoiceCapacity = 16;
 /// Chord Drift + Chord Pan) + 8 (R47: the per-voice pan -- one L/R
 /// position parameter per manual voice) + 3 (R48: the Morphing Layer --
 /// the morph target's mode + seed + the continuous Morph amount)
-/// + 1 (R49: the Section-Wandering Stage -- the Chord Wander amount).
-constexpr int kNumParams = 67;
+/// + 1 (R49: the Section-Wandering Stage -- the Chord Wander amount)
+/// + 13 (R52: the Bank Kernel -- the banks master + 4 banks x
+/// [enable, engine, mix]; the FULL schema in ONE step, the iron rule 3).
+constexpr int kNumParams = 80;
 /// Fixed queue-table capacity in process(); a host creates at most one queue
-/// per parameter id (67 here), so 69 can never bind (documented).
-constexpr int kMaxQueues = 69;
+/// per parameter id (80 here), so 82 can never bind (documented).
+constexpr int kMaxQueues = 82;
 
 //--------------------------------------------------------------------------
 // Parameter ids (VST3 ParamID = index into the fixed serialization order)
@@ -272,8 +274,35 @@ enum ParamId : uint32_t {
     /// Active only in a chord mode (inert at Off); the edit is
     /// layer-defining (the cycle restarts at its home phase, like the
     /// drift); bit-exact deterministic everywhere.
-    kChordWander = 66
+    kChordWander = 66,
+
+    // -- R52 (the Bank Kernel; ids 67..79, ALL APPENDED: every pre-R52
+    // -- id (0..66) and every domain is unchanged -- DAW automation
+    // -- compatibility; the FULL schema in ONE step, the iron rule 3 —
+    // -- later rounds only APPEND ENGINE CHOICES to the engine parameter's
+    // -- value domain, never parameters). Defaults: master OFF + all banks
+    // -- OFF = the banks layer touches the engine ZERO times (BIT-NEUTRAL:
+    // -- the default output is bit-identical to the R49 record, the
+    // -- lockstep 0/144000 law).
+    /// The banks master enable, bool (default off: every bank is inert
+    /// regardless of its own switch — the single neutrality gate).
+    kBankMaster = 67,
+    /// Per bank b (0..3): enable (bool, default off), engine (the bank
+    /// engine CHOICE — the plain value indexes the exteng bank-engine list;
+    /// R52: 0 = vardelay; R53+ appends: 1 = pv.classic, 2 = pv.phaselocked,
+    /// 3 = varispeed, ... — the indices are the registry's stable order),
+    /// mix ([0,1], default 1 = the bank's full wet contribution).
+    kBankEnableBase = 68,  ///< + 3*b: bank b enable (68, 71, 74, 77)
+    kBankEngineBase = 69,  ///< + 3*b: bank b engine choice (69, 72, 75, 78)
+    kBankMixBase = 70      ///< + 3*b: bank b wet mix (70, 73, 76, 79)
 };
+
+/// R52: the number of bank slots the schema reserves (the geometry of the
+/// appended ids; a constant, not a parameter).
+constexpr int kBankCount = 4;
+constexpr uint32_t bankEnableId(int b) { return kBankEnableBase + 3 * b; }
+constexpr uint32_t bankEngineId(int b) { return kBankEngineBase + 3 * b; }
+constexpr uint32_t bankMixId(int b) { return kBankMixBase + 3 * b; }
 
 constexpr uint32_t voiceOffsetId(int v) { return kVoiceOffsetBase + 4 * v; }
 constexpr uint32_t voiceGainId(int v) { return kVoiceGainBase + 4 * v; }
@@ -287,6 +316,7 @@ enum UnitIds : Steinberg::Vst::UnitID {
     kUnitGlobal = 1,  ///< "Global"
     kUnitLowEnd = 2,  ///< "Low End" (R35: the sub + harmonics section)
     kUnitChord = 3,   ///< "Chord" (R42: the Chord Architecture section)
+    kUnitBanks = 4,   ///< "Banks" (R52: the Bank Kernel section)
     kUnitVoiceBase = 10 ///< + v: "Voice v+1"
 };
 
@@ -445,6 +475,14 @@ struct Surface {
     double chordWander;        ///< [0,1] (the section block walk + the
                               ///< within-section shuffle + the doubler
                               ///< trail walk, all on the one amount)
+
+    // R52 (param ids 67..79) -- the Bank Kernel (defaults: master off +
+    // banks off + mix 1: the layer is INERT, bit-neutral -- the BankHosts
+    // are never prepared at the default surface)
+    double bankMaster;         ///< 0/1 (the single neutrality gate)
+    double bankEnable[kBankCount];  ///< 0/1 per bank
+    double bankEngine[kBankCount];  ///< the engine choice index per bank
+    double bankMix[kBankCount];     ///< [0,1] per bank
 };
 
 /// The default surface: every value is the core's own default (see header
@@ -488,8 +526,8 @@ struct StateData {
     Surface surface; ///< the 67 plain values
 };
 
-/// Write magic + version + Config(21 fields) + channels + 67 plain doubles
-/// (v10; see the version history at the layout constants).
+/// Write magic + version + Config(21 fields) + channels + 80 plain doubles
+/// (v11; see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 

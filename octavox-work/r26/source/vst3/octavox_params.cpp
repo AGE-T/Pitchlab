@@ -66,6 +66,11 @@ constexpr ParamDomain kDomMorphSeed{0.0, 4095.0, 1.0}; // the target seed
 constexpr ParamDomain kDomMorphAmount{0.0, 1.0, 0.0}; // the morph amount
 /// R49: the section-wandering amount (the stage breath scaler)
 constexpr ParamDomain kDomChordWander{0.0, 1.0, 0.0};
+/// R52: the bank engine CHOICE domain — 2 steps for forward-compat (R52
+/// ships value 0 = vardelay; value 1 is the R53 slot, clamped to 0 until
+/// the spectral engines land — the append-only choice law).
+constexpr ParamDomain kDomBankEngine{0.0, 1.0, 1.0};
+constexpr ParamDomain kDomBankMix{0.0, 1.0, 0.0};
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
 // ms at the 48 kHz nominal rate. At 48000 Hz the ms->samples conversion of
@@ -198,6 +203,25 @@ const ParamSpec kSpecs[kNumParams] = {
     // within-section shuffle + the doubler trail walk). Default inert
     // (0: the layer touches the engine ZERO times -- bit-neutral).
     {kChordWander, "Chord Wander", "Wander",    "", kDomChordWander, 0.0, kAutomate, kUnitChord},
+    // -- R52 (ids 67..79): the Bank Kernel — the FULL bank schema in one
+    // step (the iron rule 3): the master + 4 banks x [enable, engine,
+    // mix]. Defaults: master off + banks off = the banks layer is INERT
+    // (the default output bit-identical to the R49 record — the lockstep
+    // law). The engine choice is the exteng registry's stable order (R52:
+    // 0 = vardelay; R53 appends the spectral engines as new values).
+    {kBankMaster,  "Banks Master",  "Banks",     "", kDomBool,       0.0, kAutomate, kUnitBanks},
+    {bankEnableId(0), "Bank 1 On",  "Bk1 On",    "", kDomBool,       0.0, kAutomate, kUnitBanks},
+    {bankEngineId(0), "Bank 1 Engine", "Bk1 Eng", "", kDomBankEngine, 0.0, kAutomate, kUnitBanks},
+    {bankMixId(0), "Bank 1 Mix",    "Bk1 Mix",   "", kDomBankMix,    1.0, kAutomate, kUnitBanks},
+    {bankEnableId(1), "Bank 2 On",  "Bk2 On",    "", kDomBool,       0.0, kAutomate, kUnitBanks},
+    {bankEngineId(1), "Bank 2 Engine", "Bk2 Eng", "", kDomBankEngine, 0.0, kAutomate, kUnitBanks},
+    {bankMixId(1), "Bank 2 Mix",    "Bk2 Mix",   "", kDomBankMix,    1.0, kAutomate, kUnitBanks},
+    {bankEnableId(2), "Bank 3 On",  "Bk3 On",    "", kDomBool,       0.0, kAutomate, kUnitBanks},
+    {bankEngineId(2), "Bank 3 Engine", "Bk3 Eng", "", kDomBankEngine, 0.0, kAutomate, kUnitBanks},
+    {bankMixId(2), "Bank 3 Mix",    "Bk3 Mix",   "", kDomBankMix,    1.0, kAutomate, kUnitBanks},
+    {bankEnableId(3), "Bank 4 On",  "Bk4 On",    "", kDomBool,       0.0, kAutomate, kUnitBanks},
+    {bankEngineId(3), "Bank 4 Engine", "Bk4 Eng", "", kDomBankEngine, 0.0, kAutomate, kUnitBanks},
+    {bankMixId(3), "Bank 4 Mix",    "Bk4 Mix",   "", kDomBankMix,    1.0, kAutomate, kUnitBanks},
     // clang-format on
 };
 
@@ -207,7 +231,10 @@ static_assert(voiceOffsetId(7) == 34 && voiceDelayId(7) == 37 &&
                   kChordMotion == 52 && kChordDrift == 53 && kChordPan == 54 &&
                   kVoicePanBase == 55 && voicePanId(7) == 62 &&
                   kMorphMode == 63 && kMorphSeed == 64 && kMorphAmount == 65 &&
-                  kChordWander == 66,
+                  kChordWander == 66 && kBankMaster == 67 &&
+                  kBankEnableBase == 68 && kBankEngineBase == 69 &&
+                  kBankMixBase == 70 && bankEnableId(3) == 77 &&
+                  bankEngineId(3) == 78 && bankMixId(3) == 79,
               "param id layout");
 
 //--------------------------------------------------------------------------
@@ -442,10 +469,37 @@ const char* const kParamHelp[kNumParams] = {
     "pitch drift). The edit is layer-defining (the cycle restarts at its "
     "home phase, like the drift); bit-exact deterministic everywhere; "
     "inert at chord Off.",
+    // R52 (ids 67..79): the Bank Kernel
+    "Banks Master (on/off, default off; R52): the single neutrality gate "
+    "for the whole engine-bank layer. OFF: every bank is inert and the "
+    "default output is bit-identical to the R49 record (the lockstep law). "
+    "ON: the enabled banks run as additive wet sections beside the frozen "
+    "core — the same mono input, the same per-voice surface (ratios, panned "
+    "gains, singer delays), mixed in before the low-end/width chain end "
+    "(the chain stages see every bank), computed on the shared worker pool "
+    "(the audio thread never waits; not-ready frames are served "
+    "latency-compensated dry and counted).",
+    "Bank 1 On (on/off, default off; R52): enables bank 1. The bank's "
+    "engine (see Bank 1 Engine) sings the whole voice surface alongside "
+    "the core at the Bank 1 Mix level.",
+    "Bank 1 Engine (choice; R52: 0 = Vardelay — the Doppler-style musical "
+    "shifter from the collector line, per-voice; R53 appends the spectral "
+    "engines as new values — the registry's stable order, indices never "
+    "move).",
+    "Bank 1 Mix ([0,1], default 1 = full wet): bank 1's contribution level.",
+    "Bank 2 On (on/off, default off; R52): see Bank 1 On.",
+    "Bank 2 Engine (choice; see Bank 1 Engine).",
+    "Bank 2 Mix ([0,1], default 1): bank 2's contribution level.",
+    "Bank 3 On (on/off, default off; R52): see Bank 1 On.",
+    "Bank 3 Engine (choice; see Bank 1 Engine).",
+    "Bank 3 Mix ([0,1], default 1): bank 3's contribution level.",
+    "Bank 4 On (on/off, default off; R52): see Bank 1 On.",
+    "Bank 4 Engine (choice; see Bank 1 Engine).",
+    "Bank 4 Mix ([0,1], default 1): bank 4's contribution level.",
 };
 
 static_assert(sizeof(kParamHelp) / sizeof(kParamHelp[0]) == kNumParams,
-              "help text table must cover all 67 parameters");
+              "help text table must cover all 80 parameters");
 
 }  // namespace
 
@@ -561,6 +615,15 @@ Surface defaultSurface() {
     // R49: the Section-Wandering Stage default (0: the wander layer
     // INERT -- it touches the engine ZERO times, bit-neutral)
     s.chordWander = 0.0;
+    // R52: the Bank Kernel defaults (master off + banks off + mix 1:
+    // the BankHosts are never prepared at the default surface — the
+    // layer is INERT, bit-neutral — the lockstep law)
+    s.bankMaster = 0.0;
+    for (int b = 0; b < kBankCount; ++b) {
+        s.bankEnable[b] = 0.0;
+        s.bankEngine[b] = 0.0;
+        s.bankMix[b] = 1.0;
+    }
     return s;
 }
 
@@ -611,6 +674,12 @@ void surfaceToPlainArray(const Surface& s, double out[kNumParams]) {
     out[kMorphSeed] = s.morphSeed;
     out[kMorphAmount] = s.morphAmount;
     out[kChordWander] = s.chordWander;  // R49 (id 66)
+    out[kBankMaster] = s.bankMaster;    // R52 (ids 67..79)
+    for (int b = 0; b < kBankCount; ++b) {
+        out[bankEnableId(b)] = s.bankEnable[b];
+        out[bankEngineId(b)] = s.bankEngine[b];
+        out[bankMixId(b)] = s.bankMix[b];
+    }
 }
 
 void plainArrayToSurface(const double in[kNumParams], Surface& s) {
@@ -650,6 +719,12 @@ void plainArrayToSurface(const double in[kNumParams], Surface& s) {
     s.morphSeed = clampPlain(kMorphSeed, in[kMorphSeed]);
     s.morphAmount = clampPlain(kMorphAmount, in[kMorphAmount]);
     s.chordWander = clampPlain(kChordWander, in[kChordWander]);  // R49
+    s.bankMaster = clampPlain(kBankMaster, in[kBankMaster]);      // R52
+    for (int b = 0; b < kBankCount; ++b) {
+        s.bankEnable[b] = clampPlain(bankEnableId(b), in[bankEnableId(b)]);
+        s.bankEngine[b] = clampPlain(bankEngineId(b), in[bankEngineId(b)]);
+        s.bankMix[b] = clampPlain(bankMixId(b), in[bankMixId(b)]);
+    }
 }
 
 //--------------------------------------------------------------------------
@@ -700,7 +775,8 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // Chord Wander). Version 1..9 blobs remain READABLE: the wander slot
 // takes the bit-neutral default 0 (a restored pre-R49 session is
 // bit-identical to a pre-R49 build: the wander layer is INERT at 0).
-constexpr int32_t kStateVersion = 10;
+constexpr int32_t kStateVersion = 11;
+constexpr int32_t kStateVersionLegacy10 = 10;
 constexpr int32_t kStateVersionLegacy9 = 9;
 constexpr int32_t kStateVersionLegacy8 = 8;
 constexpr int32_t kStateVersionLegacy7 = 7;
@@ -809,7 +885,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy9 &&
+        (version != kStateVersion && version != kStateVersionLegacy10 &&
+         version != kStateVersionLegacy9 &&
          version != kStateVersionLegacy8 &&
          version != kStateVersionLegacy7 &&
          version != kStateVersionLegacy6 &&
@@ -826,7 +903,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v7 = (version >= kStateVersionLegacy7);
     const bool v8 = (version >= kStateVersionLegacy8);
     const bool v9 = (version >= kStateVersionLegacy9);
-    const bool v10 = (version >= kStateVersion);
+    const bool v10 = (version >= kStateVersionLegacy10);
+    const bool v11 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -868,17 +946,20 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     // R43 dynamic-layer doubles (ids 52..54); v8 appends the eight R47
     // per-voice pan doubles (ids 55..62); v9 appends the three R48
     // Morphing Layer doubles (ids 63..65); v10 appends the R49
-    // Section-Wandering double (id 66). Pre-fill the whole array with
-    // the DEFAULT surface so a v1..v9 read leaves every missing slot at
+    // Section-Wandering double (id 66); v11 appends the 13 R52 Bank
+    // Kernel doubles (ids 67..79). Pre-fill the whole array with
+    // the DEFAULT surface so a v1..v10 read leaves every missing slot at
     // its bit-neutral default (width 1.0, both Low End sections off,
     // duck 0, solo off, chord mode Off, motion/drift/pan 0, every voice
-    // pan dead center, no morph target at amount 0, the wander 0).
+    // pan dead center, no morph target at amount 0, the wander 0, the
+    // banks master off with every bank off).
     {
         double defaults[kNumParams];
         surfaceToPlainArray(defaultSurface(), defaults);
         for (int i = 0; i < kNumParams; ++i) vals[i] = defaults[i];
     }
-    const int blobCount = v10  ? kNumParams
+    const int blobCount = v11 ? kNumParams
+                          : v10 ? 67
                           : v9  ? 66
                           : v8  ? 63
                           : v7  ? 55
@@ -1028,6 +1109,7 @@ void registerUnits(Steinberg::Vst::EditControllerEx1& controller) {
     addUnit(kUnitGlobal, "Global", Steinberg::Vst::kRootUnitId);
     addUnit(kUnitLowEnd, "Low End", Steinberg::Vst::kRootUnitId);  // R35
     addUnit(kUnitChord, "Chord", Steinberg::Vst::kRootUnitId);     // R42
+    addUnit(kUnitBanks, "Banks", Steinberg::Vst::kRootUnitId);     // R52
     for (int v = 0; v < kMaxVoices; ++v) {
         char name[32];
         std::snprintf(name, sizeof(name), "Voice %d", v + 1);

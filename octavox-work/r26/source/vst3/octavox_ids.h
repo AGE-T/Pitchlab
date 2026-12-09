@@ -77,23 +77,19 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.12.0";  // R49: the Section-Wandering Stage
-// + the Centered Stage -- eight per-voice stage-position parameters (ids
-// 55..62, default 0 = dead center = bit-neutral; the manual layer's own
-// stage, the chord layer's per-slot nudge), the spectral family's
-// CENTERED-FAN recipe grid (the fundamental dead center, the partials in
-// symmetric pairs -- the measured fix for the fundamental-hard-left lean
-// behind the user's "HARMONIC SERIES + PAN 1: the sound comes from the
-// left" report), the R43 auto even-slot grid retired from the manual
-// layer (a single voice stands DEAD CENTER until placed), and the spread
-// control retitled Voice Spread (title-only). The state blob rolls
-// v7 -> v8 (the eight appended pan doubles; every older blob restores
-// with the pan slots at their bit-neutral defaults). The DSP core bumps
-// 16.11.0 -> 16.12.0 (the chord module's spectral stage grid; the pan
-// tables and every other law are UNCHANGED).
-// State blobs remain compatible across every round ('OVR1' v8 restores
-// with the build's compile-time detector/interpolation selections, which
-// stay authoritative -- the blob is round-INDEPENDENT).
+constexpr const char* kPluginVersion = "1.13.0";  // R52: the Bank Kernel
+// (the engine-bank layer — the collector line's engine kit merged beside
+// the frozen core as additive wet sections: the exteng/ extraction of the
+// pitchlab engine contract + native.vardelay, the VoiceBankHost kernel
+// with the process-wide bounded worker pool (the WORLD pool pattern
+// promoted — the audio thread never waits; the two-lane determinism law),
+// the FULL bank parameter schema in one step (ids 67..79, blob v11:
+// master + 4 banks x [enable, engine, mix], defaults all-off = the default
+// output BIT-IDENTICAL to the R49 record — the lockstep law), and the
+// MultichannelShifter's branch-guarded bank-wet injection point before
+// the low-end/width chain end (16.14.0 -> 16.15.0).
+// State blobs remain compatible across every round ('OVR1' v10 restores
+// with the bank slots at their all-off bit-neutral defaults).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap

@@ -166,8 +166,21 @@ add_library(octavox_core_vst3 STATIC
     # constant arithmetic; include/octavox/dynamics.hpp carries the full
     # contract; the wrapper's block scheduler drives it).
     ../src/dynamics.cpp
+    # R52: the BANK KERNEL -- the exteng extraction (verbatim engine
+    # sources, the pitchlab namespace) + the VoiceBankHost. Compiled into
+    # this static lib directly (the vst3 tree is its own CMake project).
+    ../exteng/exteng.cpp
+    ../exteng/core/engine_registry.cpp
+    ../exteng/core/resampler.cpp
+    ../exteng/engines/vardelay_engine.cpp
+    ../src/voice_bank_host.cpp
 )
-target_include_directories(octavox_core_vst3 PUBLIC ../include ../src)
+set_source_files_properties(
+    ../exteng/exteng.cpp ../exteng/core/engine_registry.cpp
+    ../exteng/core/resampler.cpp ../exteng/engines/vardelay_engine.cpp
+    ../src/voice_bank_host.cpp
+    PROPERTIES COMPILE_OPTIONS "-std=c++20")
+target_include_directories(octavox_core_vst3 PUBLIC ../include ../src ../exteng)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86|x86)$")
     target_sources(octavox_core_vst3 PRIVATE ../src/simd_avx2.cpp ../src/simd_fma.cpp)
     if(MSVC)

@@ -2284,6 +2284,10 @@ struct MultichannelShifter::MImpl {
     std::vector<AlignedDelayLine*> engines;
     StereoWidthStage width;  ///< R34: the chain-end width stage (L/R = ch 0/1)
     LowEndStage lowend;     ///< R35: the chain-end sub + harmonics stage
+    /// R52: the additive bank-wet pair for the NEXT process() call
+    /// (nullptr = no banks -> the injection branch is not taken).
+    const float* bankWet[2] = {nullptr, nullptr};
+    bool bypassOn = false;  ///< R52: the injection's bypass gate
     Config cfg{};
     int channels = 0;
 };
@@ -2414,6 +2418,15 @@ void MultichannelShifter::setBypass(bool on) {
     for (auto* e : mimpl_->engines) e->setBypass(on);
     mimpl_->width.setBypass(on);   // R34: bypass gates the width stage OFF
     mimpl_->lowend.setBypass(on);  // R35: bypass gates the low-end stage OFF
+    mimpl_->bypassOn = on;         // R52: the bank-wet injection gate
+}
+
+// R52: the additive bank-wet injection pair (one-shot per process block;
+// nullptr at the default surface — the bit-neutrality branch).
+void MultichannelShifter::setBankWet(const float* wetL, const float* wetR) {
+    if (!mimpl_) return;
+    mimpl_->bankWet[0] = wetL;
+    mimpl_->bankWet[1] = wetR;
 }
 
 // R34: the chain-end stereo width stage (see stereo_width.hpp for the
@@ -2505,6 +2518,29 @@ void MultichannelShifter::process(const float* const* in, float* const* out,
     }
     for (int c = 0; c < channels; ++c) {
         mimpl_->engines[c]->process(in[c], out[c], n);
+    }
+    // R52: the additive BANK-WET injection — after every channel engine,
+    // before the low-end/width chain end (the chain stages see all banks).
+    // A BRANCH, not arithmetic: at the default surface the pointers are
+    // nullptr (setBankWet is never called) and the output is BIT-IDENTICAL
+    // to the pre-R52 path (the lockstep law). While the engine's own bypass
+    // is fully engaged the injection is skipped (bypass = the plugin does
+    // nothing).
+    if (mimpl_->bankWet[0] != nullptr && !mimpl_->bypassOn) {
+        const float* wl = mimpl_->bankWet[0];
+        const float* wr = (channels > 1 && mimpl_->bankWet[1] != nullptr)
+                              ? mimpl_->bankWet[1]
+                              : nullptr;
+        for (int i = 0; i < n; ++i) {
+            if (wr != nullptr) {
+                out[0][i] += wl[i];
+                out[1][i] += wr[i];
+            } else {
+                out[0][i] += wl[i];
+            }
+        }
+        mimpl_->bankWet[0] = nullptr;  // one-shot per block (the wrapper
+        mimpl_->bankWet[1] = nullptr;  // re-arms it before every process)
     }
     // (The R46 stereo link is asserted at the TOP of this function, before
     // the engine loop: the mirrors' detection source is the reference
@@ -2666,6 +2702,6 @@ double AlignedDelayLine::trackedHz() const {
 // construction -- the wrapper's wanderActive() gate short-circuits at the
 // default surface, and the law itself returns r bit for bit at wander 0
 // and at the cycle's home phase).
-const char* versionString() { return "octavox-native 16.14.0"; }
+const char* versionString() { return "octavox-native 16.15.0"; }  // R52: the bank-wet injection point (branch-guarded, bit-neutral)
 
 }  // namespace octavox

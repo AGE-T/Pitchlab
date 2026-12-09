@@ -1693,6 +1693,16 @@ static void caseStateFullSurface(CaseResult& c) {
     // round-trip through the v8 blob's appended eight doubles).
     for (int v = 0; v < 8; ++v)
         plainVals[vw::voicePanId(v)] = (v % 2 == 0) ? -0.4 : 0.3;
+    // R52: the Bank Kernel slots (all INERT at the defaults: master 0,
+    // enables 0, engines 0, mixes 1.0 -- the zero-fill above must be
+    // corrected for the four MIX defaults; they round-trip through the
+    // v11 blob's appended thirteen doubles).
+    plainVals[ParamId::kBankMaster] = 0.0;
+    for (int b = 0; b < vw::kBankCount; ++b) {
+        plainVals[vw::bankEnableId(b)] = 0.0;
+        plainVals[vw::bankEngineId(b)] = 0.0;
+        plainVals[vw::bankMixId(b)] = 1.0;
+    }
 
     // ---- the hand-driven reference: canonical application order with the
     //      wrapper's conversion chain. ----
@@ -1882,7 +1892,7 @@ static void caseStateFullSurface(CaseResult& c) {
         }
         addValue(c, "restored_value_mismatches", valueMismatches);
         check(c, valueMismatches == 0,
-              "every one of the 63 parameter values must be restored exactly "
+              "every one of the 80 parameter values must be restored exactly "
               "(normalized roundtrip equality)");
 
         float* inP[1] = {in.data()};
@@ -2316,7 +2326,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 10, "blob version offset self-check failed (R49 v10)");
+        check(c, ver == 11, "blob version offset self-check failed (R52 v11)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2378,12 +2388,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (10 is now the CURRENT version (R49); 9, 8, 7, 6,
-    // 5, 4, 3, 2 and 1 are the supported legacy versions -- an unsupported
-    // future version must be rejected)
+    // (c) wrong version (11 is now the CURRENT version (R52); 10, 9, 8, 7,
+    // 6, 5, 4, 3, 2 and 1 are the supported legacy versions -- an
+    // unsupported future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 11;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 12;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3310,10 +3320,13 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     R49: 1.12.0 (the Section-Wandering Stage; the surface grows 66 ->
     //     67 params -- id 66 the Chord Wander amount, the blob rolls v9 ->
     //     v10, 16.14.0 core).
+    //     R52: 1.13.0 (the Bank Kernel; the surface grows 67 -> 80 params --
+    //     ids 67..79 the banks master + 4 banks x [enable, engine, mix],
+    //     the blob rolls v10 -> v11, 16.15.0 core).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.12.0") == 0,
-              "the plugin version must be 1.12.0 (the R49 Section-Wandering "
-              "Stage round; 67-param surface, 16.14.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.13.0") == 0,
+              "the plugin version must be 1.13.0 (the R52 Bank Kernel round; "
+              "80-param surface, 16.15.0 core)");
     }
 }
 
@@ -3472,9 +3485,10 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         // the blob size grew by exactly 8 bytes (1 double) over v9
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v10_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 592 + 64 + 24 + 8,
-              "the v10 blob must be the v9 size (680) + 8 bytes");
+        addValue(c, "v11_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64 + 24 + 8 + 104,
+              "the v11 blob must be the v10 size (688) + 104 bytes "
+              "(13 R52 Bank Kernel doubles)");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }

@@ -738,6 +738,22 @@ public:
     /// exact mid path). The engine's own bypass gates this stage off too.
     void setLowEnd(const LowEndParams& p);
 
+    /// R52 (16.15.0, the Bank Kernel): the additive BANK-WET injection —
+    /// one pre-mixed stereo pair per block, summed into the output AFTER
+    /// the per-channel voice engines and BEFORE the low-end/width chain
+    /// end (the chain stages see every bank; PITCHLAB_R51 study §11.1).
+    /// BIT-NEUTRAL BY CONSTRUCTION: the pointers are nullptr until a bank
+    /// is active (the wrapper never calls this at the default surface), and
+    /// the injection is a BRANCH, not arithmetic (the −0.0 lesson: an
+    /// unconditional +0.0 add would still flip −0.0 outputs). The pair is
+    /// consumed by the NEXT process() call (set per block, audio thread,
+    /// allocation-free; nullptr clears it). Length contract: valid for the
+    /// next process() call's n. The wet bypass law: while the engine's own
+    /// bypass is fully engaged the injection is skipped (bypass = the
+    /// plugin does nothing — the wrapper additionally gates the banks'
+    /// contribution itself).
+    void setBankWet(const float* wetL, const float* wetR);
+
     bool ready() const;
     int channels() const;
     int latencySamples() const;

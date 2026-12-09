@@ -56,6 +56,27 @@ if(OCTAVOX_STAGE_TIMERS)
 endif()
 
 # ---------------------------------------------------------------------------
+# R52 (the Bank Kernel): the collector engine-kit extraction (exteng/) —
+# verbatim engine sources (the pitchlab namespace) + the wrapper-side
+# kernel. Own code -Werror, vendored/extraction code -w where applicable.
+# ---------------------------------------------------------------------------
+add_library(octavox_exteng STATIC
+    exteng/exteng.cpp
+    exteng/core/engine_registry.cpp
+    exteng/core/resampler.cpp
+    exteng/engines/vardelay_engine.cpp
+    src/voice_bank_host.cpp)
+target_include_directories(octavox_exteng PUBLIC include src exteng)
+# C++20: the pool's atomic::wait/notify (the collector's own language level;
+# the frozen WORLD pattern). The rest of the project stays C++17.
+set_target_properties(octavox_exteng PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(octavox_exteng PRIVATE -Wall -Wextra -Werror)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    # the frozen determinism law (the collector's §7.5): no FMA contraction
+    target_compile_options(octavox_exteng PRIVATE -ffp-contract=off)
+endif()
+
+# ---------------------------------------------------------------------------
 # R24 (PitchLab SIMD round): the ISA-extended kernel units. They link INTO
 # the baseline library but are compiled with their own ISA flags:
 #   src/simd_avx2.cpp  -mavx2        -ffp-contract=off  (no FMA anywhere)
