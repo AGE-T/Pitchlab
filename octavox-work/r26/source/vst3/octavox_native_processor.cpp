@@ -206,6 +206,14 @@ tresult PLUGIN_API OctavoxNativeProcessor::canProcessSampleSize(int32 symbolicSa
 tresult PLUGIN_API OctavoxNativeProcessor::setupProcessing(ProcessSetup& setup) {
     if (setup.symbolicSampleSize != SymbolicSampleSizes::kSample32)
         return Steinberg::kResultFalse;
+    // R52 (the two-lane determinism law, §11.4): the HOST's process mode
+    // selects the lane — kOffline (bounce/export/print) selects the
+    // OFFLINE lane (the pool may wait bounded -> bit-exact wet); anything
+    // else selects the REALTIME lane (never wait; counted dry fallback).
+    // Cached here AND re-cached every process() block (a host may switch
+    // modes between calls; the per-block propagation happens in
+    // banksSync).
+    banksRealtimeLane_ = (setup.processMode != Steinberg::Vst::kOffline);
     // The core's documented sample-rate domain: (0, 1e6] Hz (the R13-b
     // detector window law's int-cast safety bound -- dsp.hpp/dsp.cpp).
     // Refuse out-of-domain setups BEFORE accepting them into processSetup
@@ -911,6 +919,11 @@ void OctavoxNativeProcessor::processChunk(const float* const* in, float* const* 
 }
 
 tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
+    // R52 (the two-lane law): the per-block process mode is authoritative
+    // (a host may switch modes between calls; the setupProcessing cache is
+    // only the initial value). kOffline selects the offline lane (the pool
+    // may wait bounded -> bit-exact wet); anything else the realtime lane.
+    banksRealtimeLane_ = (data.processMode != Steinberg::Vst::kOffline);
     if (!active_ || !engineReady_) {
         // Not prepared: honest zero output (never garbage), silence flags
         // cleared -- hosts only reach here in exceptional setups.
@@ -1221,6 +1234,13 @@ void OctavoxNativeProcessor::banksTeardown() {
 }
 
 void OctavoxNativeProcessor::banksSync(int n) {
+    // R52: the lane flag propagates to EVERY host EVERY block (a mode
+    // switch between blocks reaches the bank at the next block -- the
+    // two-lane law's liveness; an atomic store, cheap at 4 hosts).
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h != nullptr) h->setRealtimeLane(banksRealtimeLane_);
+    }
     if (!banksAnyActive_ && surface_.bankMaster < 0.5) return;
     // (Re)compute the activity cache + issue async activation requests.
     bool any = false;
@@ -1281,11 +1301,22 @@ void OctavoxNativeProcessor::banksProcessChunk(const float* in0, int n) {
     std::memset(injL, 0, sizeof(float) * static_cast<std::size_t>(n));
     std::memset(injR, 0, sizeof(float) * static_cast<std::size_t>(n));
     // The FIX-ORDER law: bank index ascending (the pinned summation order).
+    // [R52 fix -- THE BANK CLOCK LAW: the bank->process call must run from
+    // the FIRST post-request block, NOT from the activation. The bank's
+    // deterministic gate is a fixed offset from the REQUEST's block (the
+    // host's block stream); calling only after activation made the clock
+    // start at the worker's timing -- a racy wet start. A not-yet-prepared
+    // bank's process() just advances its clock (allocation-free); on the
+    // OFFLINE lane it additionally holds the block until the prepare has
+    // published (the 5a activation wait) so the gate opens on a prepared
+    // bank deterministically. The activationDone() check is gone from
+    // here: an unprepared bank contributes zeros (the memset) and the
+    // gate zone contributes nothing -- both by law, never by race.]
     for (int b = 0; b < kBankCount; ++b) {
         const double mix = bankMixCur_[b];
         if (mix <= 0.0) continue;
         bank::IVoiceBank* h = bankHosts_[b].get();
-        if (h == nullptr || !h->activationDone()) continue;
+        if (h == nullptr) continue;
         float* wl = bankWetB_[b][0].data();
         float* wr = bankWetB_[b][1].data();
         std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));

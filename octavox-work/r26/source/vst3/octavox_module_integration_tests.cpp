@@ -330,8 +330,11 @@ void caseComponentInit(CaseResult& c) {
     check(c, inBuses == 1 && outBuses == 1,
           "expected symmetric single Main audio buses");
     // the parameter surface is published at initialization (host contract)
-    check(c, g_edit->getParameterCount() == 67,
-          "getParameterCount() != 67 on the loaded instance after initialize (the R49 wander append)");
+    // [R52 re-audit: 67 (R49) -> 80 — the bank schema append (ids 67..79:
+    // master + 4 banks x [enable, engine, mix]); the R47/R48 legacy-roll
+    // law applied to the module harness too.]
+    check(c, g_edit->getParameterCount() == 80,
+          "getParameterCount() != 80 on the loaded instance after initialize (the R52 bank append)");
     addValue(c, "parameter_count", (double)g_edit->getParameterCount());
     c.pass = c.note.empty();
 }

@@ -56,6 +56,15 @@ constexpr int64_t kLatencySafety = 64;
 constexpr int kJobSlots = 2;            // §11.5 (the collector's 3 is
                                         // memory-weighted for one voice)
 constexpr int kOfflineWaitMaxMs = 10000;  // the offline lane's bounded wait
+// R52 (the deterministic activation law): the wet grid opens at a FIXED
+// bank-clock gate after the ACTIVATION REQUEST's block -- NOT at the
+// worker's prepare-completion moment. The bank clock starts at the first
+// post-request process() call; the grid (job 0) spans from
+// kActivationGateSeconds later; the offline lane WAITS for the prepare
+// before the gate so the wet start is a pure function of the host's block
+// stream (two identical block streams produce bit-identical wet --
+// the §11.4 contract). 0.5 s is >10x the measured ~46 ms prepare wall.
+constexpr double kActivationGateSeconds = 0.5;
 constexpr int64_t kDelayMargin = 9600 + 1024;  // 200 ms @48 k (the per-voice
 // delay parameter's ms domain cap) + slack — the retention margin below the
 // emission floor for the delayed dry/wet reads.
@@ -317,7 +326,9 @@ private:
     std::atomic<bool> failedFlag_{false};
     std::atomic<bool> realtimeLane_{true};
     std::atomic<uint32_t> progress_{0};
-    int64_t streamPos_ = 0;  // audio thread only
+    int64_t streamPos_ = 0;  // audio thread only (incl. pre-activation blocks)
+    int64_t activationGate_ = 0;  // the bank-clock position where the grid opens
+    bool streamLive_ = false;     // the bank clock started (first post-request block)
     std::atomic<bool> preparedFlag_{false};  // the activation publish
     std::atomic<bool> activatePending_{false};
     std::atomic<bool> activateClaim_{false};
@@ -342,6 +353,54 @@ private:
         progress_.notify_all();
     }
     bool buildJob(Job& j, int64_t spanStart, int64_t indexValue);
+    /// The EXACT readiness readWet() will require for position c on this
+    /// instance (R52 fix): true iff the mix would read PRODUCED wet at c,
+    /// or c is outside the live grid (served dry BY LAW -- deterministically,
+    /// never by a race). A not-yet-recycled or not-yet-produced job yields
+    /// FALSE so the offline lane's bounded wait can close the gap (the
+    /// original allReady() compared each voice's MAX wetPub across slots:
+    /// at a job hand-over the max belonged to the RETIRING job while the
+    /// mix reads the NEW one -- a racy dry inside the offline lane, breaking
+    /// the §11.4 bit-exact contract. This mirror fixes that.)
+    [[nodiscard]] bool readyForMix(const Instance& in, int64_t c) const {
+        if (c < in.base) return true;  // before the staggered grid: dry by law
+        // R52 fix (the reachability law): a position at or beyond the
+        // worker's pacing bound (materialised - W) can NEVER be produced
+        // within THIS block -- the curve materialisation already ran (step
+        // 2) and will not advance until the next block. Waiting for it
+        // would stall the offline lane to its deadline for nothing. The
+        // mix serves it dry DETERMINISTICALLY (the bound is a pure function
+        // of the block-start position -- two identical block streams dry
+        // the same frames, so bit-exactness holds).
+        if (c >= streamPos_ - seamX_) return true;  // beyond the pacing
+            // bound of this block: dry by law, do not wait
+        const int64_t k = (c - in.base) / advance_;
+        const int64_t r = c - in.base - k * advance_;
+        if (r >= wetLen_) return true;  // (unreachable with overlap; the
+                                        // readWet mirror keeps it)
+        const Job& j = in.jobs[static_cast<std::size_t>(
+            static_cast<int>(k % kJobSlots))];
+        if (j.dead.load(std::memory_order_acquire)) return true;  // retired:
+            // the death condition (e0 >= span + wetLen) makes this position
+            // dry deterministically -- never a race
+        if (j.index.load(std::memory_order_acquire) != k) return false;  // the
+            // wanted job is dispatched (lookAhead covers e0) but not yet
+            // recycled -- WAIT (the worker will publish it)
+        if (j.wetPub.load(std::memory_order_acquire) <= c) return false;  // the
+            // covering job has not produced up to c -- WAIT
+        if (k > 0 && r < seamX_) {
+            // inside the seam blend: the predecessor must be produced too
+            const Job& prev = in.jobs[static_cast<std::size_t>(
+                static_cast<int>((k - 1) % kJobSlots))];
+            if (prev.dead.load(std::memory_order_acquire)) return true;  // the
+                // delayed-death law guarantees a dead predecessor is past
+                // every possible read; readWet() serves that position dry
+                // -- the mirror must never wait on the dead
+            if (prev.index.load(std::memory_order_acquire) != k - 1) return false;
+            if (prev.wetPub.load(std::memory_order_acquire) <= c) return false;
+        }
+        return true;
+    }
 
     // ---- pool client (workers) ----
     void enter() override { inflight_.fetch_add(1, std::memory_order_acq_rel); }
@@ -374,6 +433,10 @@ void VardelayBankHost::requestActivate(double sampleRate, int maxBlock,
     pendingCfg_ = cfg;  // audio thread: the only writer while unprepared
     pendingRate_ = sampleRate;
     pendingMaxBlock_ = maxBlock;
+    // The deterministic activation law: the bank clock (re)starts at the
+    // FIRST process() after this request -- the grid's gate is then a fixed
+    // offset from the HOST's block stream, not the worker's timing.
+    streamLive_ = false;
     activatePending_.store(true, std::memory_order_release);
     BankPool::instance().wake();
 }
@@ -448,6 +511,9 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
                         ? cfg.excursionSeconds
                         : 0.10;
     wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+    activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
+    if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
+        activationGate_ = static_cast<int64_t>(maxBlock_) * 4;
     double w = cfg.crossfadeFrames;
     if (!std::isfinite(w) || w < 0.0) w = 2048.0;
     seamX_ = std::min<int64_t>(static_cast<int64_t>(w), wetLen_ / 4);
@@ -468,7 +534,9 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
     inst_.reset(new Instance[static_cast<std::size_t>(instances_)]());
     for (int v = 0; v < instances_; ++v) {
         Instance& in = inst_[static_cast<std::size_t>(v)];
-        in.base = v * advance_ / instances_;  // the §11.3 stagger law
+        // §11.3 stagger law, ON TOP of the activation gate: the grid opens
+        // at the fixed gate; the per-instance stagger spreads the seams.
+        in.base = activationGate_ + (v * advance_) / instances_;
         for (int s = 0; s < kJobSlots; ++s) {
             Job& j = in.jobs[static_cast<std::size_t>(s)];
             j.curve.assign(static_cast<std::size_t>(wetLen_), 1.0);
@@ -480,8 +548,12 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
             if (!j.engine) return false;
         }
     }
-    streamPos_ = 0;
-    inFrontier_.store(0, std::memory_order_release);
+    // [R52: the streamPos_/inFrontier_ resets REMOVED -- the worker MUST
+    // NOT write them (the audio thread advances the bank clock through the
+    // pre-activation blocks; a worker-side reset raced those increments).
+    // The ring content before the prepared moment is simply absent; the
+    // grid reads from the gate, and the offline lane's prepare-wait (see
+    // process()) guarantees preparedPos <= gate on the deterministic lane.]
     failedFlag_.store(false, std::memory_order_release);
     detached_.store(false, std::memory_order_release);
     telemetrySnapshot_ = BankTelemetry{};
@@ -524,7 +596,48 @@ void VardelayBankHost::applyVoice(int v, const VoiceSurface& s) {
 }
 
 void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n) {
-    if (!prepared_ || n <= 0) return;
+    // The deterministic activation law, audio-thread side: the bank clock
+    // starts at THIS call (the first process() after the request -- the
+    // request's own block). Pre-activation blocks advance the clock (the
+    // gate is a fixed offset from them); their input is NOT ringed (the
+    // grid never reads before the gate).
+    if (!streamLive_) {
+        streamPos_ = 0;
+        inFrontier_.store(0, std::memory_order_release);
+        streamLive_ = true;
+    }
+    // 0) THE ACTIVATION WAIT, moved to the very top (the deterministic
+    // gate's other half -- the R52 second fix): the OFFLINE lane holds
+    // EVERY block (from the request's own block) until the worker's
+    // prepare has published. This makes the ring's first written position
+    // a DETERMINISTIC function of the block stream (block 0 of the bank
+    // clock): the append below runs on a prepared bank from the very
+    // first block, the grid reads from the fixed gate, and two identical
+    // block streams produce bit-identical wet. (The wait previously lived
+    // in step 5, AFTER the prepared-return -- a not-yet-prepared bank
+    // returned before ever waiting, so the ring's start position raced
+    // the worker's prepare completion.)
+    if (!realtimeLane_.load(std::memory_order_acquire) && !prepared_) {
+        if (activatePending_.load(std::memory_order_acquire) ||
+            !preparedFlag_.load(std::memory_order_acquire)) {
+            const auto deadline0 = std::chrono::steady_clock::now() +
+                                   std::chrono::milliseconds(kOfflineWaitMaxMs);
+            while (!preparedFlag_.load(std::memory_order_acquire)) {
+                if (std::chrono::steady_clock::now() >= deadline0) break;
+                telemetrySnapshot_.offlineWaits++;
+                const uint32_t gen = progress_.load(std::memory_order_acquire);
+                if (preparedFlag_.load(std::memory_order_acquire)) break;
+                progress_.wait(gen, std::memory_order_acquire);
+            }
+        }
+    }
+    if (!prepared_ || n <= 0) {
+        if (n > 0) {
+            streamPos_ += n;
+            inFrontier_.store(streamPos_, std::memory_order_release);
+        }
+        return;
+    }
     const bool failed = failedFlag_.load(std::memory_order_acquire);
 
     // ---- 1) input ring append (bounded by the retention floor) -----------
@@ -603,8 +716,18 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             const int64_t idx = j.index.load(std::memory_order_relaxed);
             if (idx < 0) continue;
             if (!j.dead.load(std::memory_order_relaxed) &&
-                e0 >= j.spanStart + wetLen_) {
+                e0 - kDelayMargin >= j.spanStart + wetLen_) {
                 // The job's whole wet span (incl. its seam tail) is emitted.
+                // [R52 fix -- THE ROOT CAUSE of the offline stall: the
+                // original collector condition was e0 >= span + wetLen, but
+                // THIS kernel's mix reads at the DELAYED positions
+                // c = e0 - delaySamples (the choir's base delays, up to
+                // kDelayMargin): a job whose span end the undelayed e0
+                // passed could STILL be inside a delayed seam read. Killing
+                // it there orphaned the blend (the readWet predecessor
+                // vanished mid-seam) and the offline wait then blocked on
+                // the dead predecessor until every block's deadline. The
+                // margin moves death past the LAST possible delayed read.]
                 j.dead.store(true, std::memory_order_release);
             }
             int64_t want = idx;
@@ -623,23 +746,44 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
 
     // ---- 5) the offline lane's bounded wait --------------------------------
     const bool realtime = realtimeLane_.load(std::memory_order_acquire);
-    const int64_t needed = streamPos_ - emissionL_;
     if (!realtime && !failed) {
         const auto deadline = std::chrono::steady_clock::now() +
                               std::chrono::milliseconds(kOfflineWaitMaxMs);
+        // (5a -- the activation wait -- was moved to the top of this
+        // function: see step 0. The wait below is the WET wait only.)
+        // allReady(): every position this block's mix will read (per active
+        // voice, over the delayed read window) is ready per readyForMix()
+        // -- probing the window ends AND every grid boundary (span start,
+        // seam start, span end) inside it, the monotone breakpoints of the
+        // readiness function. (The R52 fix: readiness is per-POSITION, not
+        // per-voice-max -- see readyForMix.)
         auto allReady = [&]() {
             if (failedFlag_.load(std::memory_order_acquire)) return true;
             for (int v = 0; v < activeVoices_; ++v) {
                 const Instance& in = inst_[static_cast<std::size_t>(v)];
-                int64_t prod = 0;
-                for (int s = 0; s < kJobSlots; ++s) {
-                    const Job& j = in.jobs[static_cast<std::size_t>(s)];
-                    if (j.dead.load(std::memory_order_acquire)) continue;
-                    const int64_t idx = j.index.load(std::memory_order_acquire);
-                    if (idx < 0) continue;
-                    prod = std::max(prod, j.wetPub.load(std::memory_order_acquire));
+                const int64_t d =
+                    static_cast<int64_t>(in.surface.delaySamples);
+                const int64_t cLo = e0 - d;
+                const int64_t cHi = e0 + (n - 1) - d;
+                if (cHi < 0 || cLo >= p) continue;  // nothing read this block
+                const int64_t lo = std::max<int64_t>(cLo, 0);
+                const int64_t hi = std::min<int64_t>(cHi, p - 1);
+                if (!readyForMix(in, lo) || !readyForMix(in, hi)) return false;
+                const int64_t kFirst =
+                    lo > in.base ? (lo - in.base) / advance_ : 0;
+                for (int64_t k = kFirst;; ++k) {
+                    const int64_t span = in.base + k * advance_;
+                    if (span > hi) break;
+                    if (span >= lo && !readyForMix(in, span)) return false;
+                    const int64_t seamStart = span + seamX_;
+                    if (seamStart >= lo && seamStart <= hi &&
+                        !readyForMix(in, seamStart))
+                        return false;
+                    const int64_t spanEnd = span + wetLen_ - 1;
+                    if (spanEnd >= lo && spanEnd <= hi &&
+                        !readyForMix(in, spanEnd))
+                        return false;
                 }
-                if (prod < needed) return false;
             }
             return true;
         };
@@ -662,7 +806,7 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             const int64_t d = static_cast<int64_t>(in.surface.delaySamples);
             for (int i = 0; i < n; ++i) {
                 const int64_t c = (e0 + i) - d;
-                if (c < 0 || c >= p) continue;  // pre-activation: silence
+                if (c < activationGate_ || c >= p) continue;  // pre-gate: skip
                 outL[i] += static_cast<float>(inRing_.at(c) * gL);
                 outR[i] += static_cast<float>(inRing_.at(c) * gR);
                 telemetrySnapshot_.dryFallbackVoiceFrames++;
@@ -678,7 +822,9 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
         const int64_t d = static_cast<int64_t>(in.surface.delaySamples);
         for (int i = 0; i < n; ++i) {
             const int64_t c = (e0 + i) - d;
-            if (c < 0 || c >= p) continue;  // content before activation
+            // the activation gate: no wet content before the fixed gate
+            // (deterministic skip -- the bank's clock-zero zone)
+            if (c < activationGate_ || c >= p) continue;
             double wet = 0.0;
             bool seam = false;
             if (readWet(in, c, wet, seam)) {
@@ -698,7 +844,7 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
     telemetrySnapshot_.engineExceptions =
         engineExceptions_.load(std::memory_order_relaxed);
     telemetrySnapshot_.failed = failedFlag_.load(std::memory_order_acquire);
-    warm_ = streamPos_ >= (latency_ + wetLen_ / 4);
+    warm_ = streamPos_ >= (activationGate_ + latency_ + wetLen_ / 4);
 }
 
 bool VardelayBankHost::readWet(const Instance& in, int64_t c, double& out,
@@ -867,6 +1013,7 @@ bool VardelayBankHost::tryRunWork() {
             (void)prepare(rate, maxBlock, cfg);
             activatePending_.store(false, std::memory_order_release);
             activateClaim_.store(false, std::memory_order_release);
+            bumpProgress();  // R52: wake the offline lane's activation wait
         }
         return true;  // the activation attempt itself is progress
     }

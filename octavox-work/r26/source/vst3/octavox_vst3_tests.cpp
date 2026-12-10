@@ -106,6 +106,7 @@
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -216,9 +217,13 @@ void standardSetup(OctavoxNativeProcessor* p, double sampleRate = 48000.0) {
     p->setupProcessing(ps);
 }
 
-/// One host processing call.
+/// One host processing call. R52: the drive mode selects the determinism
+/// lane (kOffline = the offline lane: the bank pool may wait, bit-exact
+/// wet; kRealtime = never wait, counted dry fallback) -- exactly the host
+/// contract the two-lane law rides on.
 void driveBlock(OctavoxNativeProcessor* p, float* const* in, float* const* out,
-                int channels, int n, IParameterChanges* changes) {
+                int channels, int n, IParameterChanges* changes,
+                int driveMode = kRealtime) {
     AudioBusBuffers ib{}, ob{};
     ib.numChannels = channels;
     ib.channelBuffers32 = const_cast<float**>(in);
@@ -228,7 +233,7 @@ void driveBlock(OctavoxNativeProcessor* p, float* const* in, float* const* out,
     AudioBusBuffers outBusses[1] = {ob};
     ProcessData pd;
     std::memset(&pd, 0, sizeof(pd));
-    pd.processMode = kRealtime;
+    pd.processMode = driveMode;
     pd.symbolicSampleSize = kSample32;
     pd.numSamples = n;
     pd.inputs = inBusses;
@@ -262,6 +267,15 @@ double maxAbsDiff(const std::vector<float>& a, const std::vector<float>& b) {
 bool bitIdentical(const std::vector<float>& a, const std::vector<float>& b) {
     if (a.size() != b.size()) return false;
     return std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+
+/// Count differing float positions (the bank cases' liveness/gate metric).
+long diffCountVec(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) return -1;
+    long d = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i]) ++d;
+    return d;
 }
 
 }  // namespace
@@ -4758,6 +4772,203 @@ static void caseChordMorphEndpointDeterminism(CaseResult& c) {
 }
 
 //==========================================================================
+// R52: the Bank Kernel cases (the seam + the pool; four laws)
+//==========================================================================
+
+// The shared offline bank renderer: fresh processor, kOffline drive, the
+// bank surface in the FIRST block's event queue (the host-queue law), 2.5 s
+// of audio in 1024-frame blocks -- enough for the async activation (a pool
+// worker's ~46 MB prepare) AND the wet warm-up under the offline lane's
+// bounded waits (the bit-exact contract lane).
+static void bankRenderOffline(std::vector<float>& out, bool enable,
+                              double mix, double out_diffFraction = 0.0,
+                              double masterValue = 1.0) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    (void)out_diffFraction;
+    const int N = 1024;
+    const int totalBlocks = 118;  // ~2.5 s @48k
+    auto* p = makeProcessor(Setup{}, 1);
+    ParameterChanges ch;
+    addEvent(ch, ParamId::kBypass, 0, 0.0);  // bypass off
+    addEvent(ch, ParamId::kWetDry, 0, 1.0);          // all wet
+    // [the DEF/reference renders carry the master at its own default (0)
+    // -- a clean default has NO bank activity at all; only an ENABLED bank
+    // gets the master-on event (the surface under test)]
+    if (enable) {
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, masterValue));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankMixId(0), 0,
+                 vw::normalizedFromPlain(vw::bankMixId(0), mix));
+    }
+    std::vector<float> in(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                    0.15 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+    out.assign(static_cast<std::size_t>(N * totalBlocks), 0.0f);
+    float* inP[1] = {in.data()};
+    for (int b = 0; b < totalBlocks; ++b) {
+        float* outP[1] = {out.data() + static_cast<std::size_t>(b * N)};
+        driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+    }
+    p->terminate();
+    p->release();
+}
+
+// [R52-1] THE DEFAULT NEUTRALITY GATE: the bank slots present in the host
+// queue with the master OFF (the schema's neutrality gate) render
+// BIT-IDENTICALLY to the untouched default -- the banks layer touches the
+// engine ZERO times when the master is off, whatever the slots say.
+static void caseBankDefaultNeutral(CaseResult& c) {
+    std::vector<float> plain, gated;
+    bankRenderOffline(plain, false, 1.0);
+    bankRenderOffline(gated, false, 1.0);  // enable=false: only master event
+    check(c, bitIdentical(plain, gated), "a second default render is bit-identical");
+    // and a bank surface with the master EXPLICITLY OFF (the gate law, same
+    // construction as the reference -- an enabled bank whose master event
+    // is 0 must be inert: bankEngineIdOf gates on the master)
+    std::vector<float> slots;
+    bankRenderOffline(slots, true, 1.0, 0.0, 0.0);
+    const long dSlots = diffCountVec(plain, slots);
+    addValue(c, "masteroff_slots_vs_default_diffs", static_cast<double>(dSlots));
+    check(c, dSlots == 0,
+          "an enabled bank with the master OFF renders the default bit-exactly");
+}
+
+// [R52-2] THE OFFLINE WET APPLY LAW (the crown): banks master + bank 1 on
+// the OFFLINE lane -- the wet is LIVE (differs from the default), a FRESH
+// PAIR renders BIT-IDENTICALLY (the §11.4 offline determinism), and the
+// MIX GATE at 0 folds back to the default bit-exactly.
+static void caseBankOfflineWetApplyLaw(CaseResult& c) {
+    std::vector<float> def, wetA, wetB, mix0;
+    bankRenderOffline(def, false, 1.0);
+    bankRenderOffline(wetA, true, 1.0);
+    bankRenderOffline(wetB, true, 1.0);
+    bankRenderOffline(mix0, true, 0.0);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "the bank wet is live (differs from the default)");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "fresh_pair_diffs", static_cast<double>(dPair));
+    if (dPair != 0) {
+        long firstDiff = -1, lastDiff = -1;
+        for (std::size_t i = 0; i < wetA.size(); ++i)
+            if (wetA[i] != wetB[i]) { if (firstDiff < 0) firstDiff = (long)i; lastDiff = (long)i; }
+        addValue(c, "pair_first_diff", static_cast<double>(firstDiff));
+        addValue(c, "pair_last_diff", static_cast<double>(lastDiff));
+    }
+    check(c, dPair == 0,
+          "a fresh pair renders the wet bit-identically (offline determinism)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "mix 0 folds back to the default bit-exactly (the gate)");
+    // the wet must not be silence: the differing region carries energy
+    double energy = 0.0;
+    for (std::size_t i = 0; i < wetA.size(); ++i) {
+        const double d = (double)wetA[i] - (double)def[i];
+        energy += d * d;
+    }
+    addValue(c, "wet_residual_energy", energy);
+    check(c, energy > 1e-6, "the wet contribution carries energy");
+}
+
+// [R52-3] THE RT-ALLOC GATE (the audio path): the bank ACTIVE (async
+// activation completed, wet warm on the offline lane), then 100 blocks
+// with the allocation counter armed ON THE DRIVE THREAD ONLY (the R52
+// thread-local arm law: the pool workers' legal job-recycle allocations
+// are worker-side, never audio-path) -- ZERO allocations.
+static void caseBankNoAllocAudioPath(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    auto* p = makeProcessor(Setup{}, 1);
+    ParameterChanges ch;
+    addEvent(ch, ParamId::kBypass, 0, 0.0);
+    addEvent(ch, ParamId::kWetDry, 0, 1.0);
+    addEvent(ch, vw::kBankMaster, 0,
+             vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+    addEvent(ch, vw::bankEnableId(0), 0,
+             vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+    std::vector<float> in(static_cast<std::size_t>(N)), out(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    float* inP[1] = {in.data()};
+    float* outP[1] = {out.data()};
+    // warm-up: the activation + the wet on the offline lane (unarmed)
+    for (int b = 0; b < 118; ++b)
+        driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+    // the armed steady state: 100 blocks, offline lane (waits, never
+    // allocates), events carrying mix modulations (the queue path too)
+    std::vector<std::unique_ptr<ParameterChanges>> evs;
+    for (int i = 0; i < 100; ++i) {
+        auto q = std::make_unique<ParameterChanges>();
+        if (i % 7 == 3)
+            addEvent(*q, vw::bankMixId(0), 128,
+                     vw::normalizedFromPlain(vw::bankMixId(0), 0.6 + 0.4 * ((i / 7) % 2)));
+        evs.push_back(std::move(q));
+    }
+    octavox::allocs::reset();
+    octavox::allocs::arm(true);   // THIS thread = the simulated audio thread
+    for (int i = 0; i < 100; ++i)
+        driveBlock(p, inP, outP, 1, N, evs[i].get(), kOffline);
+    octavox::allocs::arm(false);
+    const long n = octavox::allocs::count();
+    addValue(c, "allocations_during_100_bank_active_blocks", static_cast<double>(n));
+    check(c, n == 0, "the audio path with an ACTIVE bank never allocates");
+    p->terminate();
+    p->release();
+}
+
+// [R52-4] THE REALTIME LANE DRIVE: the same bank surface driven with
+// kRealtime process mode -- the lane NEVER waits (no deadline stalls: the
+// 200-block drive completes promptly in wall-clock) and the output is
+// finite everywhere (the counted fallback serves dry, never garbage).
+static void caseBankRealtimeLaneDrive(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    auto* p = makeProcessor(Setup{}, 1);
+    ParameterChanges ch;
+    addEvent(ch, ParamId::kBypass, 0, 0.0);
+    addEvent(ch, ParamId::kWetDry, 0, 1.0);
+    addEvent(ch, vw::kBankMaster, 0,
+             vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+    addEvent(ch, vw::bankEnableId(0), 0,
+             vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+    std::vector<float> in(static_cast<std::size_t>(N)), out(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    float* inP[1] = {in.data()};
+    float* outP[1] = {out.data()};
+    // the async activation happens under the REALTIME lane as well (a host
+    // that never bounces): the drive must simply run -- the activation
+    // completes on a pool worker while the audio path keeps moving.
+    const auto t0 = std::chrono::steady_clock::now();
+    bool finite = true;
+    for (int b = 0; b < 200; ++b) {
+        driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kRealtime);
+        for (int i = 0; i < N; ++i)
+            if (!std::isfinite(out[static_cast<std::size_t>(i)])) { finite = false; break; }
+    }
+    const double ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+    addValue(c, "wall_ms_200_realtime_blocks", ms);
+    // 200 blocks x 1024 = 4.27 s of audio; a never-wait lane finishes in
+    // small multiples of the render CPU (each offline-wait deadline would
+    // add >= 10 s -- 200 of them cannot hide)
+    check(c, ms < 30000.0, "the realtime drive completes promptly (never waits)");
+    check(c, finite, "the realtime output is finite everywhere");
+    p->terminate();
+    p->release();
+}
+
+//==========================================================================
 // main
 //==========================================================================
 int main(int argc, char** argv) {
@@ -4825,6 +5036,10 @@ int main(int argc, char** argv) {
         {"chord_morph_endpoint_and_determinism", caseChordMorphEndpointDeterminism},
         {"chord_wander_apply_law", caseChordWanderApplyLaw},
         {"chord_wander_inert_and_determinism", caseChordWanderInertAndDeterminism},
+        {"bank_default_neutral_BITEXACT", caseBankDefaultNeutral},
+        {"bank_offline_wet_apply_law", caseBankOfflineWetApplyLaw},
+        {"bank_no_alloc_audio_path", caseBankNoAllocAudioPath},
+        {"bank_realtime_lane_drive", caseBankRealtimeLaneDrive},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

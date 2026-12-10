@@ -607,6 +607,33 @@ if(NOT MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
+# R52: the BANK-KERNEL coexistence probe (R49 vs R52 bundles: the append
+# law, the default lockstep 0/144000, the bank wet's live/deterministic/
+# gate laws on the REAL module -- the offline lane -- the v10/v11 blob
+# chain -- the R49 probe's hosting pattern).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r52_coexistence
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../r52/probe/r52_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r52_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r52_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r52_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r52_coexistence sdk sdk_hosting)
+target_include_directories(octavox_r52_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r52_coexistence PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
 # R42: the factory preset pack generator (18 hand-tuned programs as
 # .vstpreset files -- the "nagyobb preset pack" delivery).
 # ---------------------------------------------------------------------------

@@ -5,13 +5,14 @@
 # (see octavox-work/r26/source/vst3/VST3_WRAPPER.md and
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
-#   linux-core    the DSP core suite (R49: 177 cases), Release AND ASan/UBSan
+#   linux-core    the DSP core suite (R52: 177 cases), Release AND ASan/UBSan
+#                 + the R52 paced bank capacity matrix & admission gate
 #                 (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 36 + module-integration 19 + UI 17 tests
+#                 -> wrapper 40 + module-integration 19 + UI 17 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -73,14 +74,14 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R49
+  BUNDLE: PitchLab_Lagrange6_Balanced_R52
 
 jobs:
   # --------------------------------------------------------------------------
   # The DSP core: the case suite (R49: 177), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (R49, 177 cases; Release + ASan/UBSan)"
+    name: "Linux DSP core - the case suite (R52, 177 cases; Release + ASan/UBSan) + the paced bank capacity matrix"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -114,6 +115,26 @@ jobs:
             | tee evidence_ci/core_asan_stdout.txt
           grep -q "passed, 0 failed" evidence_ci/core_asan_stdout.txt
 
+      # ----------------------------------------------------------------------
+      # R52: the PACED BANK CAPACITY MATRIX (the admission table as measured
+      # law) + the ZERO-FALLBACK ADMISSION GATE. The 4-vCPU runner class
+      # gates the 2-bank cardinality hard (the conservative admission for
+      # this machine class; larger machines carry the §11.4 verbatim
+      # 16-instance law at >= 8 hw threads -- the tool enforces it there).
+      # ----------------------------------------------------------------------
+      - name: R52 bank capacity (the paced matrix + the admission gate)
+        run: |
+          set -euo pipefail
+          cmake --build build_core -j"$(nproc)" --target octavox_r52_capacity
+          ./build_core/octavox_r52_capacity --gate --gate-hard 2 \
+            --json evidence_ci/r52_capacity_gate.json 2>&1 \
+            | tee evidence_ci/r52_capacity_gate_stdout.txt
+          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r52_capacity_gate_stdout.txt
+          ./build_core/octavox_r52_capacity --matrix --quick \
+            --json evidence_ci/r52_capacity_matrix_4vcpu.json 2>&1 \
+            | tee evidence_ci/r52_capacity_matrix_stdout.txt
+          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r52_capacity_matrix_stdout.txt
+
       - name: Job summary
         if: always()
         run: |
@@ -138,7 +159,7 @@ jobs:
   # The Linux VST3 bundle: build + the full verification battery
   # --------------------------------------------------------------------------
   linux-vst3:
-    name: Linux VST3 bundle - build + 36/19/17/47 verification
+    name: Linux VST3 bundle - build + 40/19/17/47 verification
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -180,7 +201,7 @@ jobs:
           echo "BUNDLE_DIR=$BUNDLE_DIR" >> "$GITHUB_ENV"
           echo "BIN_DIR=$BIN_DIR" >> "$GITHUB_ENV"
 
-      - name: Wrapper tests (the 36-case in-process suite)
+      - name: Wrapper tests (the 40-case in-process suite, incl. the 4 R52 bank laws)
         run: |
           set -euo pipefail
           mkdir -p evidence_ci

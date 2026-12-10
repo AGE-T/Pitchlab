@@ -402,3 +402,22 @@ target_link_libraries(octavox_r38_probe PRIVATE octavox_dsp)
 if(NOT MSVC)
     target_compile_options(octavox_r38_probe PRIVATE -Wall -Wextra)
 endif()
+
+# ---------------------------------------------------------------------------
+# R52: the PACED BANK CAPACITY MATRIX + the zero-fallback admission gate
+# (the §11.3/§11.4 instruments). Drives the VoiceBankHost kernel directly
+# (octavox_exteng); C++20 like the kernel (the pool's atomics); POSIX
+# clock_nanosleep/getrusage -- a LINUX/UNIX evidence tool (the CI leg).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r52_capacity
+    cli/r52_capacity.cpp
+)
+target_link_libraries(octavox_r52_capacity PRIVATE octavox_exteng)
+if(MSVC)
+    set_source_files_properties(cli/r52_capacity.cpp PROPERTIES
+        COMPILE_OPTIONS "/std:c++20")
+else()
+    set_source_files_properties(cli/r52_capacity.cpp PROPERTIES
+        COMPILE_OPTIONS "-std=c++20")
+    target_compile_options(octavox_r52_capacity PRIVATE -Wall -Wextra)
+endif()
