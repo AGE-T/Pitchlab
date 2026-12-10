@@ -708,7 +708,19 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
     // ---- 3) job grid maintenance (death + desired indices) ----------------
     const int64_t e0 = streamPos_ - emissionL_;  // the emission content start
     emissionFloor_.store(e0, std::memory_order_release);
-    const int64_t lookAhead = streamPos_ + latency_ + 2 * kKernelMargin;
+    // R52 (the seam-transit law): the dispatch looks ONE FULL SECOND beyond
+    // the emission window -- the worker performs the next job's RECYCLE
+    // (the engine's ~ms configure+prepare) comfortably before the mix
+    // reaches the seam, so the realtime lane's only fallback source is a
+    // genuinely saturated pool (the admission law), never the recycle
+    // latency itself. [The delivery CI's 4-vCPU --gate-hard 2 measured
+    // 320 dry voice-frames clustered at the 2 s seam transits without
+    // this lead; with it the recycle completes ~1 s ahead of the read.
+    // The offline lane is unaffected: the wait still pins the wet to the
+    // same deterministic gate.]
+    const int64_t lookAhead =
+        streamPos_ + std::max<int64_t>(latency_ + 2 * kKernelMargin,
+                                       static_cast<int64_t>(fs_));
     for (int v = 0; v < instances_; ++v) {
         Instance& in = inst_[static_cast<std::size_t>(v)];
         for (int s = 0; s < kJobSlots; ++s) {
