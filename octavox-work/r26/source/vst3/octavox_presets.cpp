@@ -64,8 +64,26 @@ double surfaceFieldPlain(const Surface& s, uint32_t id) {
     case kMorphSeed: return s.morphSeed;
     case kMorphAmount: return s.morphAmount;
     case kChordWander: return s.chordWander;  // R49 (the wander programs)
-    default: return 0.0;
+    default: break;
     }
+    // R52: the bank schema (ids 67..79) -- the surface's own bank slots.
+    // [The R52 UI fix: these arms were MISSING in the first delivery push
+    // -- surfaceFieldPlain fell to `default: return 0.0`, so the preset
+    // matcher compared every program's bank-mix slot against 0 while the
+    // surface (and every preset) carries the default 1 -- NO program could
+    // ever match again: the preset strip stuck at Custom and the golden
+    // render's hash shifted. The arms restore the R49 match law verbatim.]
+    if (id == kBankMaster) return s.bankMaster;
+    if (id >= kBankEnableBase && id <= kBankMixBase + 3u * (kBankCount - 1)) {
+        const uint32_t rel = id - kBankEnableBase;
+        const uint32_t b = rel / 3u;
+        switch (rel % 3u) {
+        case 0: return s.bankEnable[b];
+        case 1: return s.bankEngine[b];
+        default: return s.bankMix[b];
+        }
+    }
+    return 0.0;
 }
 
 void setSurfaceFieldPlain(Surface& s, uint32_t id, double plain) {
@@ -116,7 +134,20 @@ void setSurfaceFieldPlain(Surface& s, uint32_t id, double plain) {
     case kMorphSeed: s.morphSeed = plain; break;
     case kMorphAmount: s.morphAmount = plain; break;
     case kChordWander: s.chordWander = plain; break;  // R49
-    default: break;  // unreachable ids: no-op (defensive)
+    default: break;
+    }
+    // R52: the bank schema (ids 67..79) -- settable for the future bank
+    // programs (the R52 factory table carries none; the arms keep the
+    // getter/setter pair symmetric).
+    if (id == kBankMaster) { s.bankMaster = plain; return; }
+    if (id >= kBankEnableBase && id <= kBankMixBase + 3u * (kBankCount - 1)) {
+        const uint32_t rel = id - kBankEnableBase;
+        const uint32_t b = rel / 3u;
+        switch (rel % 3u) {
+        case 0: s.bankEnable[b] = plain; break;
+        case 1: s.bankEngine[b] = plain; break;
+        default: s.bankMix[b] = plain; break;
+        }
     }
 }
 
