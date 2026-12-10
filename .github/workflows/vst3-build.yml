@@ -116,13 +116,15 @@ jobs:
           grep -q "passed, 0 failed" evidence_ci/core_asan_stdout.txt
 
       # ----------------------------------------------------------------------
-      # R52: the PACED BANK CAPACITY MATRIX (the admission table as measured
-      # law) + the ZERO-FALLBACK ADMISSION GATE. The 4-vCPU runner class
-      # gates the 2-bank cardinality hard (the conservative admission for
-      # this machine class; larger machines carry the §11.4 verbatim
-      # 16-instance law at >= 8 hw threads -- the tool enforces it there).
+      # R52: the ZERO-FALLBACK ADMISSION GATE (the §11.4 capacity law). The
+      # 4-vCPU runner class gates the 2-bank cardinality (the conservative
+      # admission for this machine class; >= 8 hw threads carry the verbatim
+      # 16-instance law -- the tool enforces it there). [The FULL 45-cell
+      # paced matrix is the round's LOCAL evidence (PITCHLAB_ROUND52_
+      # FINDINGS.md §4); the runner box measures the LAW, not the whole
+      # table -- the full run proved a 40+ minute leg on the shared vCPU.]
       # ----------------------------------------------------------------------
-      - name: R52 bank capacity (the paced matrix + the admission gate)
+      - name: R52 bank capacity (the admission gate)
         run: |
           set -euo pipefail
           cmake --build build_core -j"$(nproc)" --target octavox_r52_capacity
@@ -130,10 +132,6 @@ jobs:
             --json evidence_ci/r52_capacity_gate.json 2>&1 \
             | tee evidence_ci/r52_capacity_gate_stdout.txt
           grep -q "ALL MEASURED GATES HOLD" evidence_ci/r52_capacity_gate_stdout.txt
-          ./build_core/octavox_r52_capacity --matrix --quick \
-            --json evidence_ci/r52_capacity_matrix_4vcpu.json 2>&1 \
-            | tee evidence_ci/r52_capacity_matrix_stdout.txt
-          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r52_capacity_matrix_stdout.txt
 
       - name: Job summary
         if: always()
