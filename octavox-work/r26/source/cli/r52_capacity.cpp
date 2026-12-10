@@ -139,16 +139,29 @@ struct CellResult {
 
 CellResult runCell(int instances, int block, double rate, double pacedSeconds,
                    bool paced, bool offlineUnit = false,
-                   double steadySkipSeconds = 0.0) {
+                   double steadySkipSeconds = 0.0, int engineIdx = 0) {
     CellResult r;
-    std::unique_ptr<IVoiceBank> bank = octavox::bank::makeBank("native.vardelay");
+    // R53: the engine parametrisation (0 vardelay [the R52 law verbatim],
+    // 1/2 pv, 3 varispeed) — the same preset-baked table as the wrapper's
+    // bankConfigFor.
+    const char* engineId = "native.vardelay";
+    if (engineIdx >= 1 && engineIdx <= 3)
+        engineId = octavox::exteng::bankEngineIds()[static_cast<std::size_t>(engineIdx)];
+    std::unique_ptr<IVoiceBank> bank = octavox::bank::makeBank(engineId);
     if (!bank) return r;
 
     octavox::bank::BankConfig cfg;
-    cfg.engineId = "native.vardelay";
-    cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
-    cfg.crossfadeFrames = 1024.0;
+    cfg.engineId = engineId;
     cfg.instances = instances;
+    if (engineIdx == 1 || engineIdx == 2) {
+        cfg.fftSize = 2048;
+        cfg.hopSize = 512;
+    } else if (engineIdx == 3) {
+        cfg.envelopeSemitones = 48.0;
+    } else {
+        cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
+        cfg.crossfadeFrames = 1024.0;
+    }
 
     bank->setRealtimeLane(true);  // requestActivate is an audio-thread call
     bank->requestActivate(rate, block, cfg);
@@ -173,13 +186,25 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
     // read window and measures a dry band the real plugin cannot produce.
     bank->setEmissionLatency(std::max<int64_t>(2304, bank->latencySamples()));
 
-    // ---- the offline warm (unpaced, deterministic): 2.5 s of audio ------
+    // ---- the offline warm (unpaced, deterministic) -----------------------
+    // R53: the warm window scales with the engine's own geometry (the
+    // varispeed's deep Λ = ceil(15 * 0.2s * fs) + 96 ≈ 3.0 s @48k — its
+    // warm law gate + Λ + wetLen/4 ≈ 3.55 s; the fixed 2.5 s could never
+    // warm it and the cell honestly reported not-ok).
     bank->setRealtimeLane(false);
     {
         int64_t pos = 0;
-        const int64_t warm = static_cast<int64_t>(rate * 5 / 2);
-        while (pos < warm) {
-            const int n = std::min(block, static_cast<int>(warm - pos));
+        // (the warm law: the kernel's warm() = the activation gate [0.5 s]
+        // + Λ + wetLen/4, plus drive margin; the fixed 2.5 s default covers
+        // the shallow engines, the varispeed's deep Λ needs the scale)
+        const double warmLawSeconds =
+            (0.5 + static_cast<double>(bank->latencySamples()) / rate + 0.6) +
+            0.5;
+        const double warmUse = std::max(2.5, warmLawSeconds);
+        const int64_t warmFinal =
+            static_cast<int64_t>(static_cast<double>(rate) * warmUse);
+        while (pos < warmFinal) {
+            const int n = std::min(block, static_cast<int>(warmFinal - pos));
             const float* src = in.data() + static_cast<std::size_t>(
                                               pos % (maxN - block));
             std::memset(outL.data(), 0, sizeof(float) * static_cast<std::size_t>(n));
@@ -261,6 +286,7 @@ int hwThreads() {
 int main(int argc, char** argv) {
     bool wantMatrix = false, wantGate = false, quick = false;
     int gateHardN = 0;  // --gate-hard N: an EXPLICIT hard zero-fallback gate
+    int engineIdx = 0;   // R53: --engine N (the admission per engine)
                         // at N instances (the CI's conservative instrument:
                         // the 4-vCPU runner class gates the cardinality the
                         // admission table proves for IT, larger machines
@@ -268,7 +294,11 @@ int main(int argc, char** argv) {
     const char* jsonPath = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--matrix") wantMatrix = true;
+        // R53: --engine N (0 vardelay, 1 pv.classic, 2 pv.phaselocked,
+        // 3 varispeed) — the admission gate/matrix per engine
+        if (a == "--engine" && i + 1 < argc) {
+            engineIdx = std::max(0, std::atoi(argv[++i]));
+        } else if (a == "--matrix") wantMatrix = true;
         else if (a == "--gate") wantGate = true;
         else if (a == "--gate-hard" && i + 1 < argc) {
             wantGate = true;
@@ -283,7 +313,14 @@ int main(int argc, char** argv) {
     std::printf("R52 paced bank capacity (the admission instrument)\n");
     std::printf("  hw threads : %d\n  pool size  : %d (clamp(cores-2,1,8), the WORLD law)\n",
                 hw, pool);
-    std::printf("  engine     : native.vardelay (E=0.10s, W=1024, the R52 preset-baked law)\n\n");
+    std::printf("  engine     : %s (idx %d; %s)\n\n",
+                engineIdx >= 0 && engineIdx < octavox::exteng::bankEngineCount()
+                    ? octavox::exteng::bankEngineIds()[static_cast<std::size_t>(engineIdx)]
+                    : "<none>",
+                engineIdx,
+                engineIdx == 0 ? "the R52 preset-baked law"
+                : engineIdx == 3 ? "the windowed-splice geometry, envelope 48 st"
+                                 : "N=2048 H=512 wet-grid");
 
     std::string json = "{\n  \"hardware\": {\"hw_threads\": " +
                        std::to_string(hw) + ", \"pool_threads\": " +
@@ -307,7 +344,7 @@ int main(int argc, char** argv) {
             for (int block : blockList) {
                 for (double rate : rateList) {
                     const CellResult r =
-                        runCell(inst, block, rate, pacedSeconds, true, false, 1.0);
+                        runCell(inst, block, rate, pacedSeconds, true, false, 1.0, engineIdx);
                     if (!r.ok) {
                         std::printf("%-9d %-6d %-7.0f | CELL FAILED (activation/warm)\n",
                                     inst, block, rate);
@@ -349,7 +386,11 @@ int main(int argc, char** argv) {
         // (1) the 1-instance RTF, measured on the OFFLINE lane unpaced (the
         // capacity unit: process() waits, every job completes, cpu/audio is
         // the true total RTF of one instance)
-        const CellResult unit = runCell(1, 512, 48000.0, 2.0, false, true);
+        // R53: the unit cell's drive scales with the engine's warm law (the
+        // varispeed's 3.55 s warm cannot complete inside a 2 s window).
+        const double unitDrive = engineIdx == 3 ? 6.0 : 2.0;
+        const CellResult unit =
+            runCell(1, 512, 48000.0, unitDrive, false, true, 0.0, engineIdx);
         if (!unit.ok) {
             std::printf("  [FAIL] the 1-instance capacity unit could not run\n");
             json += "  \"gate\": {\"ok\": false, \"reason\": \"unit cell failed\"}\n";
@@ -374,7 +415,7 @@ int main(int argc, char** argv) {
             // is the machine class's own gate; < 4 -> recorded only.
             const bool hardClass = gateHardN > 0 || hw >= 8;
             const int gateN = gateHardN > 0 ? gateHardN : n;
-            const CellResult g = runCell(gateN, 512, 48000.0, 3.9, true, false, 1.5);
+            const CellResult g = runCell(gateN, 512, 48000.0, 3.9, true, false, 1.5, engineIdx);
             std::printf("  1-instance RTF     : %.3f (total CPU / audio second)\n", rtf);
             std::printf("  pool threads       : %d\n", pool);
             std::printf("  admitted instances : %d (floor(pool / RTF), clamped [1,16])\n", n);
@@ -415,7 +456,7 @@ int main(int argc, char** argv) {
 
             // (4) the collector law verbatim on >= 8 hw threads
             if (hw >= 8) {
-                const CellResult g16 = runCell(16, 512, 48000.0, 3.9, true, false, 1.5);
+                const CellResult g16 = runCell(16, 512, 48000.0, 3.9, true, false, 1.5, engineIdx);
                 const bool ok16 = g16.ok && g16.dry == 0;
                 std::printf("  16-instance gate   : %s (%llu fallback frames; the §11.4 law)\n",
                             ok16 ? "ok" : "FAIL",

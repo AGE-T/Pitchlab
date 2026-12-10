@@ -65,8 +65,16 @@ add_library(octavox_exteng STATIC
     exteng/core/engine_registry.cpp
     exteng/core/resampler.cpp
     exteng/engines/vardelay_engine.cpp
+    exteng/engines/pv_classic_engine.cpp
+    exteng/engines/pv_phaselocked_engine.cpp
+    exteng/engines/varispeed_engine.cpp
     src/voice_bank_host.cpp)
 target_include_directories(octavox_exteng PUBLIC include src exteng)
+# R53: pocketfft (header-only, BSD-3, the ORIGIN.toml pin under
+# exteng/pocketfft/) resolves through the exteng/ include root — it is
+# warning-clean under the collector's own -Werror CI at the pinned commit
+# (002f8ed1), so it rides the normal include path (no vendored -w lane
+# needed; the collector's own third-party rule applies only if it ever warns).
 # C++20: the pool's atomic::wait/notify (the collector's own language level;
 # the frozen WORLD pattern). The rest of the project stays C++17.
 set_target_properties(octavox_exteng PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

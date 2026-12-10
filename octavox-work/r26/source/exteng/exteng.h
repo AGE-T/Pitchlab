@@ -35,19 +35,35 @@ namespace exteng {
 pitchlab::EngineRegistry& registry();
 
 /// The bank-capable engine ids in REGISTRY ORDER (the stable selector order
-/// — appended only, never reordered; the collector's index law). R52: one
-/// entry. The bank `engine` parameter's plain value indexes THIS list.
+/// — appended only, never reordered; the collector's index law). R52:
+/// native.vardelay. R53: + pv.classic, pv.phaselocked, varispeed.
 const char* const* bankEngineIds();
 int bankEngineCount();
 
 /// Factory convenience: construct by id (nullptr when unknown).
 std::unique_ptr<pitchlab::PitchEngine> makeEngine(const char* engineId);
 
+/// The per-engine geometry inputs for bankLatencyFrames — the wrapper's
+/// preset-baked knobs (the R52 surface law: the engine's own knobs are NOT
+/// host parameters; the same fields live in bank::BankConfig and the two
+/// must stay in sync — voice_bank_host.cpp's prepare passes its BankConfig
+/// through here, so the Λ law has ONE definition).
+struct BankGeometryIn {
+    double crossfadeFrames = 1024.0;  ///< vardelay W (the seam crossfade)
+    int fftSize = 2048;               ///< pv N (the FFT size == the seam)
+    int hopSize = 512;                ///< pv H (the hop)
+    double envelopeSemitones = 48.0;  ///< varispeed envelope cap (the
+                                      ///< no-clamp default == the engine's
+                                      ///< ±48 st domain)
+};
+
 /// The bank-facing latency bound for an engine id at a sample rate — the
 /// BankHost's chain-Λ composition (the realtime adapter's law, not the
-/// engine's offline declaration; see voice_bank_host.cpp for the geometry
-/// table). Returns a negative value for an unknown id.
-int64_t bankLatencyFrames(const char* engineId, double crossfadeFrames,
+/// engine's offline declaration; the geometry table mirrors the collector's
+/// chainGeometry verbatim — see voice_bank_host.cpp for the full table and
+/// PITCHLAB_ROUND53_FINDINGS.md for the recorded decisions). Returns a
+/// negative value for an unknown id.
+int64_t bankLatencyFrames(const char* engineId, const BankGeometryIn& g,
                           double sampleRate);
 
 }  // namespace exteng

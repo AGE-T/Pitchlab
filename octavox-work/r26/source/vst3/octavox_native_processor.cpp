@@ -57,7 +57,40 @@ OctavoxNativeProcessor::OctavoxNativeProcessor() {
         chordDelayCache_[v] = std::numeric_limits<double>::quiet_NaN();
 }
 
-OctavoxNativeProcessor::~OctavoxNativeProcessor() = default;
+OctavoxNativeProcessor::~OctavoxNativeProcessor() {
+    // R53: the duty timer must NEVER fire into a destructing processor —
+    // stop it first (terminate() normally did; this is the non-conformant
+    // host's belt-and-suspenders). The bank hosts' unique_ptrs then
+    // destruct in member order (each quiesces: pool detach + drain).
+    if (bankDutyTimer_ != nullptr) {
+        bankDutyTimer_->stop();
+        bankDutyTimer_->release();
+        bankDutyTimer_ = nullptr;
+    }
+    // R53 (the exit-drain law): a processor destroyed without the
+    // setActive(false) cycle (the wrapper tests' direct terminate+release;
+    // a non-conformant host) must not LEAK the swap machinery's hosts —
+    // the pending/retiring/free-ring hosts are raw pointers only
+    // banksTeardown() drained. A leaked host keeps the process-wide pool
+    // non-empty, its exit-time destructor finds joinable threads and the
+    // std::terminate aborts AFTER main — losing the buffered test output
+    // (the measured failure class of this round). The processing is
+    // stopped by definition at destruction — the drain is safe.
+    for (int b = 0; b < kBankCount; ++b) {
+        if (bank::IVoiceBank* p = bankPending_[b].exchange(nullptr)) delete p;
+        if (bank::IVoiceBank* r = bankRetiring_[b]) {
+            bankRetiring_[b] = nullptr;
+            delete r;
+        }
+    }
+    while (true) {
+        const uint32_t tail = bankFreeTail_.load(std::memory_order_relaxed);
+        if (tail == bankFreeHead_.load(std::memory_order_acquire)) break;
+        if (bank::IVoiceBank* h = bankFreeRing_[tail % kBankFreeRing].exchange(nullptr))
+            delete h;
+        bankFreeTail_.store(tail + 1, std::memory_order_release);
+    }
+}
 
 //==========================================================================
 // R31: vendor telemetry interface + the latency-truth notification
@@ -151,12 +184,29 @@ tresult PLUGIN_API OctavoxNativeProcessor::initialize(Steinberg::FUnknown* conte
     // Parameters + units (the host-managed container from EditControllerEx1).
     registerParameters(parameters);
     registerUnits(*this);
+    // R53: the 50 ms main-thread duty timer (the collector's kLatencyPollMs
+    // mechanism, inherited): the kLatencyChanged report flush + the swap
+    // construction + the retired hosts' freeing. Runs on a platform thread
+    // with a run loop; the editor's Linux timer polls banksMainDuty()
+    // directly where the SDK timer needs one (the collector's own fallback
+    // law). Ownership: ours (an FObject ref); stopped in terminate().
+    if (bankDutyTimer_ == nullptr)
+        bankDutyTimer_ = Steinberg::Timer::create(this, 50);
     return Steinberg::kResultOk;
 }
 
 tresult PLUGIN_API OctavoxNativeProcessor::terminate() {
     engineReady_ = false;
     active_ = false;
+    // R53: stop the duty timer BEFORE the base teardown (a firing timer
+    // into a terminating component is the classic dangling-callback class;
+    // the hosts themselves quiesce at setActive(false) — the conformant
+    // path — and any still-live ones destruct with the processor).
+    if (bankDutyTimer_ != nullptr) {
+        bankDutyTimer_->stop();
+        bankDutyTimer_->release();
+        bankDutyTimer_ = nullptr;
+    }
     return SingleComponentEffect::terminate();
 }
 
@@ -290,6 +340,10 @@ tresult PLUGIN_API OctavoxNativeProcessor::setProcessing(TBool /*state*/) {
 uint32 PLUGIN_API OctavoxNativeProcessor::getLatencySamples() {
     // R52: the reported latency = the deepest ACTIVE path (align-all):
     // the frozen core or the deepest active bank's chain-Λ.
+    // R53: a PENDING swap host counts TOO (the pre-alignment law: its wet
+    // is being produced against the emission L — aligning L before the
+    // adoption makes the adopt's emission already correct; a cancelled
+    // swap reverts L at the next report).
     uint32 lat = engineReady_ ? static_cast<uint32>(engine_.latencySamples()) : 0u;
     if (banksAnyActive_) {
         for (int b = 0; b < kBankCount; ++b) {
@@ -299,6 +353,12 @@ uint32 PLUGIN_API OctavoxNativeProcessor::getLatencySamples() {
             const int64_t bl = h->latencySamples();
             if (bl > static_cast<int64_t>(lat)) lat = static_cast<uint32>(bl);
         }
+    }
+    for (int b = 0; b < kBankCount; ++b) {
+        const bank::IVoiceBank* p = bankPending_[b].load(std::memory_order_acquire);
+        if (p == nullptr || !p->activationDone()) continue;
+        const int64_t bl = p->latencySamples();
+        if (bl > static_cast<int64_t>(lat)) lat = static_cast<uint32>(bl);
     }
     return lat;
 }
@@ -1070,6 +1130,11 @@ tresult PLUGIN_API OctavoxNativeProcessor::process(ProcessData& data) {
     // We cannot guarantee silence at the output (delay/feedback tails):
     // clear the host's silence hint honestly.
     if (data.outputs && data.numOutputs > 0) data.outputs[0].silenceFlags = 0;
+    // R53: the block counter — the retire ring's grace clock (incremented
+    // at the END of process(): a retired host parked at counter N is free
+    // once the counter exceeds N — the parking block has fully completed,
+    // the audio thread's last touch is ordered before this increment).
+    bankBlockCounter_.fetch_add(1, std::memory_order_acq_rel);
     return Steinberg::kResultOk;
 }
 
@@ -1196,13 +1261,46 @@ bool OctavoxNativeProcessor::bankEngineIdOf(int b, const char** id) const {
     if (b < 0 || b >= kBankCount) return false;
     if (surface_.bankMaster < 0.5) return false;
     if (surface_.bankEnable[b] < 0.5) return false;
+    int idx = bankEngineIdxBySelector(b);
+    if (idx < 0) return false;
+    *id = exteng::bankEngineIds()[static_cast<std::size_t>(idx)];
+    return *id != nullptr;
+}
+
+int OctavoxNativeProcessor::bankEngineIdxBySelector(int b) const {
+    // R53: the raw choice read (no master/enable gate) — the construct and
+    // swap paths read the selector itself, clamped by the append-only law.
+    if (b < 0 || b >= kBankCount) return -1;
     int idx = static_cast<int>(std::lround(surface_.bankEngine[b]));
     if (idx < 0) idx = 0;
     const int count = exteng::bankEngineCount();
-    if (count < 1) return false;
+    if (count < 1) return -1;
     if (idx >= count) idx = count - 1;  // the append-only choice clamp
-    *id = exteng::bankEngineIds()[static_cast<std::size_t>(idx)];
-    return *id != nullptr;
+    return idx;
+}
+
+bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) const {
+    // R53: the per-engine preset-baked table (the R52 surface law: the
+    // engine's own knobs are NOT host parameters — the wrapper bakes the
+    // constants; the collector's own defaults, verbatim):
+    //   vardelay   E = 0.10 s, W = 1024 (the R52 law, unchanged)
+    //   pv.*       N = 2048, H = 512 (the collector defaults)
+    //   varispeed  the ±48 st envelope (the engine's own domain — the
+    //              no-clamp default; a tighter preset trades reach for Λ)
+    bank::BankConfig cfg;
+    cfg.engineId = engineId != nullptr ? engineId : "native.vardelay";
+    cfg.instances = bank::kMaxBankVoices;
+    const std::string_view id(cfg.engineId);
+    if (id == "native.pv.classic" || id == "native.pv.phaselocked") {
+        cfg.fftSize = 2048;
+        cfg.hopSize = 512;
+    } else if (id == "native.varispeed") {
+        cfg.envelopeSemitones = 48.0;
+    } else {
+        cfg.excursionSeconds = 0.10;
+        cfg.crossfadeFrames = 1024.0;
+    }
+    return cfg;
 }
 
 bool OctavoxNativeProcessor::bankShouldRun(int b) const {
@@ -1211,15 +1309,21 @@ bool OctavoxNativeProcessor::bankShouldRun(int b) const {
 }
 
 void OctavoxNativeProcessor::banksConstruct() {
-    // Main thread (setActive). R52 law: all four hosts exist as vardelay
-    // hosts (the only bank engine this round; the engine parameter's
-    // runtime change is inert until R53's swap machinery — documented).
-    // The pool threads run idle while no bank is prepared (the
-    // async-activation law's cost).
+    // Main thread (setActive). R53 law: each host is constructed for the
+    // CURRENT selector choice (the state restore's engine lands via the
+    // swap machinery at the first banksSync; the default surface's index 0
+    // is vardelay — the R52 record verbatim). The pool threads run idle
+    // while no bank is prepared (the async-activation law's cost).
     for (int b = 0; b < kBankCount; ++b) {
-        if (bankHosts_[b] == nullptr)
-            bankHosts_[b] = bank::makeBank("native.vardelay");
+        if (bankHosts_[b] == nullptr) {
+            const int idx = bankEngineIdxBySelector(b);
+            const char* id = idx >= 0 ? exteng::bankEngineIds()[static_cast<std::size_t>(idx)]
+                                      : nullptr;
+            bankHosts_[b] = bank::makeBank(id != nullptr ? id : "native.vardelay");
+            bankActiveEngineIdx_[b] = bankHosts_[b] != nullptr ? idx : -1;
+        }
         banksAnyActive_ = banksAnyActive_ || bankHosts_[b] != nullptr;
+        bankSwapWanted_[b].store(false, std::memory_order_relaxed);
     }
     for (int b = 0; b < kBankCount; ++b) banksWereReady_[b] = false;
     banksConfigDirty_ = true;
@@ -1228,18 +1332,46 @@ void OctavoxNativeProcessor::banksConstruct() {
 
 void OctavoxNativeProcessor::banksTeardown() {
     // Main thread: the hosts' destructors quiesce (detach + inflight drain).
-    for (int b = 0; b < kBankCount; ++b) bankHosts_[b].reset();
+    // The processing is STOPPED at this point (the setActive contract) —
+    // the pending/retiring hosts and the free ring drain HERE too (the
+    // swap machinery's teardown).
+    for (int b = 0; b < kBankCount; ++b) {
+        bankHosts_[b].reset();
+        if (bank::IVoiceBank* p = bankPending_[b].exchange(nullptr)) delete p;
+        if (bank::IVoiceBank* r = bankRetiring_[b]) {
+            bankRetiring_[b] = nullptr;
+            delete r;
+        }
+        bankActiveEngineIdx_[b] = -1;
+        bankSwapWanted_[b].store(false, std::memory_order_relaxed);
+    }
+    // Drain the free ring (processing stopped — safe to free everything).
+    while (true) {
+        const uint32_t tail = bankFreeTail_.load(std::memory_order_relaxed);
+        if (tail == bankFreeHead_.load(std::memory_order_acquire)) break;
+        if (bank::IVoiceBank* h = bankFreeRing_[tail % kBankFreeRing].exchange(nullptr))
+            delete h;
+        bankFreeTail_.store(tail + 1, std::memory_order_release);
+    }
     banksAnyActive_ = false;
     banksConfigDirty_ = true;
+    bankBlockCounter_.store(0, std::memory_order_relaxed);
+    bankLastLatencyAudio_ = -1;
+    latencyNotifyPending_.store(false, std::memory_order_relaxed);
 }
 
 void OctavoxNativeProcessor::banksSync(int n) {
     // R52: the lane flag propagates to EVERY host EVERY block (a mode
     // switch between blocks reaches the bank at the next block -- the
     // two-lane law's liveness; an atomic store, cheap at 4 hosts).
+    // R53: the pending and retiring hosts ride the same propagation.
     for (int b = 0; b < kBankCount; ++b) {
         bank::IVoiceBank* h = bankHosts_[b].get();
         if (h != nullptr) h->setRealtimeLane(banksRealtimeLane_);
+        if (bank::IVoiceBank* p = bankPending_[b].load(std::memory_order_acquire))
+            p->setRealtimeLane(banksRealtimeLane_);
+        if (bank::IVoiceBank* r = bankRetiring_[b])
+            r->setRealtimeLane(banksRealtimeLane_);
     }
     if (!banksAnyActive_ && surface_.bankMaster < 0.5) return;
     // (Re)compute the activity cache + issue async activation requests.
@@ -1251,21 +1383,80 @@ void OctavoxNativeProcessor::banksSync(int n) {
             any = any || want;
             bank::IVoiceBank* h = bankHosts_[b].get();
             if (want && h != nullptr && !h->activationDone()) {
-                bank::BankConfig cfg;
-                cfg.engineId = id;
-                cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
-                cfg.crossfadeFrames = 1024.0;
-                cfg.instances = bank::kMaxBankVoices;
+                // R53: the per-engine preset-baked table.
                 h->setRealtimeLane(banksRealtimeLane_);
                 h->requestActivate(sampleRate(),
                                    static_cast<int>(processSetup.maxSamplesPerBlock) > 0
                                        ? static_cast<int>(processSetup.maxSamplesPerBlock)
                                        : 4096,
-                                   cfg);
+                                   bankConfigFor(id));
+            }
+            // R53 (the swap detection — the §11.5 retire/fade/adopt law):
+            // the bank is ON and the ACTIVE host's engine differs from the
+            // selector's -> request the swap (the DUTY TIMER constructs the
+            // new host off the audio thread; the adoption is one pointer
+            // exchange below). A bank with no swap in flight only.
+            if (want && h != nullptr && bankRetiring_[b] == nullptr &&
+                bankPending_[b].load(std::memory_order_acquire) == nullptr) {
+                const int wantIdx = bankEngineIdxBySelector(b);
+                if (wantIdx >= 0 && wantIdx != bankActiveEngineIdx_[b])
+                    bankSwapWanted_[b].store(true, std::memory_order_release);
             }
         }
     }
     banksAnyActive_ = any;
+    // R53: THE ADOPT — a pending host that is prepared AND warm takes the
+    // active slot (one pointer exchange; the old host parks in the retire
+    // slot and fades over kWetGainRampSeconds while the new fades in).
+    // A pending host whose engine is NO LONGER the selector's choice (the
+    // user flipped again during the warm-up) is dropped silent (it never
+    // contributed: its gain is the construct-time 0).
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* p = bankPending_[b].load(std::memory_order_acquire);
+        if (p == nullptr) continue;
+        const int wantIdx = bankEngineIdxBySelector(b);
+        // The pending host's engine index — recorded by the duty timer at
+        // the hand-off (the wrapper's swap record).
+        const int pendIdx = bankPendingIdx_[b].load(std::memory_order_acquire);
+        if (p->activationDone() && p->warm()) {
+            const bool choiceHolds = wantIdx >= 0 && pendIdx == wantIdx;
+            const bool bankOn = surface_.bankMaster >= 0.5 &&
+                                surface_.bankEnable[b] >= 0.5;
+            if (choiceHolds && bankOn) {
+                // THE ADOPT: old -> retire (fade out), pending -> active.
+                // (A warm pending whose bank went OFF mid-warm-up stays
+                // pending — silent by construction; the re-enable adopts
+                // it, the teardown frees it. No leak, no gap.)
+                bank::IVoiceBank* old = bankHosts_[b].release();
+                bankHosts_[b].reset(p);  // adopts the raw pointer
+                bankPending_[b].store(nullptr, std::memory_order_release);
+                bankActiveEngineIdx_[b] = pendIdx;
+                bankSwapWanted_[b].store(false, std::memory_order_relaxed);
+                if (old != nullptr) {
+                    old->setWetGainTarget(0.0);
+                    bankRetiring_[b] = old;
+                }
+                p->setWetGainTarget(1.0);  // the crossfade's rising side
+                banksNeedSurfacePush_ = true;
+                banksWereReady_[b] = false;  // the new host's transition
+            } else if (!choiceHolds) {
+                // The choice moved on: drop the pending host (silent by
+                // construction) into the retire ring for the duty free.
+                bankPending_[b].store(nullptr, std::memory_order_release);
+                pushRetire(p);
+                if (wantIdx >= 0) bankSwapWanted_[b].store(true, std::memory_order_release);
+            }
+        }
+    }
+    // R53: the retire drain — a retiring host that reached silence stops
+    // processing (parked for the duty timer's free) unless the ring is full
+    // (impossible in practice at a 50 ms duty; the retry keeps the law).
+    for (int b = 0; b < kBankCount; ++b) {
+        bank::IVoiceBank* r = bankRetiring_[b];
+        if (r != nullptr && r->wetGainSilent()) {
+            if (pushRetire(r)) bankRetiring_[b] = nullptr;
+        }
+    }
     // The activation transitions -> one surface push at the next boundary.
     for (int b = 0; b < kBankCount; ++b) {
         bank::IVoiceBank* h = bankHosts_[b].get();
@@ -1278,6 +1469,18 @@ void OctavoxNativeProcessor::banksSync(int n) {
     for (int b = 0; b < kBankCount; ++b) {
         bank::IVoiceBank* h = bankHosts_[b].get();
         if (h != nullptr) h->setEmissionLatency(L);
+        if (bank::IVoiceBank* p = bankPending_[b].load(std::memory_order_acquire))
+            p->setEmissionLatency(L);
+        if (bank::IVoiceBank* r = bankRetiring_[b]) r->setEmissionLatency(L);
+    }
+    // R53 (the L-report deferral law, CLOSED): a mid-stream L change (a
+    // bank activating/adopting whose Λ exceeds the core's) raises the flag
+    // HERE; the 50 ms duty timer flushes it to restartComponent(
+    // kLatencyChanged) on the MAIN thread (the collector's kLatencyPollMs
+    // mechanism, inherited verbatim — the R52 deferral is retired).
+    if (L != bankLastLatencyAudio_) {
+        bankLastLatencyAudio_ = L;
+        latencyNotifyPending_.store(true, std::memory_order_release);
     }
     // The mix gates' 10 ms slew (the click-free engage/retire law).
     const double step = sampleRate() > 0.0
@@ -1312,22 +1515,133 @@ void OctavoxNativeProcessor::banksProcessChunk(const float* in0, int n) {
     // bank deterministically. The activationDone() check is gone from
     // here: an unprepared bank contributes zeros (the memset) and the
     // gate zone contributes nothing -- both by law, never by race.]
+    // R53: the PENDING host (silent, warming — its clock must advance and
+    // its grid must produce before the adoption) and the RETIRING host
+    // (fading out — the crossfade's falling side) are processed at the
+    // SAME fix-order position: their contributions land in their own
+    // scratch and are injected at the SAME bank mix (the crossfade lives
+    // in the hosts' own wet-gain ramps — the sum of the two ramps is
+    // constant by the linear law).
     for (int b = 0; b < kBankCount; ++b) {
         const double mix = bankMixCur_[b];
         if (mix <= 0.0) continue;
-        bank::IVoiceBank* h = bankHosts_[b].get();
-        if (h == nullptr) continue;
         float* wl = bankWetB_[b][0].data();
         float* wr = bankWetB_[b][1].data();
-        std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
-        std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
-        h->process(in0, wl, wr, n);
-        for (int i = 0; i < n; ++i) {
-            injL[i] += static_cast<float>(wl[i] * mix);
-            injR[i] += static_cast<float>(wr[i] * mix);
+        bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h != nullptr) {
+            std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
+            std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
+            h->process(in0, wl, wr, n);
+            // WRAP_DEBUG
+            static std::atomic<uint64_t> s_dbgN{0};
+            if ((s_dbgN.fetch_add(1) & 63) == 0) {
+                long nz = 0;
+                for (int i = 0; i < n; ++i) if (wl[i] != 0.0f) ++nz;
+                const bank::BankTelemetry& t = h->telemetry();
+                std::fprintf(stderr,
+                    "WDBG b=%d mix=%.3f nz=%ld wet=%llu dry=%llu jobs=%llu "
+                    "failed=%d act=%d lat=%lld\n", b, mix, nz,
+                    (unsigned long long)t.wetVoiceFrames,
+                    (unsigned long long)t.dryFallbackVoiceFrames,
+                    (unsigned long long)t.jobsCompleted, (int)t.failed,
+                    (int)h->activationDone(), (long long)h->latencySamples());
+            }
+            for (int i = 0; i < n; ++i) {
+                injL[i] += static_cast<float>(wl[i] * mix);
+                injR[i] += static_cast<float>(wr[i] * mix);
+            }
+        }
+        if (bank::IVoiceBank* p = bankPending_[b].load(std::memory_order_acquire)) {
+            std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
+            std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
+            p->process(in0, wl, wr, n);  // gain 0: the scratch stays ~0
+            // (the silent pending's contribution is exactly 0 by the
+            // construct-time snap; skip the inject entirely)
+        }
+        if (bank::IVoiceBank* r = bankRetiring_[b]) {
+            std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
+            std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
+            r->process(in0, wl, wr, n);
+            for (int i = 0; i < n; ++i) {
+                injL[i] += static_cast<float>(wl[i] * mix);
+                injR[i] += static_cast<float>(wr[i] * mix);
+            }
         }
     }
     engine_.setBankWet(injL, injR);
+}
+
+bool OctavoxNativeProcessor::pushRetire(bank::IVoiceBank* h) {
+    // Audio thread (single producer). SPSC ring push; false = full (the
+    // caller retries next block — the host stays owned by its slot).
+    if (h == nullptr) return true;
+    const uint32_t head = bankFreeHead_.load(std::memory_order_relaxed);
+    const uint32_t tail = bankFreeTail_.load(std::memory_order_acquire);
+    if (head - tail >= static_cast<uint32_t>(kBankFreeRing)) return false;
+    const uint32_t slot = head % static_cast<uint32_t>(kBankFreeRing);
+    bankFreeRing_[slot].store(h, std::memory_order_relaxed);
+    bankFreeRingBlock_[slot].store(bankBlockCounter_.load(std::memory_order_relaxed),
+                                   std::memory_order_relaxed);
+    bankFreeHead_.store(head + 1, std::memory_order_release);
+    return true;
+}
+
+void OctavoxNativeProcessor::onTimer(Steinberg::Timer* /*timer*/) { banksMainDuty(); }
+
+void OctavoxNativeProcessor::banksMainDuty() {
+    // MAIN THREAD (the 50 ms duty timer / the editor's Linux poll fallback
+    // — the collector's own mechanism, kLatencyPollMs). Three duties:
+    //   1. the L-report flush (restartComponent(kLatencyChanged)) — the
+    //      R52 deferral law CLOSED;
+    //   2. the swap construction (a wanted swap with no pending host:
+    //      construct + silence-snap + async-activate + hand off);
+    //   3. the retired hosts' freeing (the ring's grace: the block counter
+    //      passed the park block).
+    // (1) the L report.
+    if (latencyNotifyPending_.exchange(false, std::memory_order_acq_rel))
+        notifyLatencyIfChanged();
+    // (2) the swap construction.
+    if (surface_.bankMaster >= 0.5) {
+        for (int b = 0; b < kBankCount; ++b) {
+            if (!bankSwapWanted_[b].load(std::memory_order_acquire)) continue;
+            if (bankPending_[b].load(std::memory_order_acquire) != nullptr) continue;
+            if (bankRetiring_[b] != nullptr) continue;  // one swap cycle at a time
+            const int idx = bankEngineIdxBySelector(b);
+            if (idx < 0) {
+                bankSwapWanted_[b].store(false, std::memory_order_relaxed);
+                continue;
+            }
+            const char* id = exteng::bankEngineIds()[static_cast<std::size_t>(idx)];
+            std::unique_ptr<bank::IVoiceBank> host = bank::makeBank(id);
+            if (!host) {
+                bankSwapWanted_[b].store(false, std::memory_order_relaxed);
+                continue;  // unknown engine: the swap is dropped (inert)
+            }
+            host->setWetGainImmediate(0.0);  // the construct-time silence
+            host->setRealtimeLane(banksRealtimeLane_);
+            bank::IVoiceBank* raw = host.release();
+            raw->requestActivate(sampleRate(),
+                                 static_cast<int>(processSetup.maxSamplesPerBlock) > 0
+                                     ? static_cast<int>(processSetup.maxSamplesPerBlock)
+                                     : 4096,
+                                 bankConfigFor(id));
+            bankPendingIdx_[b].store(idx, std::memory_order_relaxed);
+            bankPending_[b].store(raw, std::memory_order_release);  // the handoff
+            bankSwapWanted_[b].store(false, std::memory_order_relaxed);
+        }
+    }
+    // (3) the retired hosts' free (the grace: one completed block past the
+    // park — the audio thread's last touch is ordered before that
+    // increment; delete runs the hosts' quiesce: pool detach + drain).
+    while (true) {
+        const uint32_t tail = bankFreeTail_.load(std::memory_order_relaxed);
+        if (tail == bankFreeHead_.load(std::memory_order_acquire)) break;
+        const uint32_t slot = tail % static_cast<uint32_t>(kBankFreeRing);
+        const uint64_t park = bankFreeRingBlock_[slot].load(std::memory_order_acquire);
+        if (bankBlockCounter_.load(std::memory_order_acquire) <= park) break;
+        if (bank::IVoiceBank* h = bankFreeRing_[slot].exchange(nullptr)) delete h;
+        bankFreeTail_.store(tail + 1, std::memory_order_release);
+    }
 }
 
 void OctavoxNativeProcessor::banksPushSurfaces(const double* semi,
@@ -1337,24 +1651,31 @@ void OctavoxNativeProcessor::banksPushSurfaces(const double* semi,
                                                int nActive, double g) {
     if (!banksAnyActive_) return;  // the zero-touch law
     for (int b = 0; b < kBankCount; ++b) {
-        bank::IVoiceBank* h = bankHosts_[b].get();
-        if (h == nullptr || !h->activationDone()) continue;
-        h->setVoices(nActive);
-        for (int v = 0; v < kEngineVoiceCapacity; ++v) {
-            bank::VoiceSurface s;
-            s.active = v < nActive;
-            s.ratio = g * std::pow(2.0, semi[v] / 12.0);
-            if (panActive()) {
-                const dynamics::PanGains pg =
-                    dynamics::panGainsPos(panPos[v], surface_.chordPan);
-                s.gainL = gains[v] * pg.gainL;
-                s.gainR = gains[v] * pg.gainR;
-            } else {
-                s.gainL = gains[v];
-                s.gainR = gains[v];
+        // R53: the pending and retiring hosts receive the SAME motor
+        // surface (their grids must produce against the live recipe — the
+        // pending before its adoption, the retiring through its fade).
+        bank::IVoiceBank* hosts[3] = {bankHosts_[b].get(),
+                                      bankPending_[b].load(std::memory_order_acquire),
+                                      bankRetiring_[b]};
+        for (bank::IVoiceBank* h : hosts) {
+            if (h == nullptr || !h->activationDone()) continue;
+            h->setVoices(nActive);
+            for (int v = 0; v < kEngineVoiceCapacity; ++v) {
+                bank::VoiceSurface s;
+                s.active = v < nActive;
+                s.ratio = g * std::pow(2.0, semi[v] / 12.0);
+                if (panActive()) {
+                    const dynamics::PanGains pg =
+                        dynamics::panGainsPos(panPos[v], surface_.chordPan);
+                    s.gainL = gains[v] * pg.gainL;
+                    s.gainR = gains[v] * pg.gainR;
+                } else {
+                    s.gainL = gains[v];
+                    s.gainR = gains[v];
+                }
+                s.delaySamples = choirBaseDelaySamples(v, delayMs[v], sampleRate(), cfg_);
+                h->applyVoice(v, s);
             }
-            s.delaySamples = choirBaseDelaySamples(v, delayMs[v], sampleRate(), cfg_);
-            h->applyVoice(v, s);
         }
     }
 }

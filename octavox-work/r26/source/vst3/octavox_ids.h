@@ -77,19 +77,27 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.13.0";  // R52: the Bank Kernel
-// (the engine-bank layer — the collector line's engine kit merged beside
-// the frozen core as additive wet sections: the exteng/ extraction of the
-// pitchlab engine contract + native.vardelay, the VoiceBankHost kernel
-// with the process-wide bounded worker pool (the WORLD pool pattern
-// promoted — the audio thread never waits; the two-lane determinism law),
-// the FULL bank parameter schema in one step (ids 67..79, blob v11:
-// master + 4 banks x [enable, engine, mix], defaults all-off = the default
-// output BIT-IDENTICAL to the R49 record — the lockstep law), and the
-// MultichannelShifter's branch-guarded bank-wet injection point before
-// the low-end/width chain end (16.14.0 -> 16.15.0).
+constexpr const char* kPluginVersion = "1.14.0";  // R53: the Spectral Banks
+// (the R52 bank kernel's engine table grows the collector's spectral
+// family: pv.classic + pv.phaselocked (pocketfft under exteng/pocketfft/,
+// BSD-3, the ORIGIN.toml pin — the wet-grid geometry, Λ = N + H + 96 =
+// 2656 fr) and varispeed (the rate-following tape reference — the
+// WINDOWED-SPLICE geometry: 0.2 s windows, 15 ms splices, the
+// envelope-scoped input reach, Λ = ceil((envMax − 1)·O) + 96). The kernel
+// gains the per-engine geometry table + the domain-clamp law (a voice
+// beyond the engine's ratio domain sings at the edge — counted, never a
+// fault); the wrapper gains the engine SWAP machinery (the §11.5
+// retire/fade/adopt law: a live engine change crossfades 0.25 s, the
+// construction off the audio thread) and the 50 ms L-report duty timer
+// (the collector's kLatencyChanged mechanism — the R52 deferral CLOSED:
+// a pv bank's Λ 2656 > the core's 2304 reports live). The selector domain
+// widens 0..3 (the append-only choice law); the blob stays v11 (no new
+// parameters — ids 67..79 unchanged), the defaults all-off = the default
+// output BIT-IDENTICAL to the R49/R52 records — the lockstep law).
 // State blobs remain compatible across every round ('OVR1' v10 restores
-// with the bank slots at their all-off bit-neutral defaults).
+// with the bank slots at their all-off bit-neutral defaults; a v11 blob
+// saved with engine index 1 under R52 [clamped to vardelay then] restores
+// as pv.classic now — the recorded R52 forward-compat choice).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap

@@ -126,3 +126,7 @@ upload/*_tkr*
 # R52: the local cmake build trees (the CI uses build_core/build_ci prefixes)
 octavox-work/r26/source/build/
 octavox-work/r26/source/vst3/build/
+
+# R53: the sandbox git data (the reset pattern — the bare clone + worktrees
+# live under .gitrepo/; never part of the delivery tree)
+.gitrepo/

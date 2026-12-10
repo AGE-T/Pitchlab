@@ -3,6 +3,9 @@
 #include <stdexcept>
 #include <string>
 
+#include "engines/pv_classic_engine.h"
+#include "engines/pv_phaselocked_engine.h"
+#include "engines/varispeed_engine.h"
 #include "engines/vardelay_engine.h"
 
 namespace pitchlab {
@@ -44,20 +47,24 @@ const EngineDescriptor* EngineRegistry::findById(std::string_view id) const {
 // at this single point (its architecture §D.6 law: registry content ==
 // implemented engines). The choir's exteng extraction carries only the
 // engines moved so far, and the SAME law binds HERE: this build's registry
-// content == THIS build's implemented engines. R52 ships native.vardelay
-// (the least-dependency seam proof, PITCHLAB_R51 §10 outcome 5); R53+
-// appends the spectral engines (pv.classic/phaselocked, varispeed) at this
-// point — appended only, the earlier selector indices never move (the
-// collector's own law).
+// content == THIS build's implemented engines. R52 shipped native.vardelay
+// (the least-dependency seam proof, PITCHLAB_R51 §10 outcome 5); R53 appends
+// the spectral banks — pv.classic, pv.phaselocked (pocketfft under
+// exteng/pocketfft/, BSD-3-Clause, the ORIGIN.toml pin) and varispeed (the
+// windowed-splice geometry) — appended only, the earlier selector indices
+// never move (the collector's own law). R54+ appends the character/deep
+// engines at this point.
 // ---------------------------------------------------------------------------
 
 void registerProductionEngines(EngineRegistry& registry) {
-  registry.registerEngine(vardelayEngineDescriptor());
-  // R53+: pvClassicEngineDescriptor(), pvPhaseLockedEngineDescriptor(),
-  //       varispeedEngineDescriptor(), timePitchEngineDescriptor(),
-  //       signalsmithEngineDescriptor(), stftEngineDescriptor(),
-  //       worldEngineDescriptor() — appended in registry order as each
-  //       extraction round lands (the exteng subset law).
+  registry.registerEngine(vardelayEngineDescriptor());       // R52 (index 0)
+  registry.registerEngine(pvClassicEngineDescriptor());      // R53 (index 1)
+  registry.registerEngine(pvPhaseLockedEngineDescriptor());  // R53 (index 2)
+  registry.registerEngine(varispeedEngineDescriptor());      // R53 (index 3)
+  // R54+: timePitchEngineDescriptor(), signalsmithEngineDescriptor(),
+  //       stftEngineDescriptor(), worldEngineDescriptor() — appended in
+  //       registry order as each extraction round lands (the exteng subset
+  //       law).
 }
 
 }  // namespace pitchlab

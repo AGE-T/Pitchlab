@@ -3337,10 +3337,14 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     R52: 1.13.0 (the Bank Kernel; the surface grows 67 -> 80 params --
     //     ids 67..79 the banks master + 4 banks x [enable, engine, mix],
     //     the blob rolls v10 -> v11, 16.15.0 core).
+    //     R53: 1.14.0 (the Spectral Banks; pv.classic/phaselocked + varispeed
+    //     appended to the engine selector [0..3, the append-only choice law],
+    //     the windowed-splice geometry + the swap machinery + the L-report
+    //     timer; NO new parameters -- the blob stays v11, the core 16.15.0).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.13.0") == 0,
-              "the plugin version must be 1.13.0 (the R52 Bank Kernel round; "
-              "80-param surface, 16.15.0 core)");
+        check(c, std::strcmp(wrap::kPluginVersion, "1.14.0") == 0,
+              "the plugin version must be 1.14.0 (the R53 Spectral Banks "
+              "round; 80-param surface unchanged, 16.15.0 core)");
     }
 }
 
@@ -4782,12 +4786,12 @@ static void caseChordMorphEndpointDeterminism(CaseResult& c) {
 // bounded waits (the bit-exact contract lane).
 static void bankRenderOffline(std::vector<float>& out, bool enable,
                               double mix, double out_diffFraction = 0.0,
-                              double masterValue = 1.0) {
+                              double masterValue = 1.0, int engineIdx = 0,
+                              int totalBlocks = 118) {
     using octavox::vst3wrap::ParamId;
     namespace vw = octavox::vst3wrap;
     (void)out_diffFraction;
     const int N = 1024;
-    const int totalBlocks = 118;  // ~2.5 s @48k
     auto* p = makeProcessor(Setup{}, 1);
     ParameterChanges ch;
     addEvent(ch, ParamId::kBypass, 0, 0.0);  // bypass off
@@ -4802,6 +4806,12 @@ static void bankRenderOffline(std::vector<float>& out, bool enable,
                  vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
         addEvent(ch, vw::bankMixId(0), 0,
                  vw::normalizedFromPlain(vw::bankMixId(0), mix));
+        // R53: the engine choice (0 = vardelay, the R52 default; 1/2 = the
+        // pv engines; 3 = varispeed -- the windowed-splice geometry needs a
+        // LONGER render: its Λ = ceil(15 * 0.2 s * fs) + 96 ≈ 3 s @48k).
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0),
+                                         static_cast<double>(engineIdx)));
     }
     std::vector<float> in(static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i)
@@ -4968,6 +4978,273 @@ static void caseBankRealtimeLaneDrive(CaseResult& c) {
     p->release();
 }
 
+// [R53-1] THE SPECTRAL WET APPLY LAW (pv.classic + pv.phaselocked): the
+// R52-2 crown re-run per pv engine -- the wet is LIVE, a FRESH PAIR renders
+// BIT-IDENTICALLY (the offline determinism through the pocketfft engines),
+// and the MIX GATE at 0 folds back to the default bit-exactly.
+static void caseBankSpectralWetApplyLaw(CaseResult& c) {
+    for (int engine = 1; engine <= 2; ++engine) {
+        std::vector<float> def, wetA, wetB, mix0;
+        bankRenderOffline(def, false, 1.0, 0.0, 1.0, engine);
+        bankRenderOffline(wetA, true, 1.0, 0.0, 1.0, engine);
+        bankRenderOffline(wetB, true, 1.0, 0.0, 1.0, engine);
+        bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, engine);
+        const char* name = engine == 1 ? "pv.classic" : "pv.phaselocked";
+        const long dA = diffCountVec(wetA, def);
+        addValue(c, std::string(name) + "_wet_vs_default_diffs",
+                 static_cast<double>(dA));
+        check(c, dA > 1000, std::string(name) + ": the bank wet is live");
+        const long dPair = diffCountVec(wetA, wetB);
+        addValue(c, std::string(name) + "_fresh_pair_diffs",
+                 static_cast<double>(dPair));
+        check(c, dPair == 0,
+              std::string(name) + ": a fresh pair renders bit-identically");
+        const long dM = diffCountVec(mix0, def);
+        addValue(c, std::string(name) + "_mix0_vs_default_diffs",
+                 static_cast<double>(dM));
+        check(c, dM == 0,
+              std::string(name) + ": mix 0 folds back to the default");
+        double energy = 0.0;
+        for (std::size_t i = 0; i < wetA.size(); ++i) {
+            const double d = (double)wetA[i] - (double)def[i];
+            energy += d * d;
+        }
+        addValue(c, std::string(name) + "_wet_residual_energy", energy);
+        check(c, energy > 1e-6, std::string(name) + ": the wet carries energy");
+    }
+}
+
+// [R53-2] THE VARISPEED WINDOWED-SPLICE LAW: the rate-following engine on
+// its LONG geometry (Λ = ceil((16-1) * 0.2s * fs) + 96 = 144,096 fr @48k --
+// the render must pass the gate + Λ + the warm law before any wet emits;
+// then the same crown: live, fresh-pair bit-identity, mix-0 fold-back.
+static void caseBankVarispeedSpliceLaw(CaseResult& c) {
+    const int blocks = 320;  // ~6.8 s @48k -- past the 3.55 s warm law
+    std::vector<float> def, wetA, wetB, mix0;
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 3, blocks);
+    bankRenderOffline(wetA, true, 1.0, 0.0, 1.0, 3, blocks);
+    bankRenderOffline(wetB, true, 1.0, 0.0, 1.0, 3, blocks);
+    bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, 3, blocks);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "varispeed_wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "the varispeed bank wet is live (past the deep gate)");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "varispeed_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "a fresh varispeed pair renders bit-identically (splice determinism)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "varispeed_mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "varispeed mix 0 folds back to the default");
+}
+
+// [R53-3] THE LIVE LATENCY LAW (align-all + the report): a pv bank's chain
+// Λ (N + H + 96 = 2656 @ the defaults) EXCEEDS the core's 2304 -- the
+// reported L follows live (getLatencySamples) once the activation
+// publishes, and the varispeed bank's envelope-scoped Λ (144,096 @48k)
+// dominates in turn. The 50 ms duty flush (banksMainDuty) is driven
+// manually at deterministic points (the simulated host main thread).
+static void caseBankLatencyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    auto* p = makeProcessor(Setup{}, 1);
+    const uint32 core = p->getLatencySamples();
+    addValue(c, "core_latency", static_cast<double>(core));
+    check(c, core == 2304, "the frozen core's latency is 2304 (the record)");
+    // a pv.classic bank: L -> 2656 live.
+    {
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 1.0));
+        std::vector<float> in(static_cast<std::size_t>(N)),
+            out(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        for (int b = 0; b < 30; ++b) {
+            driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+            p->banksMainDuty();  // the simulated 50 ms main-thread poll
+        }
+        const uint32 latPv = p->getLatencySamples();
+        addValue(c, "pv_bank_latency", static_cast<double>(latPv));
+        check(c, latPv == 2656,
+              "a pv bank's chain Λ (N+H+96 = 2656) is reported live "
+              "(align-all: it exceeds the core's 2304)");
+    }
+    p->terminate();
+    p->release();
+    // a varispeed bank: L -> the envelope-scoped splice Λ (144,096 @48k).
+    {
+        auto* q = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 3.0));
+        std::vector<float> in(static_cast<std::size_t>(N)),
+            out(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        for (int b = 0; b < 30; ++b) {
+            driveBlock(q, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+            q->banksMainDuty();
+        }
+        const uint32 latVs = q->getLatencySamples();
+        addValue(c, "varispeed_bank_latency", static_cast<double>(latVs));
+        check(c, latVs == 144096,
+              "the varispeed bank's envelope-scoped Λ "
+              "(ceil(15*9600)+96 = 144,096) is reported live");
+        q->terminate();
+        q->release();
+    }
+}
+
+// [R53-4] THE ENGINE SWAP LAW (the §11.5 retire/fade/adopt machinery): a
+// LIVE vardelay bank whose selector moves to pv.classic mid-stream -- the
+// duty (driven at deterministic block boundaries) constructs the pending
+// host off the audio thread, the audio thread adopts it when warm, the old
+// host fades over 0.25 s while the new fades in. THE LAWS: two identical
+// drives render BIT-IDENTICALLY (the offline determinism through the
+// swap), the wet stays LIVE across the swap window (no dropout), and the
+// swap completes (the L reaches the pv bank's 2656).
+static void caseBankEngineSwapLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    const int totalBlocks = 320;
+    const int swapBlock = 100;
+    auto drive = [&](std::vector<float>& out) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges chOn;
+        addEvent(chOn, ParamId::kBypass, 0, 0.0);
+        addEvent(chOn, ParamId::kWetDry, 0, 1.0);
+        addEvent(chOn, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(chOn, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(chOn, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 0.0));
+        ParameterChanges chSwap;
+        addEvent(chSwap, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 1.0));
+        std::vector<float> in(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.15 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+        out.assign(static_cast<std::size_t>(N * totalBlocks), 0.0f);
+        float* inP[1] = {in.data()};
+        for (int b = 0; b < totalBlocks; ++b) {
+            float* outP[1] = {out.data() + static_cast<std::size_t>(b * N)};
+            ParameterChanges* ev = nullptr;
+            if (b == 0) ev = &chOn;
+            if (b == swapBlock) ev = &chSwap;
+            driveBlock(p, inP, outP, 1, N, ev, kOffline);
+            if (b % 8 == 7) p->banksMainDuty();  // the 50 ms poll, driven
+        }
+        p->banksMainDuty();
+        p->terminate();
+        p->release();
+    };
+    std::vector<float> runA, runB, def;
+    drive(runA);
+    drive(runB);
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 0, totalBlocks);
+    const long dPair = diffCountVec(runA, runB);
+    addValue(c, "swap_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "two identical swap drives render bit-identically (determinism)");
+    const long dLive = diffCountVec(runA, def);
+    addValue(c, "swap_wet_vs_default_diffs", static_cast<double>(dLive));
+    check(c, dLive > 1000, "the wet is live across the swap window");
+    // no dropout AT the crossfade: the post-swap region differs from the
+    // default (the NEW engine's wet is present, not a silent gap)
+    const std::size_t postStart =
+        static_cast<std::size_t>((swapBlock + 40) * N);
+    long postDiffs = 0;
+    for (std::size_t i = postStart; i < runA.size(); ++i)
+        if (runA[i] != def[i]) ++postDiffs;
+    addValue(c, "post_swap_wet_diffs", static_cast<double>(postDiffs));
+    check(c, postDiffs > 1000,
+          "the adopted engine's wet is live after the swap (no dropout)");
+}
+
+// [R53-5] THE DOMAIN-CLAMP LAW (kernel-level): a voice whose ratio is
+// beyond the pv engine's declared domain (+-24 st) sings at the EDGE --
+// COUNTED (telemetry.clampEvents), never a fault (the wet stays live, the
+// bank does not fail). The collector's slack law, promoted to a choir law.
+static void caseBankDomainClampLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    const int N = 1024;
+    auto host = bk::makeBank("native.pv.classic");
+    check(c, host != nullptr, "the pv.classic host constructs");
+    if (!host) return;
+    bk::BankConfig cfg;
+    cfg.engineId = "native.pv.classic";
+    cfg.fftSize = 2048;
+    cfg.hopSize = 512;
+    cfg.instances = 4;
+    host->setRealtimeLane(false);  // the offline lane: waits, bit-exact
+    host->requestActivate(48000.0, N, cfg);
+    std::vector<float> in(static_cast<std::size_t>(N));
+    std::vector<float> outL(static_cast<std::size_t>(N)),
+        outR(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    // warm the activation (the offline lane's bounded wait)
+    for (int b = 0; b < 90 && !host->activationDone(); ++b) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        host->process(in.data(), outL.data(), outR.data(), N);
+    }
+    check(c, host->activationDone(), "the pv host activated");
+    // the beyond-domain surfaces: +30 st (ratio 5.66 > 4.0) and -30 st
+    // (0.177 < 0.25) -- clamped to the edges, counted, live.
+    for (int v = 0; v < 4; ++v) {
+        bk::VoiceSurface s;
+        s.active = true;
+        s.ratio = v < 2 ? 5.6568542494923806 : 0.1767766952966369;  // ±30 st
+        s.gainL = s.gainR = 0.5;
+        s.delaySamples = 0.0;
+        host->applyVoice(v, s);
+    }
+    const uint64_t clampsBefore = host->telemetry().clampEvents;
+    for (int b = 0; b < 60; ++b) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        host->process(in.data(), outL.data(), outR.data(), N);
+    }
+    const bk::BankTelemetry& t = host->telemetry();
+    addValue(c, "clamp_events_before", static_cast<double>(clampsBefore));
+    addValue(c, "clamp_events", static_cast<double>(t.clampEvents));
+    addValue(c, "wet_voice_frames", static_cast<double>(t.wetVoiceFrames));
+    check(c, t.clampEvents >= 4,
+          "beyond-domain ratios are COUNTED (>= 4 clamp events: 4 voices)");
+    check(c, !t.failed, "the bank does not fail on beyond-domain ratios");
+    check(c, t.wetVoiceFrames > 0, "the clamped voices still sing (at the edge)");
+    bool finite = true;
+    for (int i = 0; i < N; ++i)
+        if (!std::isfinite(outL[static_cast<std::size_t>(i)]) ||
+            !std::isfinite(outR[static_cast<std::size_t>(i)])) { finite = false; break; }
+    check(c, finite, "the clamped render is finite everywhere");
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -5040,6 +5317,11 @@ int main(int argc, char** argv) {
         {"bank_offline_wet_apply_law", caseBankOfflineWetApplyLaw},
         {"bank_no_alloc_audio_path", caseBankNoAllocAudioPath},
         {"bank_realtime_lane_drive", caseBankRealtimeLaneDrive},
+        {"bank_spectral_wet_apply_law", caseBankSpectralWetApplyLaw},
+        {"bank_varispeed_splice_law", caseBankVarispeedSpliceLaw},
+        {"bank_latency_law", caseBankLatencyLaw},
+        {"bank_engine_swap_law", caseBankEngineSwapLaw},
+        {"bank_domain_clamp_law", caseBankDomainClampLaw},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

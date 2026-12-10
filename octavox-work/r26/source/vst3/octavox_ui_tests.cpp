@@ -1122,15 +1122,15 @@ static void caseGoldenRender(CaseResult& c) {
     // CHORD panel shifted down by 32 px, the footer identity line reads
     // "R49 - FIXED 784x776", the state line mentions the Wander -- the
     // frame hash changed consciously from the R48 pin 0x6adb86d6524404be.
-    // R52 re-pin (DELIBERATE identity-only change, documented -- the Bank
-    // Kernel round; the R46 pattern): the LAYOUT IS UNCHANGED (784x776 --
-    // the bank panels are R56's surface round) -- the header's round tag
-    // rolled R49 -> R52 via the build tag (the build::kPluginDisplayName
-    // string) and NOTHING else touched a pixel. The frame hash changed
-    // consciously from the R49 pin 0x6aafba2d0a27333a to the value below
-    // (measured locally under Xvfb AND reproduced bit-identically by the
-    // delivery CI's linux-vst3 leg -- the same render path).
-    const uint64_t kGolden = 0x6f7c4a581e7a4902ULL;  // the R52 pin (the R52 round tag in the header; identity-only re-roll, the R46 law)
+    // R53 re-pin (DELIBERATE identity-only change, documented -- the
+    // Spectral Banks round; the R46 pattern): the LAYOUT IS UNCHANGED
+    // (784x776 -- the bank panels are R56's surface round) -- the header's
+    // round tag rolled R52 -> R53 via the build tag (the
+    // build::kPluginDisplayName string) and NOTHING else touched a pixel.
+    // The frame hash changed consciously from the R52 pin
+    // 0x6f7c4a581e7a4902 to the value below (measured locally under Xvfb;
+    // the CI's linux-vst3 leg reproduces the same render path).
+    const uint64_t kGolden = 0xd62e81726f9db462ULL;  // the R53 pin (the R53 round tag in the header; identity-only re-roll, the R46 law)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

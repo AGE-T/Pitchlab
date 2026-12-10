@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -53,8 +54,29 @@ namespace {
 constexpr double kBankSegmentSeconds = 2.0;
 constexpr int64_t kKernelMargin = 32;   // the collector's frozen margins
 constexpr int64_t kLatencySafety = 64;
-constexpr int kJobSlots = 2;            // §11.5 (the collector's 3 is
-                                        // memory-weighted for one voice)
+// R53 (the windowed-splice geometry — the collector's §4.2 constants,
+// verbatim): the varispeed output window and its splice crossfade.
+constexpr double kVarispeedWindowSeconds = 0.2;     // O
+constexpr double kVarispeedCrossfadeSeconds = 0.015;  // X (the splice)
+// R53 (the swap machinery): the wet-gain ramp length — the retiring and the
+// adopting bank cross-fade over 0.25 s (linear in amplitude: the wet
+// signals are correlated — both are pitch-shifted renderings of the same
+// input — so a linear crossfade preserves the sum; an equal-power law
+// would add +3 dB at the crossing).
+constexpr double kWetGainRampSeconds = 0.25;
+// R53 (the splice-grid slot law): 3 job slots per instance. The wet-grid
+// engines (vardelay/pv, advance ≈ 2 s − seam) needed only 2 — the next
+// window's span is far beyond the predecessor's death. The varispeed
+// windowed-splice advances every wetLen − splice = 8,880 fr @48k: window
+// k+2's span (span_k + 17,760) is reached by the emission BEFORE window
+// k dies (span_k + wetLen + kDelayMargin = span_k + 20,224 — the choir's
+// voice-delay death margin exceeds the 2-slot recycle gap) — the readiness
+// would see a stale slot at every window cycle (a ~2.5k-frame dry band on
+// the realtime lane; the offline deadline on the bounce lane). With 3
+// slots window k+3's span (span_k + 26,640) is safely past the death —
+// the extra slot is spare capacity for the wet-grid engines (their grids,
+// windows and wet content are unchanged; the offline result bit-identical).
+constexpr int kJobSlots = 3;
 constexpr int kOfflineWaitMaxMs = 10000;  // the offline lane's bounded wait
 // R52 (the deterministic activation law): the wet grid opens at a FIXED
 // bank-clock gate after the ACTIVATION REQUEST's block -- NOT at the
@@ -237,16 +259,18 @@ private:
 int poolThreadCount() { return BankPool::poolSize(); }
 
 // ---------------------------------------------------------------------------
-// VardelayBankHost — the R52 bank: up to 16 per-voice native.vardelay
-// instances on the wet-grid job model.
+// BankHost — the R52/R53 bank kernel: up to 16 per-voice engine instances
+// on the two job geometries (wet-grid for the duration-preserving engines,
+// windowed-splice for the rate-following ones — the per-engine geometry
+// table in prepare()).
 // ---------------------------------------------------------------------------
-class VardelayBankHost final : public IVoiceBank, private BankPool::Client {
+class BankHost final : public IVoiceBank, private BankPool::Client {
 public:
-    VardelayBankHost();
-    ~VardelayBankHost() override;
+    BankHost();
+    ~BankHost() override;
 
-    VardelayBankHost(const VardelayBankHost&) = delete;
-    VardelayBankHost& operator=(const VardelayBankHost&) = delete;
+    BankHost(const BankHost&) = delete;
+    BankHost& operator=(const BankHost&) = delete;
 
     bool prepare(double sampleRate, int maxBlock, const BankConfig& cfg) override;
     void requestActivate(double sampleRate, int maxBlock,
@@ -266,6 +290,25 @@ public:
     }
     const BankTelemetry& telemetry() const override { return telemetrySnapshot_; }
     bool warm() const override { return warm_; }
+    void setWetGainTarget(double g) override {
+        // Audio thread, block boundary. Sanitised: a non-finite or negative
+        // ask parks at 0 (silent); >1 clamps to 1 (the ramp is a fade, never
+        // a boost — the mix law's headroom stays the user's).
+        if (!std::isfinite(g) || g < 0.0) g = 0.0;
+        if (g > 1.0) g = 1.0;
+        wetGainTarget_.store(g, std::memory_order_relaxed);
+    }
+    void setWetGainImmediate(double g) override {
+        if (!std::isfinite(g) || g < 0.0) g = 0.0;
+        if (g > 1.0) g = 1.0;
+        wetGainCur_ = g;  // pre-handoff (the constructing thread); the
+                          // atomic handoff publishes it to the audio thread
+        wetGainTarget_.store(g, std::memory_order_relaxed);
+    }
+    bool wetGainSilent() const override {
+        return wetGainTarget_.load(std::memory_order_relaxed) <= 0.0 &&
+               wetGainCur_ <= 0.0;
+    }
 
 private:
     struct Job {
@@ -304,14 +347,33 @@ private:
     int maxBlock_ = 0;
     int instances_ = 0;
     int activeVoices_ = 0;
+    std::string cfgEngineId_;    // the prepared engine id (buildJob's bag)
     double excursionCfg_ = 0.10;
-    int64_t wetLen_ = 0;
+    int fftCfg_ = 2048;          // the pv N (buildJob's bag)
+    int hopCfg_ = 512;           // the pv H (buildJob's bag)
+    int64_t wetLen_ = 0;        // the job's WET (output) span — the grid unit
+    int64_t jobInputLen_ = 0;   // the job's INPUT span (== wetLen_ on the
+                                // wet-grid; the envelope-scoped read reach on
+                                // the windowed-splice — the collector's split)
     int64_t advance_ = 0;
     int64_t seamX_ = 0;
+    int64_t pacingLead_ = 0;    // the curve-materialisation lead (vardelay W;
+                                // 0 for pv; splice engines self-pace)
+    bool spliceMode_ = false;   // windowed-splice (rate-following) geometry
+    bool envAlternate_ = true;  // the prefill policy (the collector's
+                                // prefillCurve: vardelay/varispeed alternate
+                                // the extrema; pv engines fill envMax)
+    double envMin_ = 1.0;       // the runtime curve domain floor (clamped to
+    double envMax_ = 1.0;       //   the engine's declared ratio domain)
     int64_t latency_ = 0;
     int64_t emissionL_ = 0;
     bool prepared_ = false;
     bool warm_ = false;
+
+    // ---- the wet-gain ramp (the R53 swap machinery; audio thread) ----
+    std::atomic<double> wetGainTarget_{1.0};  // block-boundary target
+    double wetGainCur_ = 1.0;                 // the ramping gain
+    double wetGainStep_ = 0.0;                // per-frame step (prepare)
 
     // ---- shared streams ----
     MaskRing inRing_;                     // mono input (bank-relative)
@@ -380,10 +442,22 @@ private:
                                         // readWet mirror keeps it)
         const Job& j = in.jobs[static_cast<std::size_t>(
             static_cast<int>(k % kJobSlots))];
-        if (j.dead.load(std::memory_order_acquire)) return true;  // retired:
-            // the death condition (e0 >= span + wetLen) makes this position
-            // dry deterministically -- never a race
-        if (j.index.load(std::memory_order_acquire) != k) return false;  // the
+        const int64_t jIdx = j.index.load(std::memory_order_acquire);
+        if (j.dead.load(std::memory_order_acquire)) {
+            // R53 (the dead-law refinement): a dead slot is dry-by-law ONLY
+            // when it has ADVANCED PAST the wanted window (idx > k — the
+            // window was built, emitted and retired; its positions are
+            // permanently dry). A dead slot BEHIND the wanted window (the
+            // R52 case could not produce it: the wet-grid recycle margin is
+            // ~2 s) means the recycle has not built the window yet — the
+            // splice grid's recycle trails the death by only one grid cycle
+            // (~6.5k frames @48k), so an unpaced drive can reach the read
+            // first: NOT ready — the offline lane waits for the recycle,
+            // the realtime lane counts the dry honestly.
+            if (jIdx > k) return true;
+            return false;
+        }
+        if (jIdx != k) return false;  // the
             // wanted job is dispatched (lookAhead covers e0) but not yet
             // recycled -- WAIT (the worker will publish it)
         if (j.wetPub.load(std::memory_order_acquire) <= c) return false;  // the
@@ -392,11 +466,14 @@ private:
             // inside the seam blend: the predecessor must be produced too
             const Job& prev = in.jobs[static_cast<std::size_t>(
                 static_cast<int>((k - 1) % kJobSlots))];
-            if (prev.dead.load(std::memory_order_acquire)) return true;  // the
-                // delayed-death law guarantees a dead predecessor is past
-                // every possible read; readWet() serves that position dry
-                // -- the mirror must never wait on the dead
-            if (prev.index.load(std::memory_order_acquire) != k - 1) return false;
+            const int64_t pIdx = prev.index.load(std::memory_order_acquire);
+            if (prev.dead.load(std::memory_order_acquire)) {
+                // the same dead-law refinement: the dead predecessor is
+                // past-the-read only when it advanced past k-1.
+                if (pIdx > k - 1) return true;
+                return false;
+            }
+            if (pIdx != k - 1) return false;
             if (prev.wetPub.load(std::memory_order_acquire) <= c) return false;
         }
         return true;
@@ -414,9 +491,11 @@ private:
     [[nodiscard]] bool readWet(const Instance& in, int64_t c, double& out,
                                bool& seam) const;
     void fillEnvelope(std::vector<double>& curve) const;
+    void fillEnvelopeRange(std::vector<double>& curve, int64_t from,
+                           int64_t to) const;
 };
 
-VardelayBankHost::VardelayBankHost() {
+BankHost::BankHost() {
     // Attached from construction (the async-activation law: a pool worker
     // must be able to run the prepare; the pool threads live only while
     // clients are attached — idle and silent while unprepared).
@@ -424,10 +503,10 @@ VardelayBankHost::VardelayBankHost() {
     attached_.store(true, std::memory_order_release);
 }
 
-VardelayBankHost::~VardelayBankHost() { quiesce(); }
+BankHost::~BankHost() { quiesce(); }
 
-void VardelayBankHost::requestActivate(double sampleRate, int maxBlock,
-                                       const BankConfig& cfg) {
+void BankHost::requestActivate(double sampleRate, int maxBlock,
+                               const BankConfig& cfg) {
     if (preparedFlag_.load(std::memory_order_acquire)) return;
     if (activatePending_.load(std::memory_order_acquire)) return;
     pendingCfg_ = cfg;  // audio thread: the only writer while unprepared
@@ -441,19 +520,99 @@ void VardelayBankHost::requestActivate(double sampleRate, int maxBlock,
     BankPool::instance().wake();
 }
 
-bool VardelayBankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
+bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
+    // R53 (the curve-history law): on a RECYCLE the new window's span sits
+    // ~kJobSlots*advance ahead of the old one. For the wet-grid engines the
+    // shift exceeds the curve length — the new curve is entirely future,
+    // the envelope fill + the forward materialisation cover it (the R52
+    // law, verbatim). For the varispeed windowed-splice the shift (26,640)
+    // is SHORTER than the curve (153,696): the new window's early curve
+    // range is ALREADY-STREAMED history — the materialisation cursor is
+    // past it and never writes it again — so the recycle COPIES the dying
+    // job's curve down by the shift (the runtime glide history the engine
+    // must read), and the envelope prefill covers only the future tail.
+    // [The copy races nothing: the audio thread's materialisation skips
+    // DEAD slots (see step 2), and the re-stamp (dead=false, then index's
+    // release) publishes the copy before any new write.]
+    const int64_t oldSpan = j.spanStart;
+    const int64_t curveLen = static_cast<int64_t>(j.curve.size());
+    const int64_t shift = (oldSpan >= 0 && spanStart > oldSpan) ? spanStart - oldSpan : 0;
+    const bool recycleShift = shift > 0 && shift < curveLen;
     pitchlab::EngineConfiguration ecfg;
-    ecfg.parameters.emplace_back("excursion_seconds", excursionCfg_);
-    ecfg.parameters.emplace_back("crossfade_frames", static_cast<int64_t>(seamX_));
-    ecfg.parameters.emplace_back("read_kernel", std::string("small-sinc"));
+    // The per-engine parameter bag (the collector adapter's buildEngineConfig
+    // law — every key the engine declares, preset-baked by the wrapper):
+    //   vardelay  {excursion_seconds E, crossfade_frames W, read_kernel}
+    //   pv.*      {window "hann", fft_size N, hop H (+ locking_mode for the
+    //             phaselocked engine)}
+    //   varispeed {resample_quality, allow_aliasing}
+    const std::string_view id(cfgEngineId_);
+    if (id == "native.pv.classic" || id == "native.pv.phaselocked") {
+        ecfg.parameters.emplace_back("window", std::string("hann"));
+        ecfg.parameters.emplace_back("fft_size",
+                                     static_cast<int64_t>(fftCfg_));
+        ecfg.parameters.emplace_back("hop", static_cast<int64_t>(hopCfg_));
+        if (id == "native.pv.phaselocked")
+            ecfg.parameters.emplace_back("locking_mode", std::string("identity"));
+    } else if (id == "native.varispeed") {
+        ecfg.parameters.emplace_back("resample_quality", std::string("reference"));
+        ecfg.parameters.emplace_back("allow_aliasing", false);
+    } else {  // native.vardelay (the R52 law verbatim)
+        ecfg.parameters.emplace_back("excursion_seconds", excursionCfg_);
+        ecfg.parameters.emplace_back("crossfade_frames", static_cast<int64_t>(seamX_));
+        ecfg.parameters.emplace_back("read_kernel", std::string("small-sinc"));
+    }
     ecfg.seed = kEngineSeed;
     pitchlab::ProcessContext ctx;
     ctx.sampleRate = fs_;
     ctx.channels = 1;
-    ctx.maxBlockFrames = maxBlock_;
-    ctx.totalInputFrames = wetLen_;
+    // R53 (the declared-block law): the pv engines size their OLA
+    // accumulators from the declared block bound (accSpan = maxBlock +
+    // 2N + H + 512); their finish-mode worst span is the process-mode
+    // output lag + 3N ~ 7.9k frames at the defaults — the collector's
+    // 4096-frame blocks carried the margin, a 512-frame caller overflows
+    // at the finish ("internal accumulator overflow", the measured
+    // phaselocked failure). The declared bound is raised to the engines'
+    // own finish need (2N + H + 512) — THE PV FAMILY ONLY (the
+    // vardelay/varispeed window sizing follows the caller's block; a
+    // blanket raise quintupled the vardelay's measured RTF 0.007 ->
+    // 0.036 with zero benefit). The ACTUAL feed chunks stay <= the
+    // caller's block (the contract: chunks <= the declared max).
+    const bool pvFamily = (cfgEngineId_ == "native.pv.classic" ||
+                           cfgEngineId_ == "native.pv.phaselocked");
+    if (pvFamily) {
+        ctx.maxBlockFrames = std::max(maxBlock_, 2 * fftCfg_ + hopCfg_ + 512);
+    } else if (cfgEngineId_ == "native.varispeed") {
+        // The varispeed's own window class: its raw/filtered sliding
+        // windows size from the declared block (maxBlock + 8K + 64); at a
+        // 512-frame declaration the compaction churn multiplies the
+        // per-call overhead ~5x and the single-thread pool falls behind
+        // the emission (the measured 13.2% dry at the gate); the
+        // collector's own block class (4096) is the audited shape.
+        ctx.maxBlockFrames = std::max(maxBlock_, 4096);
+    } else {
+        ctx.maxBlockFrames = maxBlock_;  // vardelay: the R52 law verbatim
+    }
+    ctx.totalInputFrames = jobInputLen_;  // R53: the job's INPUT span
     ctx.curve = &j.curveView;
     ctx.realtime = true;  // the pool law: the engine itself never waits
+    // R53 (the fill-order law — THE ELEVENTH FIX): the curve composition
+    // runs BEFORE configure/prepare so the engine's prepare-time
+    // whole-curve scan sees the ENVELOPE bound (the documented law — the
+    // R52 code filled AFTER the prepare, so the FIRST build's scan saw the
+    // 1.0-assigned buffer and sized its accumulators for rho = 1: the
+    // phaselocked's OLA accumulator overflowed at the first finish under a
+    // 1.0125 glide; the vardelay survived on its wide margins. The
+    // recycled build keeps [the copied runtime history | the envelope
+    // tail] — the scan's bound stays correct for both).
+    if (recycleShift) {
+        std::copy(j.curve.begin() + static_cast<std::ptrdiff_t>(shift),
+                  j.curve.end(), j.curve.begin());
+        // the future tail [curveLen - shift, curveLen): the envelope fill
+        // (the materialisation overwrites it as the stream advances).
+        fillEnvelopeRange(j.curve, curveLen - shift, curveLen);
+    } else {
+        fillEnvelope(j.curve);
+    }
     try {
         j.engine->configure(ecfg);
         j.engine->prepare(ctx);
@@ -463,7 +622,6 @@ bool VardelayBankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
         bumpProgress();
         return false;
     }
-    fillEnvelope(j.curve);
     j.spanStart = spanStart;
     j.consumed = 0;
     j.wetWritten = 0;
@@ -478,19 +636,75 @@ bool VardelayBankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
     return true;
 }
 
-void VardelayBankHost::fillEnvelope(std::vector<double>& curve) const {
-    // The prepare-time whole-curve scan must see a correct sMax bound for any
-    // runtime curve (the collector's envelope law). The alternating fill
-    // derives the full-domain sMax; the runtime curve (always inside the
-    // wrapper's reachable set) overwrites it before the engine reads it.
-    const std::size_t n = curve.size();
-    for (std::size_t i = 0; i < n; i += 2) {
-        curve[i] = kEnvMaxRatio;
-        if (i + 1 < n) curve[i + 1] = kEnvMinRatio;
+void BankHost::fillEnvelopeRange(std::vector<double>& curve, int64_t from,
+                                  int64_t to) const {
+    // R53: the range form of the envelope prefill (the recycle's future
+    // tail): the NEUTRAL tail (1.0) for the pv family (the shaped-prefill
+    // law, see fillEnvelope), the alternating extrema for the
+    // vardelay/varispeed (their engines' finish paths are bounded by their
+    // own output-latency caps — the probe/test-proven class).
+    if (from < 0) from = 0;
+    if (to > static_cast<int64_t>(curve.size())) to = static_cast<int64_t>(curve.size());
+    if (to <= from) return;
+    if (envAlternate_) {
+        for (int64_t i = from; i < to; i += 2) {
+            curve[static_cast<std::size_t>(i)] = envMax_;
+            if (i + 1 < to) curve[static_cast<std::size_t>(i + 1)] = envMin_;
+        }
+    } else {
+        std::fill(curve.begin() + static_cast<std::ptrdiff_t>(from),
+                  curve.begin() + static_cast<std::ptrdiff_t>(to), 1.0);
     }
 }
 
-bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
+void BankHost::fillEnvelope(std::vector<double>& curve) const {
+    // The prepare-time whole-curve scan must see a correct bound for any
+    // runtime curve (the collector's envelope law), CLAMPED into the
+    // engine's declared ratio domain (R53 — the pv family declares ±24 st;
+    // the R52 full-domain fill would throw ConfigError at the engines'
+    // prepare-time validation). The policy (R53, the collector's
+    // prefillCurve law translated):
+    //   * vardelay/varispeed: ALTERNATE the extrema (their engines scan
+    //     ρ_min and ρ_max cumulatively; their finish paths are bounded by
+    //     their own output-latency caps — the probe/test-proven class).
+    //   * the pv family: THE SHAPED PREFILL — [envMax for the first N
+    //     frames (the FFT size: the scan sees the domain worst, sizing the
+    //     AA pre-filter and the accumulator's ρ_max lead) | 1.0 for the
+    //     rest (the NEUTRAL horizon)]. The pv engines' finish() advances
+    //     their analysis to the SCAN's pEnd horizon (Σρ over the curve);
+    //     a domain-wide uniform fill balloons the horizon ~4x past the
+    //     runtime's actual extent and the accumulator — sized for the
+    //     LOCAL lead, not the total — overflows at the finish (the
+    //     measured failure: "internal accumulator overflow" at the first
+    //     2 s window's finish). The collector dodged this with
+    //     live-scoped envelopes (its runtime ≈ its prefill); the shaped
+    //     prefill is the choir's honest equivalent — the sizing at the
+    //     worst, the horizon at the truth.
+    const std::size_t n = curve.size();
+    if (envAlternate_) {
+        for (std::size_t i = 0; i < n; i += 2) {
+            curve[i] = envMax_;
+            if (i + 1 < n) curve[i + 1] = envMin_;
+        }
+    } else if (cfgEngineId_ == "native.pv.phaselocked") {
+        // The phaselocked engine's prepare scan is VALIDATION-ONLY (no
+        // rho_max accumulation — its duration-preserving-by-construction
+        // synthesis needs no AA sizing), and its OLA accumulators are
+        // grid-fixed (no rho scaling): the ALL-NEUTRAL prefill is the
+        // honest bound (a domain-head would advance its analysis phases
+        // through the extreme region for no sizing benefit — the measured
+        // overflow class this law closes).
+        std::fill(curve.begin(), curve.end(), 1.0);
+    } else {
+        const std::size_t head = std::min<std::size_t>(
+            n, static_cast<std::size_t>(fftCfg_));
+        std::fill(curve.begin(), curve.begin() + static_cast<std::ptrdiff_t>(head),
+                  envMax_);
+        std::fill(curve.begin() + static_cast<std::ptrdiff_t>(head), curve.end(), 1.0);
+    }
+}
+
+bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     // Main thread OR a pool worker (the async-activation law). Everything
     // allocated here is bank-private; the audio thread only reads published
     // atomics (the cross-thread discipline at the file top).
@@ -499,36 +713,107 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
     warm_ = false;
     if (!(sampleRate > 0.0) || maxBlock <= 0) return false;
     if (cfg.instances < 1 || cfg.instances > kMaxBankVoices) return false;
-    if (exteng::registry().findById(cfg.engineId ? cfg.engineId : "native.vardelay") ==
-        nullptr)
-        return false;
+    const pitchlab::EngineDescriptor* desc =
+        exteng::registry().findById(cfg.engineId ? cfg.engineId : "native.vardelay");
+    if (desc == nullptr) return false;
 
     fs_ = sampleRate;
     maxBlock_ = maxBlock;
     instances_ = cfg.instances;
     activeVoices_ = cfg.instances;
+    cfgEngineId_.assign(cfg.engineId ? cfg.engineId : "native.vardelay");
+    fftCfg_ = cfg.fftSize > 0 ? cfg.fftSize : 2048;
+    hopCfg_ = cfg.hopSize > 0 ? cfg.hopSize : 512;
     excursionCfg_ = (std::isfinite(cfg.excursionSeconds) && cfg.excursionSeconds > 0.0)
                         ? cfg.excursionSeconds
                         : 0.10;
-    wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
     activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
     if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
         activationGate_ = static_cast<int64_t>(maxBlock_) * 4;
-    double w = cfg.crossfadeFrames;
-    if (!std::isfinite(w) || w < 0.0) w = 2048.0;
-    seamX_ = std::min<int64_t>(static_cast<int64_t>(w), wetLen_ / 4);
+
+    // ---- THE PER-ENGINE GEOMETRY TABLE (the collector's chainGeometry
+    // law, mirrored; Λ itself comes from exteng::bankLatencyFrames — ONE
+    // law, the wrapper and the kernel share it). -------------------------
+    const std::string_view id(desc->info.id);
+    spliceMode_ = desc->capabilities.duration ==
+                  pitchlab::DurationBehaviour::RateFollowing;
+    envAlternate_ = true;  // the default prefill policy (the collector's
+                           // prefillCurve: vardelay/varispeed alternate)
+    // The runtime-curve domain: the engine's declared ratio range, further
+    // capped by the varispeed envelope preset (the R53 scoping decision).
+    envMin_ = desc->capabilities.minRatio > 0.0 ? desc->capabilities.minRatio
+                                                 : kEnvMinRatio;
+    envMax_ = desc->capabilities.maxRatio > 0.0 ? desc->capabilities.maxRatio
+                                                 : kEnvMaxRatio;
+    double envelopeSt = 48.0;
+    if (std::isfinite(cfg.envelopeSemitones) && cfg.envelopeSemitones > 0.0)
+        envelopeSt = cfg.envelopeSemitones;
+    if (id == "native.vardelay") {
+        double w = cfg.crossfadeFrames;
+        if (!std::isfinite(w) || w < 0.0) w = 2048.0;
+        wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+        seamX_ = std::min<int64_t>(static_cast<int64_t>(w), wetLen_ / 4);
+        jobInputLen_ = wetLen_;
+        pacingLead_ = seamX_;  // the fade-before lookahead (W)
+    } else if (id == "native.pv.classic" || id == "native.pv.phaselocked") {
+        // The pv wet-grid: the seam is the FFT size N (the collector's law —
+        // the engines have no crossfade of their own; the seam blend is the
+        // job-splice equal-power crossfade), Λ = N + H + 96. The prefill is
+        // the UNIFORM max (pv.classic's whole-curve ρ_max scan — the
+        // collector's prefillCurve policy for the pv family).
+        const int64_t n = cfg.fftSize > 0 ? cfg.fftSize : 2048;
+        wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+        seamX_ = std::min<int64_t>(n, wetLen_ / 4);
+        jobInputLen_ = wetLen_;
+        pacingLead_ = 0;  // the collector: pv paces at the consumption edge
+        envAlternate_ = false;
+    } else if (spliceMode_) {
+        // The windowed-splice geometry (varispeed — the collector's §4.2):
+        // short output windows O, 15 ms splices, the rate-following read
+        // INSIDE each window; the job's input span covers the window's
+        // envelope-scoped read reach. The engine self-paces (no adapter
+        // pacing — the input-arrival bound is the pacing).
+        const int64_t windowO = std::max<int64_t>(
+            64, std::llround(kVarispeedWindowSeconds * fs_));
+        seamX_ = std::max<int64_t>(8,
+                     std::llround(kVarispeedCrossfadeSeconds * fs_));
+        wetLen_ = windowO;
+        envMax_ = std::min(envMax_, std::exp2(envelopeSt / 12.0));
+        jobInputLen_ = static_cast<int64_t>(
+                           std::ceil(static_cast<double>(windowO) * envMax_)) +
+                       kKernelMargin + kLatencySafety;
+        pacingLead_ = 0;
+    } else {
+        return false;  // an engine with no geometry table entry yet (R54+)
+    }
     advance_ = wetLen_ - seamX_;
-    latency_ = seamX_ + kKernelMargin + kLatencySafety;
+    if (advance_ <= 0) return false;
+    // Λ — the single law (exteng::bankLatencyFrames; the geometry inputs
+    // pass straight through from the config).
+    exteng::BankGeometryIn gin;
+    gin.crossfadeFrames = cfg.crossfadeFrames;
+    gin.fftSize = cfg.fftSize;
+    gin.hopSize = cfg.hopSize;
+    gin.envelopeSemitones = cfg.envelopeSemitones;
+    const int64_t lat = exteng::bankLatencyFrames(cfg.engineId, gin, fs_);
+    if (lat <= 0) return false;
+    latency_ = lat;
     emissionL_ = latency_;  // the wrapper corrects via setEmissionLatency
+    wetGainCur_ = 1.0;
+    wetGainTarget_.store(1.0, std::memory_order_relaxed);
+    wetGainStep_ = 1.0 / std::max(1.0, kWetGainRampSeconds * fs_);
 
     // The shared input ring: the retention span covers the stagger spread +
-    // one segment + the emission lag + the delay margin + block slack.
+    // the job INPUT span + the emission lag + the delay margin + block
+    // slack (R53: jobInputLen_, not wetLen_ — the splice jobs read further
+    // ahead than their wet windows).
     const int64_t inCap =
-        2 * wetLen_ + emissionL_ + kDelayMargin + 2 * maxBlock_ + 4096;
+        2 * jobInputLen_ + emissionL_ + kDelayMargin + 2 * maxBlock_ + 4096;
     inRing_.allocate(inCap);
 
     // The wet ring: production runs ahead of the (delayed) emission reads by
-    // at most emissionL + delay margin + block + pacing lead.
+    // at most emissionL + delay margin + block + pacing lead (the
+    // collector's Λ-sized lane law, kept verbatim).
     const int64_t wetCap = emissionL_ + kDelayMargin + maxBlock_ + seamX_ + 4096;
 
     inst_.reset(new Instance[static_cast<std::size_t>(instances_)]());
@@ -539,9 +824,12 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
         in.base = activationGate_ + (v * advance_) / instances_;
         for (int s = 0; s < kJobSlots; ++s) {
             Job& j = in.jobs[static_cast<std::size_t>(s)];
-            j.curve.assign(static_cast<std::size_t>(wetLen_), 1.0);
+            // R53: the curve spans the job's INPUT span (the wet-grid's
+            // input span == its wet span; the splice job's is the
+            // envelope-scoped read reach — the collector's split).
+            j.curve.assign(static_cast<std::size_t>(jobInputLen_), 1.0);
             j.curveView.ratio = j.curve.data();
-            j.curveView.frames = wetLen_;
+            j.curveView.frames = jobInputLen_;
             j.curveView.sampleRate = fs_;
             j.wet.allocate(wetCap);
             j.engine = exteng::makeEngine(cfg.engineId);
@@ -583,10 +871,18 @@ bool VardelayBankHost::prepare(double sampleRate, int maxBlock, const BankConfig
     return true;
 }
 
-void VardelayBankHost::applyVoice(int v, const VoiceSurface& s) {
+void BankHost::applyVoice(int v, const VoiceSurface& s) {
     if (!prepared_ || v < 0 || v >= instances_) return;
     Instance& in = inst_[static_cast<std::size_t>(v)];
     in.surface = s;
+    // R53 (the domain-clamp law): a ratio the engine cannot render (the
+    // choir's reachable ±72.55 st vs the engines' declared domains, or a
+    // preset-tightened varispeed envelope) sings at the domain EDGE —
+    // counted, never a fault (the collector's slack law; the glide machine
+    // keeps its own unclamped state so the voice re-enters the domain the
+    // moment the recipe brings it back).
+    const bool clamped = s.ratio < envMin_ || s.ratio > envMax_;
+    if (clamped) telemetrySnapshot_.clampEvents++;
     if (!in.hasGlide) {
         in.glideCur = s.ratio;  // a fresh voice starts AT its target
         in.hasGlide = true;
@@ -595,7 +891,7 @@ void VardelayBankHost::applyVoice(int v, const VoiceSurface& s) {
     }
 }
 
-void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n) {
+void BankHost::process(const float* in0, float* outL, float* outR, int n) {
     // The deterministic activation law, audio-thread side: the bank clock
     // starts at THIS call (the first process() after the request -- the
     // request's own block). Pre-activation blocks advance the clock (the
@@ -625,9 +921,14 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             while (!preparedFlag_.load(std::memory_order_acquire)) {
                 if (std::chrono::steady_clock::now() >= deadline0) break;
                 telemetrySnapshot_.offlineWaits++;
-                const uint32_t gen = progress_.load(std::memory_order_acquire);
-                if (preparedFlag_.load(std::memory_order_acquire)) break;
-                progress_.wait(gen, std::memory_order_acquire);
+                // R53 fix (the timed-wait law): std::atomic::wait has NO
+                // timeout — the deadline was checked only BETWEEN waits, so
+                // a pool that went idle (no further progress bumps) parked
+                // the offline lane FOREVER (the varispeed grid's long idle
+                // windows between job cycles exposed it). The offline lane
+                // MAY block (the two-lane law) — a bounded 1 ms poll is the
+                // honest primitive; the realtime lane never waits at all.
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
     }
@@ -683,21 +984,34 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             Job& j = in.jobs[static_cast<std::size_t>(s)];
             const int64_t idx = j.index.load(std::memory_order_acquire);
             if (idx < 0) continue;
+            // R53: a DEAD slot's curve is frozen — never materialised (the
+            // recycle's curve-history copy reads it undisturbed; the
+            // re-stamp publishes the copy before any new write).
+            if (j.dead.load(std::memory_order_acquire)) continue;
             const int64_t span = j.spanStart;  // stable while live (the
                                                // death/re-stamp ordering)
             const int64_t from = std::max(m, span);
-            const int64_t to = std::min(upto, span + wetLen_);
+            // R53: the curve covers the job's INPUT span (jobInputLen_ —
+            // the splice jobs' curves reach beyond their wet windows).
+            const int64_t to = std::min(upto, span + jobInputLen_);
             if (to <= from) continue;
             double* curve = j.curve.data();
             const int64_t base = span;
+            // R53 (the domain-clamp law, write side): the WRITTEN value is
+            // clamped into the engine's domain (a voice beyond the edge
+            // sings at the edge); the glide state itself stays raw so the
+            // voice re-enters the domain the moment the recipe returns it.
+            const double lo = envMin_, hi = envMax_;
             if (gliding) {
                 for (int64_t q = from; q < to; ++q) {
-                    curve[static_cast<std::size_t>(q - base)] = cur;
+                    const double c = cur < lo ? lo : (cur > hi ? hi : cur);
+                    curve[static_cast<std::size_t>(q - base)] = c;
                     cur = target + (cur - target) * kGlideMult;
                 }
             } else {
+                const double c = cur < lo ? lo : (cur > hi ? hi : cur);
                 std::fill(curve + static_cast<std::size_t>(from - base),
-                          curve + static_cast<std::size_t>(to - base), cur);
+                          curve + static_cast<std::size_t>(to - base), c);
             }
         }
         in.glideCur = cur;
@@ -802,15 +1116,32 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
         while (!allReady()) {
             if (std::chrono::steady_clock::now() >= deadline) break;
             telemetrySnapshot_.offlineWaits++;
-            const uint32_t gen = progress_.load(std::memory_order_acquire);
-            if (allReady()) break;  // re-check before the wait (no lost wake)
-            progress_.wait(gen, std::memory_order_acquire);
+            // R53 fix (the timed-wait law — see the activation wait above):
+            // the bounded poll replaces the timeoutless atomic wait; the
+            // deadline is now ALWAYS enforced.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 
-    // ---- 6) the mix (FIX ORDER: instance ascending, sample ascending) -----
+    // ---- 6) the mix (FIX ORDER: instance ascending, sample ascending) ----
+    // R53: the wet-gain ramp advances per frame (linear toward the atomic
+    // target at kWetGainRampSeconds); at the untouched default the gain is
+    // EXACTLY 1.0 for every frame — the multiply is bit-neutral and the
+    // R52 lockstep record holds verbatim.
+    {
+        const double target = wetGainTarget_.load(std::memory_order_relaxed);
+        if (wetGainCur_ != target) {
+            const double step = wetGainStep_ * static_cast<double>(n);
+            wetGainCur_ = wetGainCur_ < target
+                              ? std::min(target, wetGainCur_ + step)
+                              : std::max(target, wetGainCur_ - step);
+        }
+    }
+    const double gBank = wetGainCur_;
     if (failed) {
         // Dry-only at each voice's position (the retire law's end state).
+        // The bank gain gBank multiplies the whole contribution (wet and
+        // fallback alike — x*1.0 is bit-exact, the untouched default).
         for (int v = 0; v < activeVoices_; ++v) {
             const Instance& in = inst_[static_cast<std::size_t>(v)];
             if (!in.surface.active) continue;
@@ -819,8 +1150,8 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             for (int i = 0; i < n; ++i) {
                 const int64_t c = (e0 + i) - d;
                 if (c < activationGate_ || c >= p) continue;  // pre-gate: skip
-                outL[i] += static_cast<float>(inRing_.at(c) * gL);
-                outR[i] += static_cast<float>(inRing_.at(c) * gR);
+                outL[i] += static_cast<float>(inRing_.at(c) * gL * gBank);
+                outR[i] += static_cast<float>(inRing_.at(c) * gR * gBank);
                 telemetrySnapshot_.dryFallbackVoiceFrames++;
             }
         }
@@ -840,13 +1171,13 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
             double wet = 0.0;
             bool seam = false;
             if (readWet(in, c, wet, seam)) {
-                outL[i] += static_cast<float>(wet * gL);
-                outR[i] += static_cast<float>(wet * gR);
+                outL[i] += static_cast<float>(wet * gL * gBank);
+                outR[i] += static_cast<float>(wet * gR * gBank);
                 telemetrySnapshot_.wetVoiceFrames++;
                 if (seam) telemetrySnapshot_.seamVoiceFrames++;
             } else {
-                outL[i] += static_cast<float>(inRing_.at(c) * gL);
-                outR[i] += static_cast<float>(inRing_.at(c) * gR);
+                outL[i] += static_cast<float>(inRing_.at(c) * gL * gBank);
+                outR[i] += static_cast<float>(inRing_.at(c) * gR * gBank);
                 telemetrySnapshot_.dryFallbackVoiceFrames++;
             }
         }
@@ -859,7 +1190,7 @@ void VardelayBankHost::process(const float* in0, float* outL, float* outR, int n
     warm_ = streamPos_ >= (activationGate_ + latency_ + wetLen_ / 4);
 }
 
-bool VardelayBankHost::readWet(const Instance& in, int64_t c, double& out,
+bool BankHost::readWet(const Instance& in, int64_t c, double& out,
                                bool& seam) const {
     // The collector's readWet law (the seam blend included), per instance
     // grid, with the delayed read position c.
@@ -875,7 +1206,17 @@ bool VardelayBankHost::readWet(const Instance& in, int64_t c, double& out,
     const int64_t wetEnd = j.wetPub.load(std::memory_order_acquire);
     if (c >= wetEnd || c < j.spanStart) return false;  // not produced yet
     if (k == 0 || r >= seamX_) {
-        out = j.wet.at(c - j.spanStart);
+        // R53 (the absolute-read law — THE R53 ROOT FIX): the wet ring is
+        // ABSOLUTE-indexed (the writes at spanStart+wetWritten, the
+        // ring-space guard over absolute positions) — the R52 read here
+        // passed the OFFSET (c - spanStart), landing on different cells
+        // than the engine wrote unless spanStart happened to be a multiple
+        // of the ring capacity. The vardelay's aliased reads delivered
+        // deterministic WRONG-ALIGNMENT wet (its tests' laws — live, pair-
+        // identical, mix-0 — could not tell); the varispeed's windows
+        // (span 50,640, ring 262,144) read purely UNWRITTEN cells: zeros.
+        // The absolute index delivers the true wet for every engine.
+        out = j.wet.at(c);
         return true;
     }
     const Job& prev = in.jobs[static_cast<std::size_t>(
@@ -888,8 +1229,8 @@ bool VardelayBankHost::readWet(const Instance& in, int64_t c, double& out,
     if (c >= prevEnd || c < prev.spanStart) return false;
     const double u = kPi * 0.5 * static_cast<double>(r + 1) /
                      static_cast<double>(seamX_);
-    out = std::cos(u) * prev.wet.at(c - prev.spanStart) +
-          std::sin(u) * j.wet.at(c - j.spanStart);
+    out = std::cos(u) * prev.wet.at(c) +  // R53: the absolute-read law
+          std::sin(u) * j.wet.at(c);
     seam = true;
     return true;
 }
@@ -898,30 +1239,53 @@ bool VardelayBankHost::readWet(const Instance& in, int64_t c, double& out,
 // Workers
 // ---------------------------------------------------------------------------
 
-void VardelayBankHost::produceJob(Instance& in, Job& j) {
-    const int64_t spanLen = wetLen_;
+void BankHost::produceJob(Instance& in, Job& j) {
+    // R53: the INPUT span (the feed bound — the splice jobs read further
+    // than their wet windows) and the WET span (the output cap) are
+    // DISTINCT; on the wet-grid engines they are the same number.
+    const int64_t inSpan = jobInputLen_;
+    const int64_t wetSpan = wetLen_;
     const int64_t frontier = inFrontier_.load(std::memory_order_acquire);
     const int64_t mat = in.materialisedPub.load(std::memory_order_acquire);
     const int64_t eFloor = emissionFloor_.load(std::memory_order_acquire);
     const int64_t readFloor = eFloor - kDelayMargin;  // the delayed reads
 
     // Feed loop: offer the engine its unconsumed input in <= maxBlock chunks.
-    while (j.consumed < spanLen) {
+    // R53 (the wet-full feed-stop law): the splice job's GOAL is its wet
+    // window — once wetWritten == wetSpan the remaining input span is never
+    // needed (the engine consumed only ~O*rho of it). Feeding past a full
+    // window drove the varispeed's AA-FIR buffer to exhaustion (the read
+    // frozen, the raw still arriving, the filtered window unable to compact
+    // — "renderer capacity starvation", a hard engine fault): the collector
+    // never saw this because its LANE keeps draining (free>0) so the
+    // engine's read keeps advancing; THIS kernel's per-job wet ring only
+    // frees at the recycle, so the feed stops at the full window. The
+    // wet-grid engines are unaffected (their input and wet spans coincide —
+    // the consumed bound fires first, exactly as in R52).
+    while (j.consumed < inSpan && j.wetWritten < wetSpan) {
         const int64_t absPos = j.spanStart + j.consumed;
         const int64_t avail = frontier - absPos;
         if (avail <= 0) break;
-        int64_t chunk = std::min<int64_t>({maxBlock_, spanLen - j.consumed, avail});
+        int64_t chunk = std::min<int64_t>({maxBlock_, inSpan - j.consumed, avail});
         chunk = std::min(chunk, inRing_.contiguous(absPos, chunk));
         if (chunk <= 0) break;
         const double* src = inRing_.writeAt(absPos);  // read view (const use)
-        // Pacing (the collector's law): production must not outrun the
-        // materialised curve by more than the pacing lead (the fade-before
-        // lookahead W = seamX_).
-        int64_t outCap = (mat - seamX_) - (j.spanStart + j.wetWritten);
+        // Pacing (the collector's law, per geometry): WET-GRID production
+        // must not outrun the materialised curve by more than the pacing
+        // lead (vardelay: the fade-before lookahead W; pv: 0 — the
+        // consumption edge). SPLICE engines (varispeed) pace themselves
+        // against their own read trajectories — the input-arrival bound
+        // above IS the pacing (the collector: "no adapter pacing").
+        int64_t outCap = INT64_MAX;
+        if (!spliceMode_) {
+            outCap = (mat - pacingLead_) - (j.spanStart + j.wetWritten);
+        }
         // Ring-space guard (the WORLD commit law): never produce further
         // than the delayed emission floor + capacity.
         outCap = std::min(outCap, (readFloor + j.wet.capacity()) -
                                       (j.spanStart + j.wetWritten));
+        if (outCap < 0) outCap = 0;
+        outCap = std::min(outCap, wetSpan - j.wetWritten);
         if (outCap < 0) outCap = 0;
         double* dst = (outCap > 0) ? j.wet.writeAt(j.spanStart + j.wetWritten)
                                    : nullptr;
@@ -959,7 +1323,7 @@ void VardelayBankHost::produceJob(Instance& in, Job& j) {
         j.consumed += rep.inputFramesConsumed;
         j.consumedPub.store(j.spanStart + j.consumed, std::memory_order_release);
         const int64_t append =
-            std::min<int64_t>(rep.outputFramesProduced, spanLen - j.wetWritten);
+            std::min<int64_t>(rep.outputFramesProduced, wetSpan - j.wetWritten);
         if (append > 0) {
             j.wetWritten += append;
             j.wetPub.store(j.spanStart + j.wetWritten, std::memory_order_release);
@@ -971,12 +1335,12 @@ void VardelayBankHost::produceJob(Instance& in, Job& j) {
     // The finish (exactly once, after all real input): the engine's bounded
     // tail. The collector accepts the semantic-zero edge (the seam's
     // ~zero-weight end hides it — the measured law).
-    if (!j.finished && j.consumed >= spanLen) {
+    if (!j.finished && j.consumed >= inSpan) {
         j.finished = true;
-        if (j.wetWritten < spanLen) {
+        if (j.wetWritten < wetSpan) {
             int64_t free = (readFloor + j.wet.capacity()) -
                            (j.spanStart + j.wetWritten);
-            free = std::min(free, spanLen - j.wetWritten);
+            free = std::min(free, wetSpan - j.wetWritten);
             free = std::min(free, j.wet.contiguous(j.spanStart + j.wetWritten, free));
             if (free > 0) {
                 double* dst = j.wet.writeAt(j.spanStart + j.wetWritten);
@@ -987,7 +1351,7 @@ void VardelayBankHost::produceJob(Instance& in, Job& j) {
                         j.engine->finish(outView, static_cast<int>(free));
                     const int64_t append = std::min<int64_t>(
                         std::max<int64_t>(rep.outputFramesProduced, 0),
-                        spanLen - j.wetWritten);
+                        wetSpan - j.wetWritten);
                     if (append > 0) {
                         j.wetWritten += append;
                         j.wetPub.store(j.spanStart + j.wetWritten,
@@ -1002,14 +1366,14 @@ void VardelayBankHost::produceJob(Instance& in, Job& j) {
         }
         bumpProgress();
     }
-    if (j.wetWritten >= spanLen && !j.completedCounted) {
+    if (j.wetWritten >= wetSpan && !j.completedCounted) {
         j.completedCounted = true;
         jobsCompleted_.fetch_add(1, std::memory_order_relaxed);
         bumpProgress();
     }
 }
 
-bool VardelayBankHost::tryRunWork() {
+bool BankHost::tryRunWork() {
     if (detached_.load(std::memory_order_acquire)) return false;
     // The async activation FIRST (a whole-bank claim; the heavy allocation
     // happens HERE, on this worker — never on the audio thread).
@@ -1043,11 +1407,22 @@ bool VardelayBankHost::tryRunWork() {
             // Inactive voices keep their slots current too (the seamless
             // re-activation law — the materialisation keeps their spans
             // moving so a later applyVoice starts warm).
+            // R53 (the no-holes law): the recycle advances the slot by
+            // EXACTLY ONE grid cycle (idx + kJobSlots) — never straight to
+            // the desired's newest. The wet-grid engines never saw the
+            // difference (the 1 s dispatch lookahead < their ~2 s advance:
+            // the desired WAS one step); the varispeed windowed-splice
+            // (advance 8,880) would jump its slots 16+ windows ahead and
+            // LEAVE HOLES in the grid (windows never built, their readiness
+            //forever false, the offline lane on the deadline every block). The
+            // grid now advances at the death cadence — every window built,
+            // exactly once, in order.
             if (j.dead.load(std::memory_order_acquire) && want > idx) {
                 bool expected = false;
                 if (j.busy.compare_exchange_strong(expected, true,
                                                    std::memory_order_acq_rel)) {
-                    if (buildJob(j, jobSpanStart(v, want), want)) {
+                    const int64_t next = idx + kJobSlots;  // ONE cycle: no holes
+                    if (buildJob(j, jobSpanStart(v, next), next)) {
                         jobsRecycled_.fetch_add(1, std::memory_order_relaxed);
                     }
                     j.busy.store(false, std::memory_order_release);
@@ -1056,27 +1431,42 @@ bool VardelayBankHost::tryRunWork() {
                 continue;
             }
             // Production duty: an active voice's live job with pending work.
+            // (R53: the wet-full feed-stop law — a splice job whose wet
+            // window is complete has no pending input, whatever its input
+            // span says; see produceJob.)
             if (v >= activeVoices_ || j.failed) continue;
             const bool pendingInput =
-                j.consumed < wetLen_ &&
+                j.consumed < jobInputLen_ && j.wetWritten < wetLen_ &&
                 inFrontier_.load(std::memory_order_acquire) >
                     (j.spanStart + j.consumed);
             const bool pendingFinish =
-                !j.finished && j.consumed >= wetLen_ && j.wetWritten < wetLen_;
+                !j.finished && j.consumed >= jobInputLen_ && j.wetWritten < wetLen_;
             if (!pendingInput && !pendingFinish) continue;
             bool expected = false;
             if (j.busy.compare_exchange_strong(expected, true,
                                                std::memory_order_acq_rel)) {
+                // R53 (the honest-progress law): a claimed job whose produce
+                // advanced NOTHING (consumed, wet, finish) is NOT progress —
+                // the pacing/availability bound held it back, and reporting
+                // progress anyway spun the pool hot forever on a bank whose
+                // materialisation had not started yet (a kernel-level host
+                // driven before any applyVoice: mat = 0 pins the pv pacing
+                // bound at zero). The worker sleeps until the next wake.
+                const int64_t consumedBefore = j.consumed;
+                const int64_t wetBefore = j.wetWritten;
+                const bool finishedBefore = j.finished;
                 produceJob(in, j);
                 j.busy.store(false, std::memory_order_release);
-                progressed = true;
+                if (j.consumed != consumedBefore || j.wetWritten != wetBefore ||
+                    j.finished != finishedBefore)
+                    progressed = true;
             }
         }
     }
     return progressed;
 }
 
-void VardelayBankHost::quiesce() {
+void BankHost::quiesce() {
     if (!attached_.load(std::memory_order_acquire)) return;
     BankPool::instance().detach(this);
     attached_.store(false, std::memory_order_release);
@@ -1088,16 +1478,19 @@ void VardelayBankHost::quiesce() {
     }
 }
 
-void VardelayBankHost::detachFromPool() { quiesce(); }
+void BankHost::detachFromPool() { quiesce(); }
 
 std::unique_ptr<IVoiceBank> makeBank(const char* engineId) {
-    // R52: the wet-grid kernel is implemented for native.vardelay; every
-    // later engine lands with its geometry (R53: pv/varispeed + the
-    // windowed-splice mode). Unknown ids yield an inert slot.
+    // R53: the kernel hosts the four spectral-bank engines — the wet-grid
+    // (vardelay, pv.classic, pv.phaselocked) and the windowed-splice
+    // (varispeed) geometries (the per-engine table in prepare()). Unknown
+    // ids yield an inert slot.
     if (engineId == nullptr) return nullptr;
     const std::string_view id(engineId);
-    if (id != "native.vardelay") return nullptr;
-    auto host = std::make_unique<VardelayBankHost>();
+    if (id != "native.vardelay" && id != "native.pv.classic" &&
+        id != "native.pv.phaselocked" && id != "native.varispeed")
+        return nullptr;
+    auto host = std::make_unique<BankHost>();
     return host;  // IVoiceBank interface; prepare() validates the config
 }
 

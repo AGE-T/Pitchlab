@@ -60,16 +60,20 @@
 // (public.sdk/source/vst/vstsinglecomponenteffect.h is included FIRST by
 // octavox_params.h -- the setState/getState rename ordering)
 
+#include <atomic>
 #include <vector>
 #include <memory>
 
+#include "base/source/timer.h"  // R53: the 50 ms duty timer (the L-report
+                                 // + swap + free law, the collector's own)
 #include "voice_bank_host.h"  // R52: the bank kernel (src/, include path)
 
 namespace octavox {
 namespace vst3wrap {
 
 class OctavoxNativeProcessor : public Steinberg::Vst::SingleComponentEffect,
-                               public IPitchTelemetry {
+                               public IPitchTelemetry,
+                               private Steinberg::ITimerCallback {
 public:
     OctavoxNativeProcessor();
     ~OctavoxNativeProcessor() override;
@@ -142,6 +146,15 @@ public:
     const Config& engineConfig() const { return cfg_; }
     const Surface& liveSurface() const { return surface_; }
     bool engineReady() const { return engineReady_; }
+
+    /// R53: the MAIN-THREAD duty poll — the 50 ms timer's body (the L-report
+    /// flush + the swap construction + the retired hosts' free). PUBLIC by
+    /// design: the minimal view's Linux timer calls it as the fallback
+    /// carrier (where the SDK Timer needs a platform run loop), and the
+    /// wrapper tests drive it at deterministic block boundaries (the
+    /// simulated host's main thread). MAIN THREAD ONLY (the same contract
+    /// as the editor poll).
+    void banksMainDuty();
 
 private:
     // -- engine + live state (see the threading notes in VST3_WRAPPER.md) ---
@@ -283,9 +296,51 @@ private:
     void processChunk(const float* const* in, float* const* out, int pos, int end);
 
     // -- R52: the bank kernel layer (see PITCHLAB_R51 §11) ------------------
+    /// R53: the 50 ms duty tick (the ITimerCallback mix-in; the SDK Timer
+    /// runs it on a platform thread with a run loop — the editor's Linux
+    /// timer polls banksMainDuty() directly as the fallback carrier).
+    void onTimer(Steinberg::Timer* timer) override;
     /// The bank hosts (constructed at setActive — the async-activation law;
     /// nullptr slots are inert). Never touched at the default surface.
+    /// R53: the ADOPT side of the swap machinery — the audio thread owns
+    /// these pointers at block boundaries (one exchange per swap).
     std::unique_ptr<bank::IVoiceBank> bankHosts_[kBankCount];
+    /// R53 (the engine retire/fade/adopt law, §11.5): the pending swap-in
+    /// host — CONSTRUCTED + ACTIVATED by the main-thread duty (the 50 ms
+    /// timer / the editor poll fallback), handed off here (release), ADOPTED
+    /// by the audio thread when warm (acquire). Nullptr = no swap in flight.
+    std::atomic<bank::IVoiceBank*> bankPending_[kBankCount] = {};
+    /// R53: the retiring host (the swap's fade-out side) — parked by the
+    /// audio thread at the adopt, PROCESSED each block until wetGainSilent(),
+    /// then pushed to the free ring (the audio thread is the single
+    /// producer; the duty timer drains + frees).
+    bank::IVoiceBank* bankRetiring_[kBankCount] = {};
+    /// R53: the SPSC retire ring (audio-thread pushes, timer pops + frees;
+    /// the entry is freeable once the block counter passes its park block —
+    /// the audio thread's last touch is ordered before that increment).
+    static constexpr int kBankFreeRing = 16;
+    std::atomic<bank::IVoiceBank*> bankFreeRing_[kBankFreeRing] = {};
+    std::atomic<uint64_t> bankFreeRingBlock_[kBankFreeRing] = {};
+    std::atomic<uint32_t> bankFreeHead_{0};  // the producer index (audio)
+    std::atomic<uint32_t> bankFreeTail_{0};  // the consumer index (timer)
+    /// R53: the wrapper's track of each active host's engine index (the
+    /// swap detection compares it with the live selector value).
+    int bankActiveEngineIdx_[kBankCount] = {-1, -1, -1, -1};
+    /// R53: the pending host's engine index (the duty timer's swap record,
+    /// written at the hand-off; the adopt checks it against the selector).
+    std::atomic<int> bankPendingIdx_[kBankCount] = {};
+    /// R53: the audio thread's swap request (the timer constructs when set).
+    std::atomic<bool> bankSwapWanted_[kBankCount] = {};
+    /// R53: the process() block counter (the retire ring's grace clock) and
+    /// the L-change flag (the kLatencyChanged report's audio-thread side).
+    std::atomic<uint64_t> bankBlockCounter_{0};
+    std::atomic<bool> latencyNotifyPending_{false};
+    int64_t bankLastLatencyAudio_ = -1;  ///< the last L seen on the audio side
+    /// R53: the 50 ms main-thread duty timer (the latency report + the swap
+    /// construction + the retired-host freeing — the collector's own
+    /// mechanism, kLatencyPollMs, inherited verbatim; the editor's Linux
+    /// timer is the fallback carrier where the SDK timer needs a run loop).
+    Steinberg::Timer* bankDutyTimer_ = nullptr;
     bool banksAnyActive_ = false;   ///< cached: master && any bank enabled
     bool banksConfigDirty_ = true;  ///< audio thread: (re)activation due
     double bankMixCur_[kBankCount] = {};   ///< the slewed mix gate (10 ms)
@@ -297,6 +352,12 @@ private:
     bool banksWereReady_[kBankCount] = {};  ///< the activation transitions
     /// The enabled engine id for bank b (false: disabled/unknown -> inert).
     bool bankEngineIdOf(int b, const char** id) const;
+    /// R53: the raw selector index for bank b (no master/enable gate — the
+    /// construct/swap paths read the choice itself, clamped append-only).
+    int bankEngineIdxBySelector(int b) const;
+    /// R53: the per-engine preset-baked BankConfig (the wrapper's table —
+    /// the same constants the R52 law baked for vardelay).
+    bank::BankConfig bankConfigFor(const char* engineId) const;
     /// R52: does bank b run (master + enable + a valid engine)?
     bool bankShouldRun(int b) const;
     /// Main thread: construct the hosts + the wet scratch (setActive).
@@ -304,12 +365,18 @@ private:
     /// Main thread: destroy the hosts (setActive(false)/destructor).
     void banksTeardown();
     /// Audio thread, once per block BEFORE the segmentation loop: issue the
-    /// async activation requests for newly enabled banks; refresh the
+    /// async activation requests for newly enabled banks; the swap ADOPT
+    /// (one pointer exchange when the pending host is warm); refresh the
     /// emission-latency alignment; slew the mix gates.
     void banksSync(int n);
     /// Audio thread: compute the block's bank wet into bankWetInj_ (the
     /// fix-order law: bank order ascending) from the chunk's mono input.
+    /// R53: the pending (silent, warming) and retiring (fading) hosts are
+    /// processed alongside the active one (the swap window's cost).
     void banksProcessChunk(const float* in0, int n);
+    /// Audio thread: park a retired host into the free ring (false: the
+    /// ring is full — retry next block; the host stays with its owner).
+    bool pushRetire(bank::IVoiceBank* h);
     /// The bank mirror of the voice surface (the same motor values the core
     /// receives; called from applyChordToEngine / the manual paths).
     void banksPushSurfaces(const double* semi, const double* gains,

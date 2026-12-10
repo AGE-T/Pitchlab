@@ -22,21 +22,30 @@
 //     (counted telemetry). Workers run engine->process()/finish() AND the
 //     job recycling prepares (allocation never on the audio thread).
 //
-//   * THE JOB GRID (per instance, the collector's wet-grid law for
-//     duration-preserving engines): long segments (kBankSegmentSeconds),
-//     2 job slots per instance, overlapping by the engine-native seam
-//     (seamX = the vardelay crossfade W), equal-power crossfades at the
-//     seams, grid start staggered per instance (v * advance / n — the
-//     §11.3 phase-offset law: seams and pool load spread across time).
+//   * THE JOB GRID (two geometries, per engine — the collector's law):
+//     wet-grid (duration-preserving: vardelay, pv.classic, pv.phaselocked):
+//     long segments (kBankSegmentSeconds), 2 job slots per instance,
+//     overlapping by the engine-native seam (vardelay: the crossfade W; pv:
+//     the FFT size N), equal-power crossfades at the seams, grid start
+//     staggered per instance (v * advance / n — the §11.3 phase-offset law).
+//     windowed-splice (rate-following: varispeed): short output windows
+//     (0.2 s), 15 ms splices, the rate-following read INSIDE each window,
+//     the job's INPUT span = the window's envelope-scoped read reach
+//     (ceil(O·envMax) + 96) — the input and wet lengths DIFFER (the
+//     collector's split, R53).
 //
 //   * THE CURVE-RING (the choir's law): the wrapper IS the automation
 //     source; the glide writes per-sample ratios into each job's curve
 //     buffer from the SHARED Config glide constant (kGlideMult — one chord
 //     change glides at the same rate on core and bank voices; a testable
 //     law). The engine's prepare-time whole-curve scan sees the ENVELOPE
-//     (the voice's full reachable ratio domain — no runtime clamp can fire,
-//     no envelope-exit rebuild churn); the runtime curve is clamped to it
-//     with the collector's slack law (defensive only).
+//     (per-engine policy, clamped into the engine's declared ratio domain —
+//     R53: pv engines get the uniform-max fill, vardelay/varispeed the
+//     alternating extrema fill, the collector's prefillCurve law); the
+//     runtime curve is clamped into the engine/envelope domain with the
+//     collector's slack law (defensive, COUNTED — telemetry.clampEvents:
+//     a voice the engine cannot render sings at the domain edge, never a
+//     fault).
 //
 //   * THE TWO-LANE DETERMINISM LAW (§11.4): offline lane (bounce, every
 //     suite) — process() MAY wait (bounded) for the wet: bit-exact holds;
@@ -92,11 +101,19 @@ struct BankTelemetry {
 };
 
 /// The bank configuration (preset-baked first — the R52 surface law: the
-/// engine's own knobs are NOT host parameters).
+/// engine's own knobs are NOT host parameters). The per-engine fields are
+/// read by the engine they name; the wrapper's banksSync carries the same
+/// constants (the preset-baked law, processor-side).
 struct BankConfig {
     const char* engineId = "native.vardelay";
-    double excursionSeconds = 0.10;  // E: the Doppler excursion (preset-baked)
-    double crossfadeFrames = 1024.0; // W: the engine crossfade == the seam
+    double excursionSeconds = 0.10;  // E: the Doppler excursion (vardelay)
+    double crossfadeFrames = 1024.0; // W: the vardelay crossfade == the seam
+    int fftSize = 2048;              // N: the pv FFT size == the pv seam
+    int hopSize = 512;               // H: the pv hop
+    double envelopeSemitones = 48.0; // the varispeed envelope cap (the
+                                      // no-clamp default == the engine's
+                                      // ±48 st domain; a tighter preset
+                                      // trades reach for latency)
     int instances = 16;              // per-voice cardinality (<= kMaxBankVoices)
 };
 
@@ -141,12 +158,32 @@ public:
     /// True while the wet path is warm (the first Lambda frames after
     /// activation are served dry regardless of lane).
     virtual bool warm() const = 0;
+    // ---- the R53 swap machinery (the engine retire/fade/adopt law,
+    // PITCHLAB_R51 §11.5) -----------------------------------------------
+    /// Audio thread, block boundary: the wet-contribution gain TARGET. The
+    /// internal per-frame ramp moves toward the target at kWetGainRampRate
+    /// (linear in amplitude — the correlated-source crossfade law: a
+    /// retiring and an adopting bank sum to a constant during the ramp).
+    /// The default target (and the initial gain) is EXACTLY 1.0 — a bank
+    /// nobody touches multiplies by 1.0, bit-neutral (the R52 lockstep
+    /// record holds verbatim).
+    virtual void setWetGainTarget(double g) = 0;
+    /// Snap the gain CUR and TARGET together (no ramp) — the swap machinery's
+    /// construct-time silence: a pending host starts at exactly 0 and ramps
+    /// up only at its adoption. Call BEFORE the host processes (the handoff
+    /// ordering makes the snap visible to the audio thread).
+    virtual void setWetGainImmediate(double g) = 0;
+    /// Audio thread poll: the ramp reached ~0 and the target IS 0 (the
+    /// retire completion — the wrapper stops calling process() and hands
+    /// the host to the freeing thread).
+    virtual bool wetGainSilent() const = 0;
 };
 
 constexpr int kMaxBankVoices = 16;
 
 /// Construct a bank for an engine id (nullptr for an unknown engine — the
-/// wrapper treats that as an inert bank slot).
+/// wrapper treats that as an inert bank slot). R53: the four spectral-bank
+/// engines (vardelay, pv.classic, pv.phaselocked, varispeed).
 std::unique_ptr<IVoiceBank> makeBank(const char* engineId);
 
 /// The process-wide pool size (the WORLD law: clamp(cores - 2, 1, 8)).
