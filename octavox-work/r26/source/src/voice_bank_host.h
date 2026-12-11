@@ -114,6 +114,17 @@ struct BankConfig {
                                       // no-clamp default == the engine's
                                       // ±48 st domain; a tighter preset
                                       // trades reach for latency)
+    int timepitchMode = 2;           // R54: native.timepitch's mode — 2 =
+                                     // pitch_synced (TD-PSOLA, the bank
+                                     // preset), 3 = pitch_formant (the FD
+                                     // axis; the R56 preset-pack material),
+                                     // 0/1 = fixed/adaptive (the OLA/WSOLA
+                                     // wet-grid)
+    int timepitchWindowFrames = 2048;  // R54: N (the fixed/adaptive seam +
+                                     // Λ; the collector default)
+    int signalsmithPreset = 0;       // R54: 0 default / 1 cheaper (the
+                                     // library preset — the latency bound
+                                     // follows)
     int instances = 16;              // per-voice cardinality (<= kMaxBankVoices)
 };
 
@@ -183,7 +194,11 @@ constexpr int kMaxBankVoices = 16;
 
 /// Construct a bank for an engine id (nullptr for an unknown engine — the
 /// wrapper treats that as an inert bank slot). R53: the four spectral-bank
-/// engines (vardelay, pv.classic, pv.phaselocked, varispeed).
+/// engines (vardelay, pv.classic, pv.phaselocked, varispeed). R54: +
+/// native.timepitch (the mode-scoped geometry: fixed/adaptive the wet-grid,
+/// psync/fd the windowed-splice with the tracker warm-up window) and
+/// native.signalsmith (the time-aligned wet-grid, the job input extended by
+/// the library latency).
 std::unique_ptr<IVoiceBank> makeBank(const char* engineId);
 
 /// The process-wide pool size (the WORLD law: clamp(cores - 2, 1, 8)).

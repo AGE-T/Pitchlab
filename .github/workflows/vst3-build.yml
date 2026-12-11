@@ -6,13 +6,13 @@
 #  octavox-work/r24/win-zig/README_WINDOWS_BUILD.md):
 #
 #   linux-core    the DSP core suite (R52+: 177 cases), Release AND ASan/UBSan
-#                 + the R53 per-engine paced bank capacity admission gates
-#                 (octavox-work/r26/source; no SDK, no X11 needed)
+#                 + the R53/R54 per-engine paced bank capacity admission
+#                 gates (octavox-work/r26/source; no SDK, no X11 needed)
 #   linux-vst3    the Linux VST3 bundle: pinned SDK acquisition
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 45 + module-integration 19 + UI 17 tests
+#                 -> wrapper 50 + module-integration 19 + UI 17 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -74,14 +74,14 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R53
+  BUNDLE: PitchLab_Lagrange6_Balanced_R54
 
 jobs:
   # --------------------------------------------------------------------------
   # The DSP core: the case suite (R49: 177), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (177 cases; Release + ASan/UBSan) + the per-engine bank capacity gates"
+    name: "Linux DSP core - the case suite (177 cases; Release + ASan/UBSan) + the per-engine bank capacity gates (R54: all six HARD)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -116,40 +116,37 @@ jobs:
           grep -q "passed, 0 failed" evidence_ci/core_asan_stdout.txt
 
       # ----------------------------------------------------------------------
-      # R53: the PER-ENGINE ADMISSION GATES (the §11.4 capacity law). The
-      # vardelay (the R52 record) and varispeed gate HARD; the pv engines
-      # are MEASURED + RECORDED on this class (their 16-instance cardinality
-      # needs the 4+ pool-thread class — the honest admission ledger; the
-      # R54+ rounds re-measure with this CI's data). The
-      # 4-vCPU runner class gates the 2-bank cardinality (the conservative
-      # admission for this machine class; >= 8 hw threads carry the verbatim
-      # 16-instance law -- the tool enforces it there). [The FULL 45-cell
-      # paced matrix is the round's LOCAL evidence (PITCHLAB_ROUND52_
-      # FINDINGS.md §4); the runner box measures the LAW, not the whole
+      # R53/R54: the PER-ENGINE ADMISSION GATES (the §11.4 capacity law).
+      # R54: ALL SIX ENGINES GATE HARD — the pv rows' R53 "measured +
+      # recorded" status was the EMISSION READ-TAIL band (the R54 root
+      # cause: the wet-grid chain-Λ lacked 2*maxBlock; the mix reads its
+      # block's tail while the worker's pass completes only after the mix
+      # — a DETERMINISTIC 31-32-frame dry band per block per voice,
+      # byte-identical across machine classes), fixed this round: every
+      # engine measures 0.000% at the 2-instance class gate (the vardelay
+      # keeps its 0.139% deterministic seam-transit residual — the R52
+      # record, inside the 0.5% class gate). The character banks (R54:
+      # timepitch psync, signalsmith) join the table. The 4-vCPU runner
+      # class gates the 2-instance cardinality (the conservative admission
+      # for this machine class; >= 8 hw threads carry the verbatim
+      # 16-instance law -- the tool enforces it there). [The FULL paced
+      # matrix is the round's LOCAL evidence (PITCHLAB_ROUND52_FINDINGS.md
+      # §4, ROUND54 §1); the runner box measures the LAW, not the whole
       # table -- the full run proved a 40+ minute leg on the shared vCPU.]
       # ----------------------------------------------------------------------
-      - name: R53 bank capacity (the per-engine admission gates)
+      - name: R54 bank capacity (the per-engine admission gates, all six HARD)
         run: |
           set -euo pipefail
           cmake --build build_core -j"$(nproc)" --target octavox_r52_capacity
-          # the HARD gates: vardelay (engine 0, the R52 record) + varispeed
-          # (engine 3, the windowed-splice)
-          ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine 0 \
-            --json evidence_ci/r53_capacity_gate_vardelay.json 2>&1 \
-            | tee evidence_ci/r53_capacity_gate_vardelay_stdout.txt
-          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r53_capacity_gate_vardelay_stdout.txt
-          ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine 3 \
-            --json evidence_ci/r53_capacity_gate_varispeed.json 2>&1 \
-            | tee evidence_ci/r53_capacity_gate_varispeed_stdout.txt
-          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r53_capacity_gate_varispeed_stdout.txt
-          # the pv engines: MEASURED + RECORDED on this class (the 16-instance
-          # per-voice cardinality question carries to R54+ with this data)
-          ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine 1 \
-            --json evidence_ci/r53_capacity_pv_classic.json 2>&1 \
-            | tee evidence_ci/r53_capacity_pv_classic_stdout.txt || true
-          ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine 2 \
-            --json evidence_ci/r53_capacity_pv_phaselocked.json 2>&1 \
-            | tee evidence_ci/r53_capacity_pv_phaselocked_stdout.txt || true
+          for e in 0 1 2 3 4 5; do
+            name=$(case $e in
+              0) echo vardelay;; 1) echo pv_classic;; 2) echo pv_phaselocked;;
+              3) echo varispeed;; 4) echo timepitch;; 5) echo signalsmith;; esac)
+            ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine $e \
+              --json evidence_ci/r54_capacity_gate_$name.json 2>&1 \
+              | tee evidence_ci/r54_capacity_gate_$name\_stdout.txt
+            grep -q "ALL MEASURED GATES HOLD" evidence_ci/r54_capacity_gate_$name\_stdout.txt
+          done
 
       - name: Job summary
         if: always()
@@ -175,7 +172,7 @@ jobs:
   # The Linux VST3 bundle: build + the full verification battery
   # --------------------------------------------------------------------------
   linux-vst3:
-    name: Linux VST3 bundle - build + 45/19/17/47 verification
+    name: Linux VST3 bundle - build + 50/19/17/47 verification
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -217,7 +214,7 @@ jobs:
           echo "BUNDLE_DIR=$BUNDLE_DIR" >> "$GITHUB_ENV"
           echo "BIN_DIR=$BIN_DIR" >> "$GITHUB_ENV"
 
-      - name: Wrapper tests (the 45-case in-process suite, incl. the 9 bank laws)
+      - name: Wrapper tests (the 50-case in-process suite, incl. the 14 bank laws)
         run: |
           set -euo pipefail
           mkdir -p evidence_ci

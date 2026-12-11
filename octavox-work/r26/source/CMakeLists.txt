@@ -68,8 +68,21 @@ add_library(octavox_exteng STATIC
     exteng/engines/pv_classic_engine.cpp
     exteng/engines/pv_phaselocked_engine.cpp
     exteng/engines/varispeed_engine.cpp
+    exteng/engines/timepitch_engine.cpp
+    exteng/engines/signalsmith_engine.cpp
+    exteng/analysis/spectral.cpp
+    exteng/analysis/pitch_tracker.cpp
+    exteng/analysis/pitch_tracker_streaming.cpp
     src/voice_bank_host.cpp)
 target_include_directories(octavox_exteng PUBLIC include src exteng)
+# R54: the Signalsmith Stretch 1.4.0 + signalsmith-linear 0.6.4 vendoring
+# (MIT, the ORIGIN.toml pins under exteng/signalsmith-{stretch,linear}/).
+# Header-only, consumed as SYSTEM headers (the collector's own third-party
+# rule: the library is NOT warning-clean under -Wall -Wextra; the engine
+# wrapper additionally guards its include with pragma diagnostic push/pop).
+target_include_directories(octavox_exteng SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/exteng/signalsmith-stretch/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/exteng/signalsmith-linear/include)
 # R53: pocketfft (header-only, BSD-3, the ORIGIN.toml pin under
 # exteng/pocketfft/) resolves through the exteng/ include root — it is
 # warning-clean under the collector's own -Werror CI at the pinned commit
@@ -420,6 +433,13 @@ endif()
 add_executable(octavox_r52_capacity
     cli/r52_capacity.cpp
 )
+# R54 investigation: the pv production-reach probe (temporary)
+add_executable(octavox_r54_pv_reach_probe
+    cli/r54_pv_reach_probe.cpp
+)
+target_link_libraries(octavox_r54_pv_reach_probe PRIVATE octavox_exteng)
+set_source_files_properties(cli/r54_pv_reach_probe.cpp PROPERTIES
+    COMPILE_OPTIONS "-std=c++20")
 target_link_libraries(octavox_r52_capacity PRIVATE octavox_exteng)
 if(MSVC)
     set_source_files_properties(cli/r52_capacity.cpp PROPERTIES

@@ -3337,13 +3337,14 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     R52: 1.13.0 (the Bank Kernel; the surface grows 67 -> 80 params --
     //     ids 67..79 the banks master + 4 banks x [enable, engine, mix],
     //     the blob rolls v10 -> v11, 16.15.0 core).
+    //     R54: 1.15.0 (the Character Banks; timepitch psync + signalsmith)
     //     R53: 1.14.0 (the Spectral Banks; pv.classic/phaselocked + varispeed
     //     appended to the engine selector [0..3, the append-only choice law],
     //     the windowed-splice geometry + the swap machinery + the L-report
     //     timer; NO new parameters -- the blob stays v11, the core 16.15.0).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.14.0") == 0,
-              "the plugin version must be 1.14.0 (the R53 Spectral Banks "
+        check(c, std::strcmp(wrap::kPluginVersion, "1.15.0") == 0,
+              "the plugin version must be 1.15.0 (the R54 Character Banks "
               "round; 80-param surface unchanged, 16.15.0 core)");
     }
 }
@@ -5075,9 +5076,12 @@ static void caseBankLatencyLaw(CaseResult& c) {
         }
         const uint32 latPv = p->getLatencySamples();
         addValue(c, "pv_bank_latency", static_cast<double>(latPv));
-        check(c, latPv == 2656,
-              "a pv bank's chain Λ (N+H+96 = 2656) is reported live "
-              "(align-all: it exceeds the core's 2304)");
+        // R54: the EMISSION READ-TAIL law -- the wet-grid chain-Λ gains
+        // 2*maxBlock (this setup declares 4096): N+H+96+2*4096 = 10848.
+        check(c, latPv == 10848,
+              "a pv bank's chain Λ (N+H+96+2*4096 = 10848, the R54 "
+              "read-tail law) is reported live (align-all: it exceeds "
+              "the core's 2304)");
     }
     p->terminate();
     p->release();
@@ -5245,6 +5249,273 @@ static void caseBankDomainClampLaw(CaseResult& c) {
     check(c, finite, "the clamped render is finite everywhere");
 }
 
+// ---- R54: the character banks -------------------------------------------
+namespace {
+
+/// FNV-1a over the rendered bytes -- the per-build wet-hash pin instrument
+/// (the float doctrine: the signalsmith wet is SeededDeterministic per
+/// build; the hash is RECORDED per build, never cross-build bit-compared).
+uint64_t r54WetHash(const std::vector<float>& v) {
+    uint64_t h = 1469598103934665603ULL;
+    for (float x : v) {
+        uint32_t b = 0;
+        std::memcpy(&b, &x, 4);
+        h = (h ^ b) * 1099511628211ULL;
+    }
+    return h;
+}
+
+}  // namespace
+
+// [R54-1] THE TIMEPITCH PSYNC WET LAW: the character bank's crown -- the
+// TD-PSOLA wet is LIVE past the deep splice gate (Λ = 37,688 fr @48k ≈
+// 785 ms -- the render must pass the gate + Λ + the warm law), a FRESH
+// PAIR renders BIT-IDENTICALLY (the offline determinism through the
+// streaming pYIN tracker + the MC90 schedule), and the MIX GATE at 0
+// folds back to the default bit-exactly.
+static void caseBankTimepitchPsyncWetLaw(CaseResult& c) {
+    const int blocks = 240;  // ~5.1 s @48k -- past the 2.4 s warm law
+    std::vector<float> def, wetA, wetB, mix0;
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 4, blocks);
+    bankRenderOffline(wetA, true, 1.0, 0.0, 1.0, 4, blocks);
+    bankRenderOffline(wetB, true, 1.0, 0.0, 1.0, 4, blocks);
+    bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, 4, blocks);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "timepitch_wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "the timepitch psync bank wet is live");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "timepitch_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "a fresh timepitch pair renders bit-identically (the psync "
+          "determinism through the tracker + the MC90 schedule)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "timepitch_mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "timepitch mix 0 folds back to the default");
+}
+
+// [R54-2] THE SIGNALSMITH TIME-ALIGNED LAW: the float class in operation
+// -- the wet is LIVE past the time-aligned gate (the job input extended
+// by the library bound), a FRESH PAIR renders BIT-IDENTICALLY WITHIN THE
+// BUILD (SeededDeterministic: the library's RNG seeded from the engine
+// seed; the offline lane's two-run law holds), the mix gate folds back,
+// AND the wet's hash is RECORDED as the per-build pin (the doctrine: the
+// float class is per-build deterministic, never cross-build bit-exact --
+// the pin documents the build's exact wet, the R56+ records compare
+// within-build only).
+static void caseBankSignalsmithWetLaw(CaseResult& c) {
+    const int blocks = 160;  // ~3.4 s -- past the 15,496-fr gate + warm
+    std::vector<float> def, wetA, wetB, mix0;
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 5, blocks);
+    bankRenderOffline(wetA, true, 1.0, 0.0, 1.0, 5, blocks);
+    bankRenderOffline(wetB, true, 1.0, 0.0, 1.0, 5, blocks);
+    bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, 5, blocks);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "signalsmith_wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "the signalsmith bank wet is live (tracked base)");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "signalsmith_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "a fresh signalsmith pair renders bit-identically WITHIN the "
+          "build (SeededDeterministic, the float class's per-build law)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "signalsmith_mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "signalsmith mix 0 folds back to the default");
+    // THE PER-BUILD PIN (the doctrine record): the wet's FNV-1a -- a VALUE
+    // this build's record carries; later builds record their own (the
+    // cross-build comparison is BY RECORD, never a bit-gate).
+    const uint64_t h = r54WetHash(wetA);
+    // THE PIN RECORD: the two 32-bit halves (the exact 64-bit value;
+    // the round's findings carry the hex form).
+    addValue(c, "signalsmith_wet_hash_per_build_hi32",
+             static_cast<double>(h >> 32));
+    addValue(c, "signalsmith_wet_hash_per_build_lo32",
+             static_cast<double>(h & 0xFFFFFFFFULL));
+}
+
+// [R54-3] THE R54 Λ LAW (the character banks' live report): the timepitch
+// psync splice Λ (engineLatIn 8792 + ceil(3*9600) + 96 = 37,688 @48k) and
+// the signalsmith time-aligned Λ (bound 7208 + 96 + 2*4096 = 15,496 at
+// this 4096-declared setup) both EXCEED the core's 2304 -- each is
+// reported live once the activation publishes (align-all).
+static void caseBankR54LatencyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    const int engineSel[2] = {4, 5};
+    const uint32 expect[2] = {37688, 15496};
+    const char* names[2] = {"timepitch", "signalsmith"};
+    for (int e = 0; e < 2; ++e) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0),
+                                         static_cast<double>(engineSel[e])));
+        std::vector<float> in(static_cast<std::size_t>(N)),
+            out(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+        float* inP[1] = {in.data()};
+        float* outP[1] = {out.data()};
+        for (int b = 0; b < 30; ++b) {
+            driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+            p->banksMainDuty();
+        }
+        const uint32 lat = p->getLatencySamples();
+        addValue(c, std::string(names[e]) + "_bank_latency",
+                 static_cast<double>(lat));
+        check(c, lat == expect[e],
+              std::string("the ") + names[e] +
+                  " bank's Λ is reported live (align-all; the R54 law)");
+        p->terminate();
+        p->release();
+    }
+}
+
+// [R54-4] THE GLIDE CROWN (both character banks live + a retarget): bank 0
+// = timepitch, bank 1 = signalsmith, both enabled -- a mid-render chord
+// RETARGET (a voice's ratio moves) glides through BOTH banks at the ONE
+// shared kGlideMult rate (the §11.5 cross-backend law -- the compile-time
+// constant equality is asserted in voice_bank_host.cpp; this is the
+// behavioural crown: the retargeted wet renders, a fresh pair is
+// BIT-IDENTICAL through the glide, and the mix gates fold back).
+static void caseBankGlideCrownBothBanks(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    const int N = 1024;
+    const int blocks = 200;  // ~4.3 s -- past both banks' gates
+    auto render = [&](std::vector<float>& out, bool enable, double mix) {
+        auto* p = makeProcessor(Setup{}, 1);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        if (enable) {
+            addEvent(ch, vw::kBankMaster, 0,
+                     vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+            addEvent(ch, vw::bankEnableId(0), 0,
+                     vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+            addEvent(ch, vw::bankEngineId(0), 0,
+                     vw::normalizedFromPlain(vw::bankEngineId(0), 4.0));
+            addEvent(ch, vw::bankMixId(0), 0,
+                     vw::normalizedFromPlain(vw::bankMixId(0), mix));
+            addEvent(ch, vw::bankEnableId(1), 0,
+                     vw::normalizedFromPlain(vw::bankEnableId(1), 1.0));
+            addEvent(ch, vw::bankEngineId(1), 0,
+                     vw::normalizedFromPlain(vw::bankEngineId(1), 5.0));
+            addEvent(ch, vw::bankMixId(1), 0,
+                     vw::normalizedFromPlain(vw::bankMixId(1), mix));
+        }
+        std::vector<float> in(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.15 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+        out.assign(static_cast<std::size_t>(N * blocks), 0.0f);
+        float* inP[1] = {in.data()};
+        // the RETARGET: a +2 st global move at block 90 (mid-render, past
+        // both gates) -- the glide carries it at the shared rate
+        ParameterChanges ch2;
+        addEvent(ch2, ParamId::kPitch, 0,
+                 vw::normalizedFromPlain(ParamId::kPitch, 2.0));
+        for (int b = 0; b < blocks; ++b) {
+            float* outP[1] = {out.data() + static_cast<std::size_t>(b * N)};
+            driveBlock(p, inP, outP, 1, N,
+                       b == 0 ? &ch : (b == 90 ? &ch2 : nullptr), kOffline);
+        }
+        p->terminate();
+        p->release();
+    };
+    std::vector<float> def, wetA, wetB, mix0;
+    render(def, false, 1.0);
+    render(wetA, true, 1.0);
+    render(wetB, true, 1.0);
+    render(mix0, true, 0.0);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "both_banks_wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "both character banks live: the wet is live");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "both_banks_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "the retargeted two-bank render is bit-identical on a fresh "
+          "pair (the glide determinism, cross-backend)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "both_banks_mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "both banks' mix 0 folds back to the default");
+}
+
+// [R54-5] THE TIMEPITCH FD IDENTITY (kernel-level): the engine's own
+// frozen law -- pitch_formant at formant_ratio 1.0 is BIT-IDENTICAL to
+// pitch_synced ("γ = 1 bit-identical to Pitch-Synced", the §6.6.1
+// record). Driven through the kernel (the BankConfig axis both modes
+// share), the two renders must agree bit-exactly -- the FD axis is a
+// pure extension at γ = 1 (the R56 preset pack's foundation).
+static void caseBankTimepitchFdIdentity(CaseResult& c) {
+    namespace bk = octavox::bank;
+    const int N = 1024;
+    auto render = [&](std::vector<float>& out, int mode) {
+        auto host = bk::makeBank("native.timepitch");
+        if (!host) return false;
+        bk::BankConfig cfg;
+        cfg.engineId = "native.timepitch";
+        cfg.timepitchMode = mode;
+        cfg.timepitchWindowFrames = 2048;
+        cfg.envelopeSemitones = 48.0;
+        cfg.instances = 4;
+        host->setRealtimeLane(false);
+        host->requestActivate(48000.0, N, cfg);
+        std::vector<float> in(static_cast<std::size_t>(N));
+        std::vector<float> outL(static_cast<std::size_t>(N)),
+            outR(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.15 * std::sin(6.28318530717958647692 * 550.0 * i / 48000.0));
+        for (int b = 0; b < 90 && !host->activationDone(); ++b) {
+            std::fill(outL.begin(), outL.end(), 0.0f);
+            std::fill(outR.begin(), outR.end(), 0.0f);
+            host->process(in.data(), outL.data(), outR.data(), N);
+        }
+        if (!host->activationDone()) return false;
+        host->setVoices(4);
+        for (int v = 0; v < 4; ++v) {
+            bk::VoiceSurface s;
+            s.active = true;
+            s.ratio = 1.0 + 0.0125 * v;  // the unison-spread class
+            s.gainL = s.gainR = 0.5;
+            s.delaySamples = 256.0 + 32.0 * (v % 8);
+            host->applyVoice(v, s);
+        }
+        const int blocks = 260;  // past the 37,688-fr gate + warm
+        out.assign(static_cast<std::size_t>(N * blocks), 0.0f);
+        for (int b = 0; b < blocks; ++b) {
+            std::fill(outL.begin(), outL.end(), 0.0f);
+            std::fill(outR.begin(), outR.end(), 0.0f);
+            host->process(in.data(), outL.data(), outR.data(), N);
+            std::memcpy(out.data() + static_cast<std::size_t>(b * N),
+                        outL.data(), sizeof(float) * static_cast<std::size_t>(N));
+        }
+        return true;
+    };
+    std::vector<float> psync, fd;
+    const bool okA = render(psync, 2);
+    const bool okB = render(fd, 3);
+    check(c, okA && okB, "both timepitch modes activate and render");
+    if (okA && okB) {
+        const long d = diffCountVec(psync, fd);
+        addValue(c, "fd_gamma1_vs_psync_diffs", static_cast<double>(d));
+        check(c, d == 0,
+              "pitch_formant at gamma=1 is BIT-IDENTICAL to pitch_synced "
+              "(the engine's own frozen law, held through the kernel)");
+        check(c, psync.size() == fd.size(), "the renders are the same length");
+    }
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -5322,6 +5593,11 @@ int main(int argc, char** argv) {
         {"bank_latency_law", caseBankLatencyLaw},
         {"bank_engine_swap_law", caseBankEngineSwapLaw},
         {"bank_domain_clamp_law", caseBankDomainClampLaw},
+        {"bank_timepitch_psync_wet_law", caseBankTimepitchPsyncWetLaw},
+        {"bank_signalsmith_wet_law", caseBankSignalsmithWetLaw},
+        {"bank_r54_latency_law", caseBankR54LatencyLaw},
+        {"bank_glide_crown_both_banks", caseBankGlideCrownBothBanks},
+        {"bank_timepitch_fd_identity", caseBankTimepitchFdIdentity},
     };
 
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");

@@ -1287,6 +1287,17 @@ bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) con
     //   pv.*       N = 2048, H = 512 (the collector defaults)
     //   varispeed  the ±48 st envelope (the engine's own domain — the
     //              no-clamp default; a tighter preset trades reach for Λ)
+    // R54: the character banks —
+    //   timepitch  mode = pitch_synced (the TD-PSOLA character voice, the
+    //              bank preset; the pitch_formant FD axis and the
+    //              fixed/adaptive OLA/WSOLA modes are the R56 preset-pack
+    //              material through the same BankConfig axis), N = 2048
+    //              (the collector default), the envelope the engine domain
+    //   signalsmith preset 0 (the library default: block 0.12 s /
+    //              interval 0.03 s), preserve_formants ON — the tracked
+    //              base (the engine's own streaming pYIN feeds
+    //              setFormantBase; the automatic base measured 9.4 dB
+    //              mean formant error vs 2.0 dB tracked)
     bank::BankConfig cfg;
     cfg.engineId = engineId != nullptr ? engineId : "native.vardelay";
     cfg.instances = bank::kMaxBankVoices;
@@ -1296,6 +1307,12 @@ bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) con
         cfg.hopSize = 512;
     } else if (id == "native.varispeed") {
         cfg.envelopeSemitones = 48.0;
+    } else if (id == "native.timepitch") {
+        cfg.timepitchMode = 2;          // pitch_synced (the bank preset)
+        cfg.timepitchWindowFrames = 2048;
+        cfg.envelopeSemitones = 48.0;   // the engine domain caps at 4.0
+    } else if (id == "native.signalsmith") {
+        cfg.signalsmithPreset = 0;
     } else {
         cfg.excursionSeconds = 0.10;
         cfg.crossfadeFrames = 1024.0;

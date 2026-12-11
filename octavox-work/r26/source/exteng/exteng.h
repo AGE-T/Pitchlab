@@ -36,7 +36,10 @@ pitchlab::EngineRegistry& registry();
 
 /// The bank-capable engine ids in REGISTRY ORDER (the stable selector order
 /// — appended only, never reordered; the collector's index law). R52:
-/// native.vardelay. R53: + pv.classic, pv.phaselocked, varispeed.
+/// native.vardelay. R53: + pv.classic, pv.phaselocked, varispeed. R54:
+/// + native.timepitch (the psync/fd character modes, the streaming pYIN
+/// tracker under exteng/analysis/), native.signalsmith (the float class,
+/// the tracked base, MIT vendored under exteng/signalsmith-*/).
 const char* const* bankEngineIds();
 int bankEngineCount();
 
@@ -55,6 +58,34 @@ struct BankGeometryIn {
     double envelopeSemitones = 48.0;  ///< varispeed envelope cap (the
                                       ///< no-clamp default == the engine's
                                       ///< ±48 st domain)
+    int maxBlockFrames = 512;         ///< the caller's block bound — the
+                                      ///< R54 EMISSION READ-TAIL term: the
+                                      ///  wet-grid chain-Λ gains 2*maxBlock
+                                      ///< (the mix reads its block's TAIL
+                                      ///< maxBlock-1 beyond the Λ point while
+                                      ///< the worker's producing pass for the
+                                      ///< SAME block cannot complete before
+                                      ///< the mix — the frontier the mix
+                                      ///< sees is one pass, one block, behind
+                                      ///< — see PITCHLAB_ROUND54_FINDINGS.md
+                                      ///< §2; the pv seam band's root cause)
+    int timepitchMode = 2;            ///< R54: native.timepitch's mode (the
+                                      ///< §6.6 mode-scoped DurationBehaviour:
+                                      ///< 0 fixed / 1 adaptive = Preserving
+                                      ///< wet-grid; 2 pitch_synced /
+                                      ///< 3 pitch_formant = RateFollowing
+                                      ///< windowed-splice — the collector's
+                                      ///< Task-33 continuation correction;
+                                      ///< the descriptor's own field stays
+                                      ///< Preserving, the mode is the truth)
+    int timepitchWindowFrames = 2048; ///< R54: N — the timepitch window (the
+                                      ///< fixed/adaptive wet-grid seam and
+                                      ///< the Λ term; the collector default)
+    int signalsmithPreset = 0;        ///< R54: 0 = the library's default
+                                      ///< (block 0.12 s / interval 0.03 s),
+                                      ///< 1 = "cheaper" (0.10 / 0.04, split
+                                      ///< computation) — the closed-form
+                                      ///< latency bound follows the preset
 };
 
 /// The bank-facing latency bound for an engine id at a sample rate — the

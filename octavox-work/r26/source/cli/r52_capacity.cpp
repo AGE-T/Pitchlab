@@ -145,7 +145,7 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
     // 1/2 pv, 3 varispeed) — the same preset-baked table as the wrapper's
     // bankConfigFor.
     const char* engineId = "native.vardelay";
-    if (engineIdx >= 1 && engineIdx <= 3)
+    if (engineIdx >= 1 && engineIdx <= 5)
         engineId = octavox::exteng::bankEngineIds()[static_cast<std::size_t>(engineIdx)];
     std::unique_ptr<IVoiceBank> bank = octavox::bank::makeBank(engineId);
     if (!bank) return r;
@@ -158,6 +158,12 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
         cfg.hopSize = 512;
     } else if (engineIdx == 3) {
         cfg.envelopeSemitones = 48.0;
+    } else if (engineIdx == 4) {
+        cfg.timepitchMode = 2;         // R54: pitch_synced (the bank preset)
+        cfg.timepitchWindowFrames = 2048;
+        cfg.envelopeSemitones = 48.0;  // the engine domain caps at 4.0
+    } else if (engineIdx == 5) {
+        cfg.signalsmithPreset = 0;     // R54: the library default
     } else {
         cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
         cfg.crossfadeFrames = 1024.0;
@@ -320,6 +326,8 @@ int main(int argc, char** argv) {
                 engineIdx,
                 engineIdx == 0 ? "the R52 preset-baked law"
                 : engineIdx == 3 ? "the windowed-splice geometry, envelope 48 st"
+                : engineIdx == 4 ? "R54: pitch_synced, the tracker-splice geometry"
+                : engineIdx == 5 ? "R54: the time-aligned wet-grid, the tracked base"
                                  : "N=2048 H=512 wet-grid");
 
     std::string json = "{\n  \"hardware\": {\"hw_threads\": " +

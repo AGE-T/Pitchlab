@@ -180,6 +180,11 @@ add_library(octavox_core_vst3 STATIC
     ../exteng/engines/pv_classic_engine.cpp
     ../exteng/engines/pv_phaselocked_engine.cpp
     ../exteng/engines/varispeed_engine.cpp
+    ../exteng/engines/timepitch_engine.cpp
+    ../exteng/engines/signalsmith_engine.cpp
+    ../exteng/analysis/spectral.cpp
+    ../exteng/analysis/pitch_tracker.cpp
+    ../exteng/analysis/pitch_tracker_streaming.cpp
     ../src/voice_bank_host.cpp
 )
 set_source_files_properties(
@@ -188,9 +193,20 @@ set_source_files_properties(
     ../exteng/engines/pv_classic_engine.cpp
     ../exteng/engines/pv_phaselocked_engine.cpp
     ../exteng/engines/varispeed_engine.cpp
+    ../exteng/engines/timepitch_engine.cpp
+    ../exteng/engines/signalsmith_engine.cpp
+    ../exteng/analysis/spectral.cpp
+    ../exteng/analysis/pitch_tracker.cpp
+    ../exteng/analysis/pitch_tracker_streaming.cpp
     ../src/voice_bank_host.cpp
     PROPERTIES COMPILE_OPTIONS "-std=c++20;-ffp-contract=off")
 target_include_directories(octavox_core_vst3 PUBLIC ../include ../src ../exteng)
+# R54: the Signalsmith Stretch 1.4.0 + signalsmith-linear 0.6.4 vendoring
+# (MIT, the ORIGIN.toml pins) — SYSTEM headers (the collector's own
+# third-party rule; the engine wrapper guards the include with pragmas).
+target_include_directories(octavox_core_vst3 SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../exteng/signalsmith-stretch/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../exteng/signalsmith-linear/include)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86|x86)$")
     target_sources(octavox_core_vst3 PRIVATE ../src/simd_avx2.cpp ../src/simd_fma.cpp)
     if(MSVC)

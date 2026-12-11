@@ -66,12 +66,14 @@ constexpr ParamDomain kDomMorphSeed{0.0, 4095.0, 1.0}; // the target seed
 constexpr ParamDomain kDomMorphAmount{0.0, 1.0, 0.0}; // the morph amount
 /// R49: the section-wandering amount (the stage breath scaler)
 constexpr ParamDomain kDomChordWander{0.0, 1.0, 0.0};
-/// R53: the bank engine CHOICE domain — 4 values (the spectral banks:
-/// 0 = vardelay [R52], 1 = pv.classic, 2 = pv.phaselocked, 3 = varispeed
-/// [R53]) — the append-only choice law: later rounds only APPEND values,
+/// R53: the bank engine CHOICE domain — the spectral banks (0 = vardelay
+/// [R52], 1 = pv.classic, 2 = pv.phaselocked, 3 = varispeed [R53]);
+/// R54 appends the character banks: 4 = timepitch (the psync/fd modes, the
+/// streaming pYIN tracker), 5 = signalsmith (the float class + the tracked
+/// base) — the append-only choice law: later rounds only APPEND values,
 /// the earlier indices never move (a v11 blob saved with an index beyond
 /// its round's count clamps to the last — the recorded forward-compat).
-constexpr ParamDomain kDomBankEngine{0.0, 3.0, 1.0};
+constexpr ParamDomain kDomBankEngine{0.0, 5.0, 1.0};
 constexpr ParamDomain kDomBankMix{0.0, 1.0, 0.0};
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
@@ -488,8 +490,11 @@ const char* const kParamHelp[kNumParams] = {
     "shifter from the collector line, per-voice; 1 = PV Classic — the "
     "phase vocoder baseline; 2 = PV Phase-Locked — the L-D'99 peak-locked "
     "spectral shifter; 3 = Varispeed — the rate-following tape reference "
-    "[windowed-splice geometry]. The registry's stable order, indices "
-    "never move; a live change crossfades to the new engine (the "
+    "[windowed-splice geometry]; R54: 4 = TimePitch — the TD-PSOLA "
+    "character voice [pitch-synchronous, the streaming pYIN tracker]; "
+    "5 = Signalsmith — the spectral glass with the tracked formant base "
+    "[the float class, per-build pinned]). The registry's stable order, "
+    "indices never move; a live change crossfades to the new engine (the "
     "retire/fade/adopt law).",
     "Bank 1 Mix ([0,1], default 1 = full wet): bank 1's contribution level.",
     "Bank 2 On (on/off, default off; R52): see Bank 1 On.",

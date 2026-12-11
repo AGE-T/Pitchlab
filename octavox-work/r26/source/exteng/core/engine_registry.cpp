@@ -5,6 +5,8 @@
 
 #include "engines/pv_classic_engine.h"
 #include "engines/pv_phaselocked_engine.h"
+#include "engines/signalsmith_engine.h"
+#include "engines/timepitch_engine.h"
 #include "engines/varispeed_engine.h"
 #include "engines/vardelay_engine.h"
 
@@ -61,10 +63,16 @@ void registerProductionEngines(EngineRegistry& registry) {
   registry.registerEngine(pvClassicEngineDescriptor());      // R53 (index 1)
   registry.registerEngine(pvPhaseLockedEngineDescriptor());  // R53 (index 2)
   registry.registerEngine(varispeedEngineDescriptor());      // R53 (index 3)
-  // R54+: timePitchEngineDescriptor(), signalsmithEngineDescriptor(),
-  //       stftEngineDescriptor(), worldEngineDescriptor() — appended in
-  //       registry order as each extraction round lands (the exteng subset
-  //       law).
+  // R54: the character banks — the unified time-pitch engine (the psync/fd
+  // modes with the streaming pYIN tracker, analysis/ moved alongside) and
+  // the Signalsmith Stretch integration (MIT, vendored under
+  // exteng/signalsmith-{stretch,linear}/, the float class). Both appended
+  // in the collector's registry order (timepitch idx 5, signalsmith idx 7
+  // there); the earlier selector indices never move (the append-only law).
+  registry.registerEngine(timePitchEngineDescriptor());      // R54 (index 4)
+  registry.registerEngine(signalsmithEngineDescriptor());    // R54 (index 5)
+  // R55+: worldEngineDescriptor() — appended when the deep-bank round
+  //       lands (the exteng subset law).
 }
 
 }  // namespace pitchlab

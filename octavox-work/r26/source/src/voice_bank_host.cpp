@@ -33,6 +33,12 @@
 
 #include "octavox/dsp.hpp"  // Config::kGlideMult parity (asserted below)
 
+// R54: the character-bank composition helpers (the psync splice geometry's
+// tracker lag/release constants) + the signalsmith latency bound.
+#include "analysis/pitch_tracker_streaming.h"
+#include "analysis/spectral.h"
+#include "engines/signalsmith_engine.h"
+
 namespace octavox {
 namespace bank {
 
@@ -351,6 +357,9 @@ private:
     double excursionCfg_ = 0.10;
     int fftCfg_ = 2048;          // the pv N (buildJob's bag)
     int hopCfg_ = 512;           // the pv H (buildJob's bag)
+    int tpModeCfg_ = 2;          // R54: the timepitch mode (buildJob's bag)
+    int tpWindowCfg_ = 2048;     // R54: the timepitch N (buildJob's bag)
+    int ssPresetCfg_ = 0;        // R54: the signalsmith preset (buildJob's bag)
     int64_t wetLen_ = 0;        // the job's WET (output) span — the grid unit
     int64_t jobInputLen_ = 0;   // the job's INPUT span (== wetLen_ on the
                                 // wet-grid; the envelope-scoped read reach on
@@ -556,6 +565,35 @@ bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
     } else if (id == "native.varispeed") {
         ecfg.parameters.emplace_back("resample_quality", std::string("reference"));
         ecfg.parameters.emplace_back("allow_aliasing", false);
+    } else if (id == "native.timepitch") {
+        // R54: the character bank's preset-baked bag — the §6.6 keys (the
+        // collector defaults; the mode is the bank preset's own axis).
+        // mode is a Text choice; overlap likewise maps by choice index
+        // (0 -> "2"); the rest are the engine's own defaults.
+        static const char* const kTpModes[] = {"fixed", "adaptive",
+                                               "pitch_synced",
+                                               "pitch_formant"};
+        ecfg.parameters.emplace_back(
+            "mode", std::string(kTpModes[tpModeCfg_ & 3]));
+        ecfg.parameters.emplace_back("window_frames",
+                                     static_cast<int64_t>(tpWindowCfg_));
+        ecfg.parameters.emplace_back("overlap", static_cast<int64_t>(2));
+        ecfg.parameters.emplace_back("window_shape", std::string("hann"));
+        ecfg.parameters.emplace_back("tolerance_frames",
+                                     static_cast<int64_t>(768));
+        ecfg.parameters.emplace_back("formant_ratio", 1.0);
+        ecfg.parameters.emplace_back("puv_hz", 200.0);
+        ecfg.parameters.emplace_back("voicing_gate", 0.0);
+    } else if (id == "native.signalsmith") {
+        // R54: the tracked-base character bag — preserve_formants ON feeds
+        // the library's setFormantBase() from the engine's own streaming
+        // pYIN tracker (the ORIGIN notes: the automatic base measured
+        // 9.4 dB mean formant error vs 2.0 dB tracked — the R51 study's
+        // "tracked base" intent, the engine's built-in behaviour).
+        ecfg.parameters.emplace_back(
+            "preset", std::string(ssPresetCfg_ == 1 ? "cheaper" : "default"));
+        ecfg.parameters.emplace_back("preserve_formants", true);
+        ecfg.parameters.emplace_back("formant_ratio", 1.0);
     } else {  // native.vardelay (the R52 law verbatim)
         ecfg.parameters.emplace_back("excursion_seconds", excursionCfg_);
         ecfg.parameters.emplace_back("crossfade_frames", static_cast<int64_t>(seamX_));
@@ -589,6 +627,16 @@ bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
         // the emission (the measured 13.2% dry at the gate); the
         // collector's own block class (4096) is the audited shape.
         ctx.maxBlockFrames = std::max(maxBlock_, 4096);
+    } else if (cfgEngineId_ == "native.timepitch") {
+        // R54: the segment/grain core's compaction class — the same
+        // sliding-window churn family as the varispeed (the collector's
+        // own harness block 4096 is the audited shape; the psync splice
+        // windows are short, the compaction runs per call).
+        ctx.maxBlockFrames = std::max(maxBlock_, 4096);
+    } else if (cfgEngineId_ == "native.signalsmith") {
+        // R54: the library sub-blocks internally (kControlBlock); the
+        // caller's block is fine (the collector's pattern).
+        ctx.maxBlockFrames = maxBlock_;
     } else {
         ctx.maxBlockFrames = maxBlock_;  // vardelay: the R52 law verbatim
     }
@@ -727,6 +775,12 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     excursionCfg_ = (std::isfinite(cfg.excursionSeconds) && cfg.excursionSeconds > 0.0)
                         ? cfg.excursionSeconds
                         : 0.10;
+    tpModeCfg_ = (cfg.timepitchMode >= 0 && cfg.timepitchMode <= 3)
+                     ? cfg.timepitchMode
+                     : 2;
+    tpWindowCfg_ = cfg.timepitchWindowFrames > 0 ? cfg.timepitchWindowFrames
+                                                 : 2048;
+    ssPresetCfg_ = cfg.signalsmithPreset == 1 ? 1 : 0;
     activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
     if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
         activationGate_ = static_cast<int64_t>(maxBlock_) * 4;
@@ -735,8 +789,13 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     // law, mirrored; Λ itself comes from exteng::bankLatencyFrames — ONE
     // law, the wrapper and the kernel share it). -------------------------
     const std::string_view id(desc->info.id);
-    spliceMode_ = desc->capabilities.duration ==
-                  pitchlab::DurationBehaviour::RateFollowing;
+    // R54: the MODE-SCOPED duration law — native.timepitch's descriptor
+    // field stays Preserving (the collector's own frozen declaration; the
+    // §6.6 amendment is mode-scoped: fixed/adaptive Preserving,
+    // pitch_synced/pitch_formant RateFollowing). The kernel reads the MODE.
+    spliceMode_ = (desc->capabilities.duration ==
+                   pitchlab::DurationBehaviour::RateFollowing) ||
+                  (id == "native.timepitch" && tpModeCfg_ >= 2);
     envAlternate_ = true;  // the default prefill policy (the collector's
                            // prefillCurve: vardelay/varispeed alternate)
     // The runtime-curve domain: the engine's declared ratio range, further
@@ -767,6 +826,65 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
         jobInputLen_ = wetLen_;
         pacingLead_ = 0;  // the collector: pv paces at the consumption edge
         envAlternate_ = false;
+    } else if (id == "native.timepitch" && tpModeCfg_ >= 2) {
+        // R54: the timepitch psync/fd WINDOWED-SPLICE geometry (the
+        // collector's Task-33 continuation correction, mirrored): the
+        // MC90 rate-following production cannot run on the flat grid —
+        // short output windows, 15 ms splices, the rate-following read
+        // INSIDE each window. The window floor holds the streaming pYIN
+        // tracker's warm-up (2*trackerWin + 4*pMax); engineLatIn = the
+        // engine's own §6.6.1 item-10 composition incl. the MEASURED
+        // tracker lag + release margin. The envelope is engine-domain
+        // capped (0.25..4.0 — the descriptor's own law) and preset-scoped
+        // (the varispeed R53 law).
+        constexpr int kResamplerK = 16;  // §7 Standard half-width (frozen)
+        const double pMax = std::floor(fs_ / 50.0);
+        const int64_t lamTr =
+            pitchlab::analysis::trackerLagFrames(fs_, pMax, 4);
+        const int64_t releaseMargin =
+            pitchlab::analysis::trackerReleaseMargin(fs_, pMax);
+        const int64_t engineLatIn = static_cast<int64_t>(2.0 * pMax) +
+                                    2 * kResamplerK + 128 + lamTr +
+                                    releaseMargin;
+        const int64_t trackerWin =
+            pitchlab::analysis::analysisStftFrames(fs_);
+        wetLen_ = std::max<int64_t>(
+            std::llround(kVarispeedWindowSeconds * fs_),
+            2 * trackerWin + 4 * static_cast<int64_t>(pMax));
+        seamX_ = std::max<int64_t>(
+            8, std::llround(kVarispeedCrossfadeSeconds * fs_));
+        envMax_ = std::min(envMax_, std::exp2(envelopeSt / 12.0));
+        jobInputLen_ = engineLatIn +
+                       static_cast<int64_t>(std::ceil(
+                           static_cast<double>(wetLen_) * envMax_)) +
+                       kKernelMargin + kLatencySafety;
+        pacingLead_ = 0;  // self-paced (the splice class)
+    } else if (id == "native.timepitch") {
+        // R54: the timepitch fixed/adaptive WET-GRID (the collector's
+        // host-path law): the seam is the window N; Λ = N + 2K + 256 (the
+        // whole-window production-delay bound — the engine's offline N/2 +
+        // Hs + 2K + 64 is the zero-pad schedule, NOT the realtime delay)
+        // + the R54 read-tail term (exteng::bankLatencyFrames).
+        const int64_t n = std::min<int64_t>(
+            std::max<int64_t>(tpWindowCfg_, 64), 16384);
+        wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+        seamX_ = std::min<int64_t>(n, wetLen_ / 4);
+        jobInputLen_ = wetLen_;
+        pacingLead_ = 0;
+    } else if (id == "native.signalsmith") {
+        // R54: the TIME-ALIGNED wet-grid (the collector's world/signalsmith
+        // pattern): the job's INPUT span extends beyond the wet window by
+        // the library's own latency bound, so every wet frame is producible
+        // from process() with REAL input — finish() is never needed (the
+        // feed loop's wet-full stop + the consumed bound order it). The
+        // seam is the latency bound's quarter cap (the collector's law).
+        const int64_t engineLat = pitchlab::signalsmithLatencyBoundFrames(fs_, ssPresetCfg_);
+        wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+        seamX_ = std::min<int64_t>(engineLat, wetLen_ / 4);
+        jobInputLen_ = wetLen_ + engineLat;
+        pacingLead_ = 0;
+        envAlternate_ = false;  // the uniform-max prefill (the collector's
+                                // prefillCurve: signalsmith scans r_max)
     } else if (spliceMode_) {
         // The windowed-splice geometry (varispeed — the collector's §4.2):
         // short output windows O, 15 ms splices, the rate-following read
@@ -795,6 +913,10 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     gin.fftSize = cfg.fftSize;
     gin.hopSize = cfg.hopSize;
     gin.envelopeSemitones = cfg.envelopeSemitones;
+    gin.maxBlockFrames = maxBlock_;  // the R54 emission read-tail term
+                                     // (the pv seam band's fix — the Λ law
+                                     // carries the whole story; see
+                                     // exteng.cpp's composition block)
     const int64_t lat = exteng::bankLatencyFrames(cfg.engineId, gin, fs_);
     if (lat <= 0) return false;
     latency_ = lat;
@@ -1488,7 +1610,8 @@ std::unique_ptr<IVoiceBank> makeBank(const char* engineId) {
     if (engineId == nullptr) return nullptr;
     const std::string_view id(engineId);
     if (id != "native.vardelay" && id != "native.pv.classic" &&
-        id != "native.pv.phaselocked" && id != "native.varispeed")
+        id != "native.pv.phaselocked" && id != "native.varispeed" &&
+        id != "native.timepitch" && id != "native.signalsmith")
         return nullptr;
     auto host = std::make_unique<BankHost>();
     return host;  // IVoiceBank interface; prepare() validates the config
