@@ -33,6 +33,10 @@
 
 #include "octavox/dsp.hpp"  // Config::kGlideMult parity (asserted below)
 
+
+
+
+
 // R54: the character-bank composition helpers (the psync splice geometry's
 // tracker lag/release constants) + the signalsmith latency bound.
 #include "analysis/pitch_tracker_streaming.h"
@@ -84,6 +88,19 @@ constexpr double kWetGainRampSeconds = 0.25;
 // windows and wet content are unchanged; the offline result bit-identical).
 constexpr int kJobSlots = 3;
 constexpr int kOfflineWaitMaxMs = 10000;  // the offline lane's bounded wait
+// R54 (THE SPLICE CURVE-LENGTH LAW): the recycled window's curve must be
+// long enough that the copy covers the whole build gap — the distance
+// between the new span and the stream position at the recycle (the death
+// cadence + the pool's service lag). Below that length a "middle hole"
+// opens between the copy's end and the materialisation's from-boundary
+// (the worker-timing-dependent gap), and the NEXT generation's copy
+// inherits it as a HEAD hole inside the engine's read range — the
+// timing-dependent wet the CI exposed (the 2-thread pair divergence).
+// The law: curveLen >= wetLen + emissionL + kDelayMargin + kHistoryLag —
+// then the copy always carries fully-materialised history and the hole
+// never forms (the measured service lag: 1-6 blocks; the constant bound
+// 16,384 = 16 x 1024-blocks, the same margin class as kDelayMargin).
+constexpr int64_t kHistoryLag = 16384;
 // R52 (the deterministic activation law): the wet grid opens at a FIXED
 // bank-clock gate after the ACTIVATION REQUEST's block -- NOT at the
 // worker's prepare-completion moment. The bank clock starts at the first
@@ -338,6 +355,12 @@ private:
     struct Instance {
         Job jobs[kJobSlots];    // fixed slots (Job is not movable: atomics)
         int64_t base = 0;       // grid anchor (the stagger law)
+        MaskRing histRing_;     // R54: the per-instance GLIDE HISTORY ring
+                                // (the collector's lane pattern — the
+                                // single continuous record of the
+                                // materialised curve; the recycled jobs'
+                                // curves SNAPSHOT their head from it, the
+                                // live materialisation appends to it)
         // the glide machine (audio thread)
         double glideCur = 1.0;
         double glideTarget = 1.0;
@@ -375,6 +398,7 @@ private:
     double envMin_ = 1.0;       // the runtime curve domain floor (clamped to
     double envMax_ = 1.0;       //   the engine's declared ratio domain)
     int64_t latency_ = 0;
+    int64_t curveNeedBound_ = 0;  // R54: the splice curve-length law bound
     int64_t emissionL_ = 0;
     bool prepared_ = false;
     bool warm_ = false;
@@ -423,7 +447,8 @@ private:
         progress_.fetch_add(1, std::memory_order_acq_rel);
         progress_.notify_all();
     }
-    bool buildJob(Job& j, int64_t spanStart, int64_t indexValue);
+    bool buildJob(Instance& in, Job& j, int64_t spanStart,
+                 int64_t indexValue);
     /// The EXACT readiness readWet() will require for position c on this
     /// instance (R52 fix): true iff the mix would read PRODUCED wet at c,
     /// or c is outside the live grid (served dry BY LAW -- deterministically,
@@ -529,7 +554,8 @@ void BankHost::requestActivate(double sampleRate, int maxBlock,
     BankPool::instance().wake();
 }
 
-bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
+bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
+                         int64_t indexValue) {
     // R53 (the curve-history law): on a RECYCLE the new window's span sits
     // ~kJobSlots*advance ahead of the old one. For the wet-grid engines the
     // shift exceeds the curve length — the new curve is entirely future,
@@ -543,10 +569,23 @@ bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
     // [The copy races nothing: the audio thread's materialisation skips
     // DEAD slots (see step 2), and the re-stamp (dead=false, then index's
     // release) publishes the copy before any new write.]
-    const int64_t oldSpan = j.spanStart;
+    // R54 (THE SPLICE CURVE-LENGTH LAW): the curve is sized for the
+    // RECYCLE to cover the whole build gap — the splice windows recycle
+    // AFTER the previous job's death (the no-holes one-cycle law), at a
+    // stream position wetLen + emissionL + kDelayMargin past the OLD span
+    // (the death cadence) + the pool's service lag; a curve shorter than
+    // that gap leaves a "middle hole" between the copy's coverage and the
+    // materialisation's from-boundary — a hole whose position carries the
+    // WORKER'S TIMING, inherited by the next generation's copy as a HEAD
+    // hole inside the engine's read range: the timing-dependent wet the
+    // 2-thread CI exposed (the wrapper's fresh-pair law failed). The
+    // sizing is a pure function of the geometry + the STABLE emission
+    // latency (the wrapper sets L once, before the stream starts) —
+    // deterministic; the allocation happens HERE, on the worker (the law).
+    const int64_t curveNeed = curveNeedBound_;
+    if (static_cast<int64_t>(j.curve.size()) != curveNeed)
+        j.curve.assign(static_cast<std::size_t>(curveNeed), 1.0);
     const int64_t curveLen = static_cast<int64_t>(j.curve.size());
-    const int64_t shift = (oldSpan >= 0 && spanStart > oldSpan) ? spanStart - oldSpan : 0;
-    const bool recycleShift = shift > 0 && shift < curveLen;
     pitchlab::EngineConfiguration ecfg;
     // The per-engine parameter bag (the collector adapter's buildEngineConfig
     // law — every key the engine declares, preset-baked by the wrapper):
@@ -640,7 +679,12 @@ bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
     } else {
         ctx.maxBlockFrames = maxBlock_;  // vardelay: the R52 law verbatim
     }
-    ctx.totalInputFrames = jobInputLen_;  // R53: the job's INPUT span
+    // R54: the job's INPUT span == the curve's length (the engine's
+    // §6.6.1 item-14 contract: curve.frames == totalInputFrames; the
+    // splice curve-length law sizes both — the wet-full feed-stop keeps
+    // the engine's true consumption bounded by the wet window).
+    ctx.totalInputFrames =
+        static_cast<pitchlab::FrameCount>(j.curve.size());
     ctx.curve = &j.curveView;
     ctx.realtime = true;  // the pool law: the engine itself never waits
     // R53 (the fill-order law — THE ELEVENTH FIX): the curve composition
@@ -652,15 +696,41 @@ bool BankHost::buildJob(Job& j, int64_t spanStart, int64_t indexValue) {
     // 1.0125 glide; the vardelay survived on its wide margins. The
     // recycled build keeps [the copied runtime history | the envelope
     // tail] — the scan's bound stays correct for both).
-    if (recycleShift) {
-        std::copy(j.curve.begin() + static_cast<std::ptrdiff_t>(shift),
-                  j.curve.end(), j.curve.begin());
-        // the future tail [curveLen - shift, curveLen): the envelope fill
-        // (the materialisation overwrites it as the stream advances).
-        fillEnvelopeRange(j.curve, curveLen - shift, curveLen);
-    } else {
-        fillEnvelope(j.curve);
+    // R54 (THE HISTORY-RING SNAPSHOT — the collector's lane pattern): the
+    // recycled window's curve head is the TRUE materialised glide history,
+    // snapshotted from the per-instance history ring — NOT the dying job's
+    // curve (the R53 copy carried the previous generation's
+    // timing-dependent prefill boundary INSIDE the engine's read range:
+    // the run-to-run wet divergence the 2-thread CI exposed). The ring is
+    // the single continuous record (the materialisation appends every
+    // block); the snapshot covers [span, min(span+curveNeed, stream)) —
+    // always fully behind the stream for the splice recycle (the death
+    // cadence) — and the envelope prefill covers the future tail. The
+    // LIVE materialisation continues writing the job's curve beyond the
+    // build-time stream (its from-boundary), so every frame the engine
+    // ever reads at [0, consumed <= stream-span) is the TRUE value; the
+    // prepare-time scan's view of the not-yet-streamed tail is the
+    // envelope bound (the collector's prefill philosophy: the scan bounds
+    // the worst case — the sizing is a bound, never a value shaper).
+    {
+        const int64_t streamNow =
+            inFrontier_.load(std::memory_order_acquire);
+        const int64_t snapEnd =
+            std::min(spanStart + curveLen, streamNow);
+        if (spanStart < snapEnd) {
+            for (int64_t q = spanStart; q < snapEnd; ++q)
+                j.curve[static_cast<std::size_t>(q - spanStart)] =
+                    in.histRing_.at(q);
+            fillEnvelopeRange(j.curve, snapEnd - spanStart, curveLen);
+        } else {
+            fillEnvelope(j.curve);  // the future-span build (the wet-grid
+                                    // recycle: the span is ahead of the
+                                    // stream — the full prefill, the R52 law)
+        }
     }
+    j.curveView.ratio = j.curve.data();
+    j.curveView.frames = static_cast<pitchlab::FrameCount>(j.curve.size());
+    j.curveView.sampleRate = fs_;
     try {
         j.engine->configure(ecfg);
         j.engine->prepare(ctx);
@@ -859,6 +929,9 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
                            static_cast<double>(wetLen_) * envMax_)) +
                        kKernelMargin + kLatencySafety;
         pacingLead_ = 0;  // self-paced (the splice class)
+        envAlternate_ = false;  // the collector's prefillCurve: timepitch
+                                // scans r_max (the uniform policy; the
+                                // alternate is the vardelay/varispeed law)
     } else if (id == "native.timepitch") {
         // R54: the timepitch fixed/adaptive WET-GRID (the collector's
         // host-path law): the seam is the window N; Λ = N + 2K + 256 (the
@@ -921,6 +994,14 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     if (lat <= 0) return false;
     latency_ = lat;
     emissionL_ = latency_;  // the wrapper corrects via setEmissionLatency
+    // R54: the splice curve-need bound (THE CURVE-LENGTH LAW — the single
+    // sizing constant the recycled curves, the job input spans and the
+    // history ring share; computed BEFORE the first buildJob).
+    curveNeedBound_ =
+        std::max<int64_t>(jobInputLen_,
+                          spliceMode_ ? (wetLen_ + emissionL_ + kDelayMargin +
+                                         kHistoryLag)
+                                      : jobInputLen_);
     wetGainCur_ = 1.0;
     wetGainTarget_.store(1.0, std::memory_order_relaxed);
     wetGainStep_ = 1.0 / std::max(1.0, kWetGainRampSeconds * fs_);
@@ -930,7 +1011,11 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     // slack (R53: jobInputLen_, not wetLen_ — the splice jobs read further
     // ahead than their wet windows).
     const int64_t inCap =
-        2 * jobInputLen_ + emissionL_ + kDelayMargin + 2 * maxBlock_ + 4096;
+        2 * std::max<int64_t>(jobInputLen_,
+                              spliceMode_ ? (wetLen_ + emissionL_ +
+                                             kDelayMargin + kHistoryLag)
+                                          : jobInputLen_) +
+        emissionL_ + kDelayMargin + 2 * maxBlock_ + 4096;
     inRing_.allocate(inCap);
 
     // The wet ring: production runs ahead of the (delayed) emission reads by
@@ -944,6 +1029,12 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
         // §11.3 stagger law, ON TOP of the activation gate: the grid opens
         // at the fixed gate; the per-instance stagger spreads the seams.
         in.base = activationGate_ + (v * advance_) / instances_;
+        // R54: the per-instance glide-history ring (the snapshot source
+        // for the recycled splice windows' curve heads — the collector's
+        // lane pattern). The capacity covers the build gap (the death
+        // cadence + the service lag) with the curve-length law's margin.
+        in.histRing_.allocate(curveNeedBound_ + kDelayMargin +
+                              4 * maxBlock_ + 4096);
         for (int s = 0; s < kJobSlots; ++s) {
             Job& j = in.jobs[static_cast<std::size_t>(s)];
             // R53: the curve spans the job's INPUT span (the wet-grid's
@@ -951,7 +1042,8 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
             // envelope-scoped read reach — the collector's split).
             j.curve.assign(static_cast<std::size_t>(jobInputLen_), 1.0);
             j.curveView.ratio = j.curve.data();
-            j.curveView.frames = jobInputLen_;
+            j.curveView.frames = static_cast<pitchlab::FrameCount>(
+                j.curve.size());  // R54: the per-slot size (the resize law)
             j.curveView.sampleRate = fs_;
             j.wet.allocate(wetCap);
             j.engine = exteng::makeEngine(cfg.engineId);
@@ -976,7 +1068,7 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
         Instance& in = inst_[static_cast<std::size_t>(v)];
         for (int64_t k = 0; k < kJobSlots; ++k) {
             Job& j = in.jobs[static_cast<std::size_t>(k % kJobSlots)];
-            if (!buildJob(j, jobSpanStart(v, k), k)) return false;
+            if (!buildJob(in, j, jobSpanStart(v, k), k)) return false;
             in.desired[static_cast<std::size_t>(k % kJobSlots)]
                 .store(k, std::memory_order_relaxed);
         }
@@ -1094,6 +1186,14 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
     inFrontier_.store(streamPos_, std::memory_order_release);
 
     // ---- 2) glide materialisation (per voice, into covering jobs) --------
+    // R54: THE HISTORY RING IS THE PRIMARY RECORD — the glide values are
+    // materialised ONCE per instance into the per-instance ring (the
+    // collector's lane pattern), and the LIVE jobs' curves are filled FROM
+    // the ring (a plain copy — the same values, the same order). The ring
+    // is the snapshot source for the recycled windows' curve heads (the
+    // R53 per-job copy carried the previous generation's timing-dependent
+    // prefill boundary — the 2-thread CI's wet divergence; see buildJob).
+    // Bounded per block (n doubles), allocation-free: the audio-thread law.
     for (int v = 0; v < instances_; ++v) {
         Instance& in = inst_[static_cast<std::size_t>(v)];
         if (!in.hasGlide) continue;
@@ -1102,39 +1202,37 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
         double cur = in.glideCur;
         const int64_t m = in.materialised;
         const int64_t upto = streamPos_;
+        // R53 (the domain-clamp law, write side): the WRITTEN value is
+        // clamped into the engine's domain (a voice beyond the edge sings
+        // at the edge); the glide state itself stays raw so the voice
+        // re-enters the domain the moment the recipe returns it.
+        const double lo = envMin_, hi = envMax_;
+        // (a) the ring append [m, upto) — the primary record
+        for (int64_t q = m; q < upto; ++q) {
+            const double c = cur < lo ? lo : (cur > hi ? hi : cur);
+            in.histRing_.at(q) = c;
+            if (gliding) cur = target + (cur - target) * kGlideMult;
+        }
+        // (b) the live jobs' curves — copies from the ring
         for (int s = 0; s < kJobSlots; ++s) {
             Job& j = in.jobs[static_cast<std::size_t>(s)];
             const int64_t idx = j.index.load(std::memory_order_acquire);
             if (idx < 0) continue;
-            // R53: a DEAD slot's curve is frozen — never materialised (the
-            // recycle's curve-history copy reads it undisturbed; the
-            // re-stamp publishes the copy before any new write).
+            // R53: a DEAD slot's curve is frozen — never materialised.
             if (j.dead.load(std::memory_order_acquire)) continue;
             const int64_t span = j.spanStart;  // stable while live (the
                                                // death/re-stamp ordering)
             const int64_t from = std::max(m, span);
-            // R53: the curve covers the job's INPUT span (jobInputLen_ —
-            // the splice jobs' curves reach beyond their wet windows).
-            const int64_t to = std::min(upto, span + jobInputLen_);
+            // R53: the curve covers the job's INPUT span; R54: the splice
+            // curve-length law sizes the recycled curves beyond it — the
+            // per-slot size is the bound.
+            const int64_t to = std::min(
+                upto, span + static_cast<int64_t>(j.curve.size()));
             if (to <= from) continue;
             double* curve = j.curve.data();
-            const int64_t base = span;
-            // R53 (the domain-clamp law, write side): the WRITTEN value is
-            // clamped into the engine's domain (a voice beyond the edge
-            // sings at the edge); the glide state itself stays raw so the
-            // voice re-enters the domain the moment the recipe returns it.
-            const double lo = envMin_, hi = envMax_;
-            if (gliding) {
-                for (int64_t q = from; q < to; ++q) {
-                    const double c = cur < lo ? lo : (cur > hi ? hi : cur);
-                    curve[static_cast<std::size_t>(q - base)] = c;
-                    cur = target + (cur - target) * kGlideMult;
-                }
-            } else {
-                const double c = cur < lo ? lo : (cur > hi ? hi : cur);
-                std::fill(curve + static_cast<std::size_t>(from - base),
-                          curve + static_cast<std::size_t>(to - base), c);
-            }
+            for (int64_t q = from; q < to; ++q)
+                curve[static_cast<std::size_t>(q - span)] =
+                    in.histRing_.at(q);
         }
         in.glideCur = cur;
         in.materialised = upto;
@@ -1292,7 +1390,34 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
             if (c < activationGate_ || c >= p) continue;
             double wet = 0.0;
             bool seam = false;
-            if (readWet(in, c, wet, seam)) {
+            // R54 (THE PER-POSITION OFFLINE WAIT — the residual
+            // nondeterminism's fix): the R52/R53 allReady pre-probe
+            // verified only the monotone BREAKPOINTS of the readiness
+            // function; the retire/adopt boundary and the production
+            // frontier can leave a mid-window position unready at the mix
+            // moment — a TIMING-DEPENDENT dry (the 2-thread CI's fresh-
+            // pair divergence: identical wet content, different dry
+            // positions). The OFFLINE lane now retries the position
+            // (bounded by the same 10 s deadline class) until the wet
+            // arrives OR readyForMix declares it dry-by-law (the
+            // deterministic law positions — never waited on); the
+            // REALTIME lane is untouched (never waits, counts the dry —
+            // the two-lane law verbatim).
+            bool got = readWet(in, c, wet, seam);
+            if (!got && !realtime && !failed) {
+                const auto deadline = std::chrono::steady_clock::now() +
+                                      std::chrono::milliseconds(
+                                          kOfflineWaitMaxMs);
+                while (!got) {
+                    if (readyForMix(in, c)) break;  // dry by LAW — the
+                                                    // wait cannot close it
+                    if (std::chrono::steady_clock::now() >= deadline) break;
+                    telemetrySnapshot_.offlineWaits++;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    got = readWet(in, c, wet, seam);
+                }
+            }
+            if (got) {
                 outL[i] += static_cast<float>(wet * gL * gBank);
                 outR[i] += static_cast<float>(wet * gR * gBank);
                 telemetrySnapshot_.wetVoiceFrames++;
@@ -1365,7 +1490,9 @@ void BankHost::produceJob(Instance& in, Job& j) {
     // R53: the INPUT span (the feed bound — the splice jobs read further
     // than their wet windows) and the WET span (the output cap) are
     // DISTINCT; on the wet-grid engines they are the same number.
-    const int64_t inSpan = jobInputLen_;
+    // R54: the per-job input span follows the curve's sizing (the splice
+    // curve-length law; the wet-grid unchanged at jobInputLen_ == wetLen_).
+    const int64_t inSpan = static_cast<int64_t>(j.curve.size());
     const int64_t wetSpan = wetLen_;
     const int64_t frontier = inFrontier_.load(std::memory_order_acquire);
     const int64_t mat = in.materialisedPub.load(std::memory_order_acquire);
@@ -1544,7 +1671,7 @@ bool BankHost::tryRunWork() {
                 if (j.busy.compare_exchange_strong(expected, true,
                                                    std::memory_order_acq_rel)) {
                     const int64_t next = idx + kJobSlots;  // ONE cycle: no holes
-                    if (buildJob(j, jobSpanStart(v, next), next)) {
+                    if (buildJob(in, j, jobSpanStart(v, next), next)) {
                         jobsRecycled_.fetch_add(1, std::memory_order_relaxed);
                     }
                     j.busy.store(false, std::memory_order_release);

@@ -440,6 +440,19 @@ add_executable(octavox_r54_pv_reach_probe
 target_link_libraries(octavox_r54_pv_reach_probe PRIVATE octavox_exteng)
 set_source_files_properties(cli/r54_pv_reach_probe.cpp PROPERTIES
     COMPILE_OPTIONS "-std=c++20")
+# R54 investigation: the timepitch any-block-split determinism probe (temporary)
+add_executable(octavox_r54_tp_split_probe
+    cli/r54_timepitch_split_probe.cpp
+)
+target_link_libraries(octavox_r54_tp_split_probe PRIVATE octavox_exteng)
+set_source_files_properties(cli/r54_timepitch_split_probe.cpp PROPERTIES
+    COMPILE_OPTIONS "-std=c++20")
+add_executable(octavox_r54_kernel_pair_probe
+    cli/r54_kernel_pair_probe.cpp
+)
+target_link_libraries(octavox_r54_kernel_pair_probe PRIVATE octavox_exteng)
+set_source_files_properties(cli/r54_kernel_pair_probe.cpp PROPERTIES
+    COMPILE_OPTIONS "-std=c++20")
 target_link_libraries(octavox_r52_capacity PRIVATE octavox_exteng)
 if(MSVC)
     set_source_files_properties(cli/r52_capacity.cpp PROPERTIES
