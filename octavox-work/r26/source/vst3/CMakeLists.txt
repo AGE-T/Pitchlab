@@ -182,6 +182,7 @@ add_library(octavox_core_vst3 STATIC
     ../exteng/engines/varispeed_engine.cpp
     ../exteng/engines/timepitch_engine.cpp
     ../exteng/engines/signalsmith_engine.cpp
+    ../exteng/engines/world_engine.cpp
     ../exteng/analysis/spectral.cpp
     ../exteng/analysis/pitch_tracker.cpp
     ../exteng/analysis/pitch_tracker_streaming.cpp
@@ -195,12 +196,41 @@ set_source_files_properties(
     ../exteng/engines/varispeed_engine.cpp
     ../exteng/engines/timepitch_engine.cpp
     ../exteng/engines/signalsmith_engine.cpp
+    ../exteng/engines/world_engine.cpp
     ../exteng/analysis/spectral.cpp
     ../exteng/analysis/pitch_tracker.cpp
     ../exteng/analysis/pitch_tracker_streaming.cpp
     ../src/voice_bank_host.cpp
     PROPERTIES COMPILE_OPTIONS "-std=c++20;-ffp-contract=off")
 target_include_directories(octavox_core_vst3 PUBLIC ../include ../src ../exteng)
+# R55: the vendored WORLD vocoder library (modified-BSD, the ORIGIN.toml
+# pin under ../exteng/world/) — a SEPARATE static library, the collector's
+# own pitchlab_world target mirrored (the vendored -w lane; PIC for the
+# shared module; -ffp-contract=off pins our builds' determinism).
+add_library(octavox_world_vst3 STATIC
+    ../exteng/world/src/cheaptrick.cpp
+    ../exteng/world/src/codec.cpp
+    ../exteng/world/src/common.cpp
+    ../exteng/world/src/d4c.cpp
+    ../exteng/world/src/dio.cpp
+    ../exteng/world/src/fft.cpp
+    ../exteng/world/src/harvest.cpp
+    ../exteng/world/src/matlabfunctions.cpp
+    ../exteng/world/src/stonemask.cpp
+    ../exteng/world/src/synthesis.cpp
+    ../exteng/world/src/synthesisrealtime.cpp)
+target_include_directories(octavox_world_vst3 SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/../exteng/world/src)
+target_compile_features(octavox_world_vst3 PRIVATE cxx_std_20)
+set_target_properties(octavox_world_vst3 PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(octavox_world_vst3 PRIVATE /W0)
+    target_compile_definitions(octavox_world_vst3 PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(octavox_world_vst3 PRIVATE -w -ffp-contract=off)
+endif()
+target_link_libraries(octavox_core_vst3 PUBLIC octavox_world_vst3)
 # R54: the Signalsmith Stretch 1.4.0 + signalsmith-linear 0.6.4 vendoring
 # (MIT, the ORIGIN.toml pins) — SYSTEM headers (the collector's own
 # third-party rule; the engine wrapper guards the include with pragmas).
@@ -642,6 +672,13 @@ add_executable(octavox_r52_coexistence
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../r52/probe/r52_coexistence.cpp
     ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
 )
+# R55: the deep-bank coexistence probe (R49 vs R55 bundles: the WORLD
+# selector 6 live + deterministic + the gates, beside the R52 law set)
+add_executable(octavox_r55_coexistence
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../r55/probe/r55_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp
+)
 if(WIN32)
     target_sources(octavox_r52_coexistence PRIVATE
         ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
@@ -653,10 +690,12 @@ else()
         ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
 endif()
 target_link_libraries(octavox_r52_coexistence sdk sdk_hosting)
+target_link_libraries(octavox_r55_coexistence sdk sdk_hosting)
 target_include_directories(octavox_r52_coexistence PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})
 if(NOT MSVC)
     target_compile_options(octavox_r52_coexistence PRIVATE -Wall -Wextra)
+    target_compile_options(octavox_r55_coexistence PRIVATE -Wall -Wextra)
 endif()
 
 # ---------------------------------------------------------------------------

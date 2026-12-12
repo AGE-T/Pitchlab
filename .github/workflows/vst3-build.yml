@@ -12,7 +12,7 @@
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 50 + module-integration 19 + UI 17 tests
+#                 -> wrapper 55 + module-integration 19 + UI 17 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -74,14 +74,14 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R54
+  BUNDLE: PitchLab_Lagrange6_Balanced_R55
 
 jobs:
   # --------------------------------------------------------------------------
   # The DSP core: the case suite (R49: 177), Release + ASan/UBSan legs
   # --------------------------------------------------------------------------
   linux-core:
-    name: "Linux DSP core - the case suite (177 cases; Release + ASan/UBSan) + the per-engine bank capacity gates (R54: all six HARD)"
+    name: "Linux DSP core - the case suite (177 cases; Release + ASan/UBSan) + the per-engine bank capacity gates (R55: all seven HARD)"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -134,7 +134,7 @@ jobs:
       # §4, ROUND54 §1); the runner box measures the LAW, not the whole
       # table -- the full run proved a 40+ minute leg on the shared vCPU.]
       # ----------------------------------------------------------------------
-      - name: R54 bank capacity (the per-engine admission gates, all six HARD)
+      - name: R55 bank capacity (the per-engine admission gates, all seven HARD)
         run: |
           set -euo pipefail
           cmake --build build_core -j"$(nproc)" --target octavox_r52_capacity
@@ -143,10 +143,22 @@ jobs:
               0) echo vardelay;; 1) echo pv_classic;; 2) echo pv_phaselocked;;
               3) echo varispeed;; 4) echo timepitch;; 5) echo signalsmith;; esac)
             ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine $e \
-              --json evidence_ci/r54_capacity_gate_$name.json 2>&1 \
-              | tee evidence_ci/r54_capacity_gate_$name\_stdout.txt
-            grep -q "ALL MEASURED GATES HOLD" evidence_ci/r54_capacity_gate_$name\_stdout.txt
+              --json evidence_ci/r55_capacity_gate_$name.json 2>&1 \
+              | tee evidence_ci/r55_capacity_gate_$name\_stdout.txt
+            grep -q "ALL MEASURED GATES HOLD" evidence_ci/r55_capacity_gate_$name\_stdout.txt
           done
+          # R55: the DEEP BANK's gate — native.world under the §11.2
+          # class-graded admission cap. The 4-vCPU runner class (2 pool
+          # threads) caps at 3 WORLD instances (the measured RTF 0.416,
+          # the 1.44x safety factor); the CI gates the CONSERVATIVE
+          # cardinality 2 (the R52-R54 precedent: the runner's shared
+          # vCPUs measure their own row, the tool prints the class cap),
+          # the 16-instance verbatim law is EXEMPT for the heavy class
+          # (the cap IS the law).
+          ./build_core/octavox_r52_capacity --gate --gate-hard 2 --engine 6 \
+            --json evidence_ci/r55_capacity_gate_world.json 2>&1 \
+            | tee evidence_ci/r55_capacity_gate_world_stdout.txt
+          grep -q "ALL MEASURED GATES HOLD" evidence_ci/r55_capacity_gate_world_stdout.txt
 
       - name: Job summary
         if: always()
@@ -172,7 +184,7 @@ jobs:
   # The Linux VST3 bundle: build + the full verification battery
   # --------------------------------------------------------------------------
   linux-vst3:
-    name: Linux VST3 bundle - build + 50/19/17/47 verification
+    name: Linux VST3 bundle - build + 55/19/17/47 verification
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:

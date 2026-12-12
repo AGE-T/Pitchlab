@@ -97,6 +97,21 @@ struct BankTelemetry {
     uint64_t jobsCompleted = 0;           // jobs that produced their full wet
     uint64_t jobsRecycled = 0;            // slot re-stamps by workers
     uint64_t offlineWaits = 0;            // offline-lane bounded waits taken
+    uint64_t jobsLate = 0;                // R55: the STARVATION telemetry —
+                                          // steady-state dry EVENTS: a maximal
+                                          // consecutive run of dry voice-frames
+                                          // served PAST the warm horizon (per
+                                          // voice: one event = one job hand-over
+                                          // or production gap that reached the
+                                          // mix — 0 in every admitted
+                                          // configuration; the warm-up band's
+                                          // dry frames are NOT events, they are
+                                          // the law, counted in
+                                          // dryFallbackVoiceFrames only)
+    uint64_t starvedVoiceFrames = 0;      // R55: the frames behind the events
+                                          // (the severity — the admission
+                                          // table's dry% column derives from
+                                          // this over the served total)
     bool failed = false;                  // a fault invalidated the bank (retire)
 };
 
@@ -125,7 +140,16 @@ struct BankConfig {
     int signalsmithPreset = 0;       // R54: 0 default / 1 cheaper (the
                                      // library preset — the latency bound
                                      // follows)
-    int instances = 16;              // per-voice cardinality (<= kMaxBankVoices)
+    int worldF0Method = 0;           // R55: native.world's F0 method —
+                                     // 0 = DIO (fast, the bank preset),
+                                     // 1 = Harvest (accurate; the R56
+                                     // preset-pack axis). The Λ is the
+                                     // SAME for both (the collector's own
+                                     // measured 80 ms headroom law)
+    int instances = 16;              // per-voice cardinality (<= kMaxBankVoices;
+                                     // R55: native.world clamps to
+                                     // kWorldBankInstanceCap — the §11.2
+                                     // heavy-class admission law)
 };
 
 /// The motor API (§11.1): what the recipe layers already drive, lifted to an
@@ -192,13 +216,49 @@ public:
 
 constexpr int kMaxBankVoices = 16;
 
+/// (forward: the process-wide pool size — defined below, used by the
+/// class-graded admission cap above it)
+int poolThreadCount();
+
+/// R55: the WORLD bank's ADMISSION CAP CEILING (the §11.2 heavy-class law:
+/// "per section + admission cap (3–6, re-measured under the deep L)" —
+/// the re-measured law's upper bound; the largest machine class's row).
+constexpr int kWorldBankInstanceCap = 6;
+
+/// R55: the WORLD bank's CLASS-GRADED admission cap — the static measured
+/// table's row for THIS machine (the R51 admission policy: static and
+/// measured first; dynamic RTF-based capping is a later extension). The
+/// measured 1-instance RTF of the DIO bank preset is 0.416 total-CPU per
+/// audio-second (the 2-core sandbox class; the 4-vCPU CI runner measures
+/// its own row inside the delivery CI) — the cap grants 5 instances per
+/// 3 pool threads (the RTF with a 1.44x safety factor: the seam transits
+/// + the in-flight chunk depth + the measurement noise of the shared
+/// classes), clamped to [1, kWorldBankInstanceCap]:
+///   1 pool thread (2-3 hw cores)  -> 1 instance
+///   2 pool threads (4-5 hw cores)  -> 3
+///   3 pool threads                 -> 5
+///   4+ pool threads (8+ hw cores)  -> 6 (the §11.2 ceiling)
+/// The kernel CLAMPS the WORLD bank's instance count to this at prepare
+/// (a voice over the cap stays on bank 0 — the frozen core's path; never
+/// a fault); the wrapper bakes the same number into its WORLD preset
+/// (the two agree by law — ONE definition, here).
+inline int worldInstanceCap() {
+    const int pool = poolThreadCount();
+    int n = (pool * 5) / 3;  // floor(pool / 0.6) — the measured law
+    if (n < 1) n = 1;
+    if (n > kWorldBankInstanceCap) n = kWorldBankInstanceCap;
+    return n;
+}
+
 /// Construct a bank for an engine id (nullptr for an unknown engine — the
 /// wrapper treats that as an inert bank slot). R53: the four spectral-bank
 /// engines (vardelay, pv.classic, pv.phaselocked, varispeed). R54: +
 /// native.timepitch (the mode-scoped geometry: fixed/adaptive the wet-grid,
 /// psync/fd the windowed-splice with the tracker warm-up window) and
 /// native.signalsmith (the time-aligned wet-grid, the job input extended by
-/// the library latency).
+/// the library latency). R55: + native.world (the DEEP BANK — the wet-grid
+/// time-aligned geometry with the engine's own chunk seam, the instances
+/// under the admission cap, the deep-L report).
 std::unique_ptr<IVoiceBank> makeBank(const char* engineId);
 
 /// The process-wide pool size (the WORLD law: clamp(cores - 2, 1, 8)).

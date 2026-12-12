@@ -107,6 +107,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -3342,9 +3343,13 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     appended to the engine selector [0..3, the append-only choice law],
     //     the windowed-splice geometry + the swap machinery + the L-report
     //     timer; NO new parameters -- the blob stays v11, the core 16.15.0).
+    //     R55: 1.16.0 (the Deep Banks; native.world appended to the engine
+    //     selector [0..6, the append-only choice law], the class-graded
+    //     admission cap + the starvation telemetry + the emission pump; NO
+    //     new parameters -- the blob stays v11, the core 16.15.0).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.15.0") == 0,
-              "the plugin version must be 1.15.0 (the R54 Character Banks "
+        check(c, std::strcmp(wrap::kPluginVersion, "1.16.0") == 0,
+              "the plugin version must be 1.16.0 (the R55 Deep Banks "
               "round; 80-param surface unchanged, 16.15.0 core)");
     }
 }
@@ -5516,6 +5521,296 @@ static void caseBankTimepitchFdIdentity(CaseResult& c) {
     }
 }
 
+
+// [R55-1] THE WORLD WET LAW (the deep bank's crown): the WORLD vocoder
+// wet is LIVE past the deep gate (Λ = worldLatencyFrames 10,320 + 96 +
+// 2*4096 = 18,632 @48k ≈ 0.39 s; the render passes the gate + Λ + the
+// warm law), a FRESH PAIR renders BIT-IDENTICALLY (the engine's declared
+// Deterministic class -- the double-precision WORLD analysis, the
+// collector's own doctrine: cross-build bit-exact, unlike the float
+// class), and the MIX GATE at 0 folds back to the default bit-exactly.
+static void caseBankWorldWetLaw(CaseResult& c) {
+    const int blocks = 240;  // ~5.1 s @48k -- past the deep gate + warm
+    std::vector<float> def, wetA, wetB, mix0;
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 6, blocks);
+    bankRenderOffline(wetA, true, 1.0, 0.0, 1.0, 6, blocks);
+    bankRenderOffline(wetB, true, 1.0, 0.0, 1.0, 6, blocks);
+    bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, 6, blocks);
+    const long dA = diffCountVec(wetA, def);
+    addValue(c, "world_wet_vs_default_diffs", static_cast<double>(dA));
+    check(c, dA > 1000, "the WORLD bank wet is live (the deep bank sings)");
+    const long dPair = diffCountVec(wetA, wetB);
+    addValue(c, "world_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "a fresh WORLD pair renders bit-identically (the engine's "
+          "Deterministic class: the double-precision analysis + the fixed "
+          "4-part frame partition, core-count-independent)");
+    const long dM = diffCountVec(mix0, def);
+    addValue(c, "world_mix0_vs_default_diffs", static_cast<double>(dM));
+    check(c, dM == 0, "WORLD mix 0 folds back to the default");
+}
+
+// [R55-2] THE R55 Λ LAW (the deep bank's live report): the WORLD chain Λ
+// (worldLatencyFrames 10,320 + margins 96 + the R54 read-tail 2*maxBlock
+// 8,192 = 18,608 at this 4096-declared setup) EXCEEDS the core's 2,304
+// -- the plugin's deep-L report (~0.39 s @48k) goes live once the
+// activation publishes (align-all: the core's voices compensate to the
+// deepest active bank).
+static void caseBankR55LatencyLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    namespace bk = octavox::bank;
+    const int N = 1024;
+    auto* p = makeProcessor(Setup{}, 1);
+    ParameterChanges ch;
+    addEvent(ch, ParamId::kBypass, 0, 0.0);
+    addEvent(ch, ParamId::kWetDry, 0, 1.0);
+    addEvent(ch, vw::kBankMaster, 0,
+             vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+    addEvent(ch, vw::bankEnableId(0), 0,
+             vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+    addEvent(ch, vw::bankMixId(0), 0,
+             vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+    addEvent(ch, vw::bankEngineId(0), 0,
+             vw::normalizedFromPlain(vw::bankEngineId(0), 6.0));
+    std::vector<float> in(static_cast<std::size_t>(N), 0.1f);
+    float* inP[1] = {in.data()};
+    std::vector<float> out(static_cast<std::size_t>(N));
+    float* outP[1] = {out.data()};
+    // drive offline until the activation publishes (the async law)
+    uint32 lat = 0;
+    for (int b = 0; b < 400; ++b) {
+        driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+        lat = p->getLatencySamples();
+        if (lat >= 18608) break;  // the composed deep-L published
+    }
+    addValue(c, "world_live_latency_frames", static_cast<double>(lat));
+    check(c, lat == 18608,
+          "the WORLD bank reports the deep chain-L (worldLatencyFrames "
+          "10,320 + margins 96 + the R54 read-tail 2*4096 = 18,608)");
+    p->terminate();
+    p->release();
+}
+
+// [R55-3] THE ADMISSION CAP LAW (kernel-level, the §11.2 heavy class):
+// a WORLD bank prepared with instances=16 CLAMPS to worldInstanceCap()
+// (the class-graded static measured table: 5 instances per 3 pool
+// threads, [1, 6]); the voices over the cap stay on the frozen core
+// (never a fault). A vardelay bank at 16 stays 16 (the cap is the
+// heavy-class law, not a general cardinality change).
+static void caseBankWorldAdmissionCapLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    const int expect = bk::worldInstanceCap();
+    addValue(c, "world_instance_cap_this_class", static_cast<double>(expect));
+    check(c, expect >= 1 && expect <= bk::kWorldBankInstanceCap,
+          "the class-graded cap is inside the §11.2 band [1, 6]");
+    const int N = 1024;
+    // (1) the WORLD bank: 16 requested -> the cap
+    {
+        auto host = bk::makeBank("native.world");
+        check(c, host != nullptr, "the WORLD bank constructs");
+        if (!host) return;
+        bk::BankConfig cfg;
+        cfg.engineId = "native.world";
+        cfg.worldF0Method = 0;
+        cfg.instances = 16;  // the full choir requested
+        host->setRealtimeLane(false);
+        host->requestActivate(48000.0, N, cfg);
+        std::vector<float> in(static_cast<std::size_t>(N), 0.0f);
+        std::vector<float> oL(static_cast<std::size_t>(N)), oR(static_cast<std::size_t>(N));
+        for (int b = 0; b < 600 && !host->activationDone(); ++b)
+            host->process(in.data(), oL.data(), oR.data(), N);
+        check(c, host->activationDone(), "the WORLD bank activates (48000)");
+        // the clamp is observable through the telemetry's voice-frame
+        // accounting: apply 16 voices, drive a short window, and confirm
+        // the SERVED voice-frames never exceed cap * frames (the voices
+        // over the cap contribute nothing).
+        host->setVoices(16);
+        for (int v = 0; v < 16; ++v) {
+            bk::VoiceSurface s;
+            s.active = true;
+            s.ratio = 1.0 + 0.0125 * v;
+            s.gainL = s.gainR = 0.5;
+            s.delaySamples = 256.0;
+            host->applyVoice(v, s);
+        }
+        const int blocks = 200;  // 102,400 fr: past the 24,000-fr gate
+        for (int b = 0; b < blocks; ++b)
+            host->process(in.data(), oL.data(), oR.data(), N);
+        const bk::BankTelemetry& t = host->telemetry();
+        const uint64_t served = t.wetVoiceFrames + t.dryFallbackVoiceFrames;
+        const uint64_t bound =
+            static_cast<uint64_t>(expect) * static_cast<uint64_t>(blocks) *
+            static_cast<uint64_t>(N);
+        addValue(c, "world_served_voice_frames", static_cast<double>(served));
+        addValue(c, "world_cap_served_bound", static_cast<double>(bound));
+        check(c, served <= bound,
+              "the WORLD bank serves at most cap voices (the §11.2 clamp; "
+              "the voices over the cap stay on the frozen core)");
+    }
+    // (2) the vardelay bank: 16 stays 16 (the cap is WORLD-only)
+    {
+        auto host = bk::makeBank("native.vardelay");
+        if (!host) return;
+        bk::BankConfig cfg;
+        cfg.engineId = "native.vardelay";
+        cfg.instances = 16;
+        host->setRealtimeLane(false);
+        host->requestActivate(48000.0, N, cfg);
+        std::vector<float> in(static_cast<std::size_t>(N), 0.0f);
+        std::vector<float> oL(static_cast<std::size_t>(N)), oR(static_cast<std::size_t>(N));
+        for (int b = 0; b < 600 && !host->activationDone(); ++b)
+            host->process(in.data(), oL.data(), oR.data(), N);
+        check(c, host->activationDone(), "the vardelay bank activates");
+        host->setVoices(16);
+        for (int v = 0; v < 16; ++v) {
+            bk::VoiceSurface s;
+            s.active = true;
+            s.ratio = 1.0 + 0.0125 * v;
+            s.gainL = s.gainR = 0.5;
+            s.delaySamples = 256.0;
+            host->applyVoice(v, s);
+        }
+        const int blocks = 200;  // the SAME window: past the gate + warm
+        for (int b = 0; b < blocks; ++b)
+            host->process(in.data(), oL.data(), oR.data(), N);
+        const bk::BankTelemetry& t = host->telemetry();
+        const uint64_t served = t.wetVoiceFrames + t.dryFallbackVoiceFrames;
+        // the 16-voice scale: the serving window past the gate (24,000)
+        // and the vardelay's own Λ (2,144) + margin is at least 60,000
+        // frames of the 102,400 driven -- 16 voices x that window, with
+        // a generous 2x slack for the seam transits' dry substitutions.
+        const uint64_t floor16 =
+            static_cast<uint64_t>(16) * 30000;
+        addValue(c, "vardelay_served_voice_frames", static_cast<double>(served));
+        check(c, served >= floor16,
+              "the vardelay bank still serves all 16 voices (the cap is "
+              "the heavy-class law, not a general cardinality change)");
+    }
+}
+
+// [R55-4] THE STARVATION TELEMETRY LAW (kernel-level, the §11.2
+// instrument): an ADMITTED WORLD config driven on the OFFLINE lane counts
+// ZERO steady-state starvation (jobsLate == 0, starvedVoiceFrames == 0 --
+// every wet frame arrives, bit-exact); the same bank driven on the
+// REALTIME lane at an UNPACED sprint (the drive outruns the pool by
+// construction) counts the starve events and frames (the instrument
+// WORKS -- the admission table's own columns).
+static void caseBankWorldStarvationTelemetryLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    const int N = 1024;
+    auto host = bk::makeBank("native.world");
+    check(c, host != nullptr, "the WORLD bank constructs");
+    if (!host) return;
+    bk::BankConfig cfg;
+    cfg.engineId = "native.world";
+    cfg.worldF0Method = 0;
+    cfg.instances = 1;  // the admitted config on every class (>= 1)
+    host->setRealtimeLane(false);
+    host->requestActivate(48000.0, N, cfg);
+    std::vector<float> in(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    std::vector<float> oL(static_cast<std::size_t>(N)), oR(static_cast<std::size_t>(N));
+    for (int b = 0; b < 900 && !host->activationDone(); ++b)
+        host->process(in.data(), oL.data(), oR.data(), N);
+    check(c, host->activationDone(), "the WORLD bank activates");
+    host->setVoices(1);
+    bk::VoiceSurface s;
+    s.active = true; s.ratio = 1.0; s.gainL = s.gainR = 0.5;
+    s.delaySamples = 256.0;
+    host->applyVoice(0, s);
+    // (1) the OFFLINE admitted drive: past the warm horizon (gate 0.5 s +
+    // Λ 0.26 s + wetLen/4 0.5 s ≈ 62k frames -> 61 blocks) + margin
+    const int offBlocks = 140;
+    for (int b = 0; b < offBlocks; ++b)
+        host->process(in.data(), oL.data(), oR.data(), N);
+    const bk::BankTelemetry& t1 = host->telemetry();
+    addValue(c, "world_offline_starve_events",
+             static_cast<double>(t1.jobsLate));
+    addValue(c, "world_offline_starved_frames",
+             static_cast<double>(t1.starvedVoiceFrames));
+    check(c, t1.jobsLate == 0 && t1.starvedVoiceFrames == 0,
+          "the admitted offline drive starves NOTHING (every wet frame "
+          "arrives; the emission pump + the bounded wait)");
+    // (2) the REALTIME sprint: unpaced, the drive outruns the pool -- the
+    // dry frames past the warm horizon are COUNTED (the instrument).
+    host->setRealtimeLane(true);
+    const int rtBlocks = 120;  // well past the horizon at sprint speed
+    for (int b = 0; b < rtBlocks; ++b)
+        host->process(in.data(), oL.data(), oR.data(), N);
+    const bk::BankTelemetry& t2 = host->telemetry();
+    addValue(c, "world_rt_sprint_starve_events",
+             static_cast<double>(t2.jobsLate));
+    addValue(c, "world_rt_sprint_starved_frames",
+             static_cast<double>(t2.starvedVoiceFrames));
+    addValue(c, "world_rt_sprint_dry_frames",
+             static_cast<double>(t2.dryFallbackVoiceFrames));
+    check(c, t2.jobsLate >= 1 && t2.starvedVoiceFrames > 0,
+          "the realtime sprint counts the starvation (the instrument "
+          "works: events + frames past the warm horizon)");
+}
+
+// [R55-5] THE SUPPORTED-RATE LAW (kernel-level): the WORLD engine's
+// declared set is EXACTLY 44100/48000/88200/96000 -- the kernel's
+// prepare rejects any other rate CLEANLY (the bank stays inert: the
+// async activation never publishes, the process path stays dry/core,
+// never a fault), and each declared rate ARMS.
+static void caseBankWorldSupportedRateLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    const int N = 512;
+    const double okRates[4] = {44100.0, 48000.0, 88200.0, 96000.0};
+    for (double rate : okRates) {
+        auto host = bk::makeBank("native.world");
+        if (!host) return;
+        bk::BankConfig cfg;
+        cfg.engineId = "native.world";
+        cfg.instances = 1;
+        // (the REALTIME lane for the arm poll: an unprepared bank's
+        // OFFLINE process carries the 10 s activation wait per call --
+        // a slow/failing arm would burn it every iteration; the realtime
+        // lane advances the clock without waiting, the honest poll)
+        host->setRealtimeLane(true);
+        host->requestActivate(rate, N, cfg);
+        std::vector<float> in(static_cast<std::size_t>(N), 0.0f);
+        std::vector<float> oL(static_cast<std::size_t>(N)), oR(static_cast<std::size_t>(N));
+        // (the poll carries wall time: the realtime-lane process is
+        // wait-free, so the async prepare -- the ~46 MB class on the
+        // slower rates -- needs the loop's sleeps to complete)
+        for (int b = 0; b < 20000 && !host->activationDone(); ++b) {
+            host->process(in.data(), oL.data(), oR.data(), N);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        check(c, host->activationDone(),
+              "the WORLD bank arms at the declared rate");
+    }
+    const double badRates[2] = {32000.0, 22050.0};
+    for (double rate : badRates) {
+        auto host = bk::makeBank("native.world");
+        if (!host) return;
+        bk::BankConfig cfg;
+        cfg.engineId = "native.world";
+        cfg.instances = 1;
+        host->setRealtimeLane(true);  // (the same no-wait poll law)
+        host->requestActivate(rate, N, cfg);
+        std::vector<float> in(static_cast<std::size_t>(N), 0.1f);
+        std::vector<float> oL(static_cast<std::size_t>(N)), oR(static_cast<std::size_t>(N));
+        bool contributed = false;
+        for (int b = 0; b < 400; ++b) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            host->process(in.data(), oL.data(), oR.data(), N);
+            for (int i = 0; i < N; ++i)
+                if (oL[static_cast<std::size_t>(i)] != 0.0f) contributed = true;
+        }
+        addValue(c, "world_rejected_rate_activation",
+                 host->activationDone() ? 1.0 : 0.0);
+        check(c, !host->activationDone() && !contributed,
+              "an undeclared rate leaves the bank INERT (the clean "
+              "rejection: no activation, no contribution, no fault)");
+    }
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -5598,11 +5893,20 @@ int main(int argc, char** argv) {
         {"bank_r54_latency_law", caseBankR54LatencyLaw},
         {"bank_glide_crown_both_banks", caseBankGlideCrownBothBanks},
         {"bank_timepitch_fd_identity", caseBankTimepitchFdIdentity},
+        {"bank_world_wet_law", caseBankWorldWetLaw},
+        {"bank_r55_latency_law", caseBankR55LatencyLaw},
+        {"bank_world_admission_cap_law", caseBankWorldAdmissionCapLaw},
+        {"bank_world_starvation_telemetry_law",
+         caseBankWorldStarvationTelemetryLaw},
+        {"bank_world_supported_rate_law", caseBankWorldSupportedRateLaw},
     };
 
+    const char* filter = argc > 1 ? argv[1] : nullptr;
     std::printf("%-42s %-6s %s\n", "CASE", "PASS", "MEASUREMENTS");
     std::printf("%s\n", std::string(96, '-').c_str());
     for (auto& [name, fn] : cases) {
+        if (filter != nullptr && std::strstr(name, filter) == nullptr)
+            continue;
         std::fprintf(stderr, "RUN %s\n", name);
         std::fflush(stderr);
         CaseResult cr;

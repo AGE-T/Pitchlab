@@ -133,9 +133,18 @@ struct CellResult {
     double cpuSecondsUsed = 0.0;
     double rtf = 0.0;          // cpu / audio (all threads)
     uint64_t wet = 0, dry = 0, seam = 0, jobs = 0, waits = 0;
+    uint64_t starveEvents = 0, starvedFrames = 0;  // R55: the starvation
+                                    // telemetry (steady-state dry runs past
+                                    // the warm horizon — 0 in every admitted
+                                    // config; the admission instrument's
+                                    // own counters)
     double wetFraction = 0.0;
     double deadlineOverrunMaxMs = 0.0;  // pacing health (drive-side)
 };
+
+// R55: the explicit --gate-hard override flag (main sets it; runCell reads
+// it — the operator's instrument cardinality bypasses the §11.2 clamp)
+static int gGateHardNOverride = 0;
 
 CellResult runCell(int instances, int block, double rate, double pacedSeconds,
                    bool paced, bool offlineUnit = false,
@@ -143,9 +152,12 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
     CellResult r;
     // R53: the engine parametrisation (0 vardelay [the R52 law verbatim],
     // 1/2 pv, 3 varispeed) — the same preset-baked table as the wrapper's
-    // bankConfigFor.
+    // bankConfigFor. R55: 6 = world (the deep bank — the admission-cap
+    // law: the tool drives the CAPPED cardinality; the §11.4 verbatim
+    // 16-instance law does NOT apply to the heavy class — the cap IS the
+    // law, the §11.2 table).
     const char* engineId = "native.vardelay";
-    if (engineIdx >= 1 && engineIdx <= 5)
+    if (engineIdx >= 1 && engineIdx <= 6)
         engineId = octavox::exteng::bankEngineIds()[static_cast<std::size_t>(engineIdx)];
     std::unique_ptr<IVoiceBank> bank = octavox::bank::makeBank(engineId);
     if (!bank) return r;
@@ -164,6 +176,18 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
         cfg.envelopeSemitones = 48.0;  // the engine domain caps at 4.0
     } else if (engineIdx == 5) {
         cfg.signalsmithPreset = 0;     // R54: the library default
+    } else if (engineIdx == 6) {
+        cfg.worldF0Method = 0;         // R55: DIO (the bank preset)
+        // The §11.2 admission cap law — EXCEPT under an explicit
+        // --gate-hard N (the operator's instrument asks for THAT
+        // cardinality: the CI's 2-instance gate measures the 2-instance
+        // load on ITS class; the kernel's clamp is a separate law the
+        // tool's admitted-N line prints). The matrix and the plain gate
+        // drive the DELIVERED config (the class cap — the kernel's law).
+        cfg.instances = std::min(instances,
+                                 octavox::bank::worldInstanceCap());
+        if (gGateHardNOverride > 0)
+            cfg.instances = std::min(instances, 16);
     } else {
         cfg.excursionSeconds = 0.10;   // the R52 preset-baked law
         cfg.crossfadeFrames = 1024.0;
@@ -272,6 +296,8 @@ CellResult runCell(int instances, int block, double rate, double pacedSeconds,
     r.seam = after.seamVoiceFrames - before.seamVoiceFrames;
     r.jobs = after.jobsCompleted - before.jobsCompleted;
     r.waits = after.offlineWaits - before.offlineWaits;
+    r.starveEvents = after.jobsLate - before.jobsLate;
+    r.starvedFrames = after.starvedVoiceFrames - before.starvedVoiceFrames;
     const uint64_t served = r.wet + r.dry;
     r.wetFraction = served > 0 ? static_cast<double>(r.wet) /
                                      static_cast<double>(served)
@@ -328,6 +354,7 @@ int main(int argc, char** argv) {
                 : engineIdx == 3 ? "the windowed-splice geometry, envelope 48 st"
                 : engineIdx == 4 ? "R54: pitch_synced, the tracker-splice geometry"
                 : engineIdx == 5 ? "R54: the time-aligned wet-grid, the tracked base"
+                : engineIdx == 6 ? "R55: the deep bank, DIO, the admission-cap law"
                                  : "N=2048 H=512 wet-grid");
 
     std::string json = "{\n  \"hardware\": {\"hw_threads\": " +
@@ -360,7 +387,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     const double dryPct = 100.0 * (1.0 - r.wetFraction);
-                    std::printf("%-9d %-6d %-7.0f | %-8.3f %-9.3f %-9.3f | %-6llu %-6.2f %-6.1f\n",
+                    std::printf("%-9d %-6d %-7.0f | %-8.3f %-9.3f %-9.3f | %-6llu %-6.2f %-6.1f%s\n",
                                 inst, block, rate, 100.0 * r.wetFraction,
                                 dryPct,
                                 r.audioSeconds > 0.0
@@ -368,7 +395,11 @@ int main(int argc, char** argv) {
                                           (r.audioSeconds * rate)
                                     : 0.0,
                                 static_cast<unsigned long long>(r.jobs), r.rtf,
-                                r.deadlineOverrunMaxMs);
+                                r.deadlineOverrunMaxMs,
+                                r.starveEvents > 0
+                                    ? ("  STARVE " + std::to_string(r.starveEvents) +
+                                       " ev / " + std::to_string(r.starvedFrames) + " fr").c_str()
+                                    : "");
                     if (!firstRow) json += ",\n";
                     firstRow = false;
                     json += "    {\"instances\": " + std::to_string(inst) +
@@ -381,7 +412,10 @@ int main(int argc, char** argv) {
                             ", \"jobs_completed\": " + std::to_string(r.jobs) +
                             ", \"rtf_total\": " + std::to_string(r.rtf) +
                             ", \"deadline_overrun_ms\": " +
-                            std::to_string(r.deadlineOverrunMaxMs) + "}";
+                            std::to_string(r.deadlineOverrunMaxMs) +
+                            ", \"starve_events\": " + std::to_string(r.starveEvents) +
+                            ", \"starved_voice_frames\": " +
+                            std::to_string(r.starvedFrames) + "}";
                 }
             }
         }
@@ -405,10 +439,17 @@ int main(int argc, char** argv) {
             ++failures;
         } else {
             const double rtf = std::max(unit.rtf, 1e-6);
-            // (2) the machine's per-voice admission capacity
+            // (2) the machine's per-voice admission capacity. R55: the
+            // WORLD bank (the heavy class) is additionally bounded by the
+            // §11.2 ADMISSION CAP — the static measured table's row (the
+            // same constant the kernel clamps and the wrapper bakes; the
+            // three agree by law).
+            const bool worldEngine = engineIdx == 6;
             int n = static_cast<int>(std::floor(
                         static_cast<double>(pool) / rtf));
             n = std::max(1, std::min(16, n));
+            if (worldEngine)
+                n = std::min(n, octavox::bank::worldInstanceCap());
             // (3) the paced gate at the admitted capacity (steady-state,
             // SEAM-FREE WINDOW: the measurement spans [skip, skip+3.9] of
             // the paced drive -- with the 2 s wet-grid the seam transits
@@ -426,12 +467,23 @@ int main(int argc, char** argv) {
             const CellResult g = runCell(gateN, 512, 48000.0, 3.9, true, false, 1.5, engineIdx);
             std::printf("  1-instance RTF     : %.3f (total CPU / audio second)\n", rtf);
             std::printf("  pool threads       : %d\n", pool);
-            std::printf("  admitted instances : %d (floor(pool / RTF), clamped [1,16])\n", n);
+            std::printf("  admitted instances : %d (floor(pool / RTF), clamped [1,16]%s)\n", n,
+                        worldEngine ? ", then the §11.2 cap" : "");
             bool ok;
             if (g.ok) {
                 std::printf("  paced gate (N=%d%s): %llu dry-fallback voice-frames over %.1f s\n",
                             gateN, hardClass ? " HARD" : " recorded",
                             static_cast<unsigned long long>(g.dry), g.audioSeconds);
+                // R55: the STARVATION TELEMETRY joins the gate record — the
+                // steady-state dry events/frames past the warm horizon (the
+                // instrument that separates saturation from the warm-up law
+                // and the seam-transit residual; the class gate stays the
+                // dry-fraction law, the starve counters are the table's own
+                // columns — a saturated config reads tens of events, an
+                // admitted config reads the transit residual only).
+                std::printf("  starvation         : %llu events / %llu voice-frames (steady-state)\n",
+                            static_cast<unsigned long long>(g.starveEvents),
+                            static_cast<unsigned long long>(g.starvedFrames));
                 // The gate law by machine class: on >= 8 hw threads the
                 // §11.4 verbatim ZERO-fallback holds (the collector CI
                 // law). On the smaller classes the HARD gate is the
@@ -458,12 +510,19 @@ int main(int argc, char** argv) {
                     ", \"pool_threads\": " + std::to_string(pool) +
                     ", \"admitted_instances\": " + std::to_string(n) +
                     ", \"dry_fallback_voice_frames\": " + std::to_string(g.ok ? g.dry : ~0ULL) +
+                    ", \"starve_events\": " + std::to_string(g.starveEvents) +
+                    ", \"starved_voice_frames\": " + std::to_string(g.starvedFrames) +
                     ", \"ok\": " + (ok ? "true" : "false") + "}";
             if (!ok) ++failures;
             else std::printf("  [ok] the admitted-capacity zero-fallback gate holds\n");
 
-            // (4) the collector law verbatim on >= 8 hw threads
-            if (hw >= 8) {
+            // (4) the collector law verbatim on >= 8 hw threads. R55: the
+            // HEAVY class (WORLD) is exempt — the §11.2 ADMISSION CAP is
+            // the law there (the 16-instance verbatim law is the CHEAP
+            // engines' class; a 16-instance WORLD bank is beyond any
+            // supported machine's envelope by construction — the cap IS
+            // the admission, the 16-row is recorded at the cap).
+            if (hw >= 8 && !worldEngine) {
                 const CellResult g16 = runCell(16, 512, 48000.0, 3.9, true, false, 1.5, engineIdx);
                 const bool ok16 = g16.ok && g16.dry == 0;
                 std::printf("  16-instance gate   : %s (%llu fallback frames; the §11.4 law)\n",
@@ -474,6 +533,11 @@ int main(int argc, char** argv) {
                         ", \"ok\": " + (ok16 ? "true" : "false") + "}";
                 if (!ok16) ++failures;
                 else std::printf("  [ok] the 16-instance zero-fallback gate holds (>= 8 hw threads)\n");
+            } else if (hw >= 8 && worldEngine) {
+                std::printf("  16-instance gate   : EXEMPT — the §11.2 admission cap (%d) is the heavy-class law (PITCHLAB_ROUND55_FINDINGS.md)\n",
+                            octavox::bank::worldInstanceCap());
+                json += ",\n  \"gate16\": {\"exempt_cap\": true, \"cap\": " +
+                        std::to_string(octavox::bank::worldInstanceCap()) + "}";
             } else {
                 std::printf("  16-instance gate   : RECORDED, not gated (hw threads %d < 8; the §11.4 law's machine class)\n", hw);
                 json += ",\n  \"gate16\": {\"recorded_only\": true, \"hw_threads\": " +

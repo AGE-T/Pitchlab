@@ -1130,7 +1130,7 @@ static void caseGoldenRender(CaseResult& c) {
     // The frame hash changed consciously from the R52 pin
     // 0x6f7c4a581e7a4902 to the value below (measured locally under Xvfb;
     // the CI's linux-vst3 leg reproduces the same render path).
-    const uint64_t kGolden = 0x8df2fa097a6ef246ULL;  // the R54 pin (the R54 round tag in the header; identity-only re-roll, the R46/R53 law)
+    const uint64_t kGolden = 0x5f45752a94aa690dULL;  // the R55 pin (the R55 round tag in the header; identity-only re-roll, the R46/R53/R54 law)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

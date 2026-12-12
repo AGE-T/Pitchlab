@@ -42,6 +42,9 @@
 #include "analysis/pitch_tracker_streaming.h"
 #include "analysis/spectral.h"
 #include "engines/signalsmith_engine.h"
+// R55: the deep bank — the WORLD engine's declared L / chunk seam (the
+// geometry table + the Λ law's composition inputs).
+#include "engines/world_engine.h"
 
 namespace octavox {
 namespace bank {
@@ -86,8 +89,14 @@ constexpr double kWetGainRampSeconds = 0.25;
 // slots window k+3's span (span_k + 26,640) is safely past the death —
 // the extra slot is spare capacity for the wet-grid engines (their grids,
 // windows and wet content are unchanged; the offline result bit-identical).
+
 constexpr int kJobSlots = 3;
 constexpr int kOfflineWaitMaxMs = 10000;  // the offline lane's bounded wait
+constexpr int kPumpMaxAttempts = 10000;   // R55: the emission pump's bounded
+                                          // retry budget (the offline lane's
+                                          // 10 s deadline class; the realtime
+                                          // lane breaks on the first empty
+                                          // pull — the two-lane law)
 // R54 (THE SPLICE CURVE-LENGTH LAW): the recycled window's curve must be
 // long enough that the copy covers the whole build gap — the distance
 // between the new span and the stream position at the recycle (the death
@@ -186,6 +195,15 @@ public:
     }
 
     static int poolSize() {
+        // R55: the TEST-ONLY override (the R54 splice-determinism lesson:
+        // the CI's 2-thread pool class exposed races the 1-thread sandbox
+        // could not; the local pre-verification needs the same class).
+        // OCTAVOX_TEST_POOL_THREADS=<n> pins the pool size for the process
+        // (test binaries only set it; the shipped plugin never sees it).
+        if (const char* t = std::getenv("OCTAVOX_TEST_POOL_THREADS")) {
+            const int n = std::atoi(t);
+            if (n >= 1 && n <= 8) return n;
+        }
         const unsigned hw = std::thread::hardware_concurrency();
         const int n = hw > 2 ? static_cast<int>(hw) - 2 : 1;
         return std::clamp(n, 1, 8);  // fixed per process: hardware − 2, at most 8
@@ -369,6 +387,21 @@ private:
         std::atomic<int64_t> materialisedPub{0};
         std::atomic<int64_t> desired[kJobSlots]{};
         VoiceSurface surface;
+
+        // R55 (THE DESTRUCTION DRAIN LAW): the engines are reset — their
+        // quiesce drains every in-flight chunk on their OWN internal pools
+        // (native.world's WorldPool; the fork-join groups complete, the
+        // slots commit) — BEFORE ANY job member's memory frees. The
+        // array-order member destruction interleaves the two (an earlier
+        // slot's curve frees while a later slot's chunk still reads its
+        // own curve — the engines' per-instance quiesce protocol is
+        // correct, but the interleaved heap teardown around the live
+        // chunks is not: the measured destruction race, a SIGSEGV inside
+        // a live chunk's curve read). Draining ALL engines first makes
+        // the teardown quiescent by construction.
+        ~Instance() {
+            for (Job& j : jobs) j.engine.reset();
+        }
     };
 
     // ---- geometry (prepare) ----
@@ -383,6 +416,13 @@ private:
     int tpModeCfg_ = 2;          // R54: the timepitch mode (buildJob's bag)
     int tpWindowCfg_ = 2048;     // R54: the timepitch N (buildJob's bag)
     int ssPresetCfg_ = 0;        // R54: the signalsmith preset (buildJob's bag)
+    int worldF0Cfg_ = 0;         // R55: native.world's F0 method (0 DIO /
+                                 // 1 Harvest — buildJob's bag; the Λ is the
+                                 // same for both, the collector's law)
+    int64_t engineLead_ = 0;     // R55: the engine's OWN declared input
+                                 // latency (the pump's producible bound —
+                                 // read at every build from the engine's
+                                 // latency(); every engine's emission law)
     int64_t wetLen_ = 0;        // the job's WET (output) span — the grid unit
     int64_t jobInputLen_ = 0;   // the job's INPUT span (== wetLen_ on the
                                 // wet-grid; the envelope-scoped read reach on
@@ -402,6 +442,13 @@ private:
     int64_t emissionL_ = 0;
     bool prepared_ = false;
     bool warm_ = false;
+    // R55: the starvation telemetry's per-voice dry-run state (audio thread
+    // only — the mix's own bookkeeping, reset at prepare; a dry run that
+    // spans a block boundary is ONE event) + the warm horizon (the same
+    // law as warm_: activationGate + Λ + wetLen/4 — dry frames past it are
+    // STARVATION, before it they are the warm-up law).
+    bool mixPrevDry_[kMaxBankVoices] = {};
+    int64_t warmHorizon_ = 0;
 
     // ---- the wet-gain ramp (the R53 swap machinery; audio thread) ----
     std::atomic<double> wetGainTarget_{1.0};  // block-boundary target
@@ -633,6 +680,21 @@ bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
             "preset", std::string(ssPresetCfg_ == 1 ? "cheaper" : "default"));
         ecfg.parameters.emplace_back("preserve_formants", true);
         ecfg.parameters.emplace_back("formant_ratio", 1.0);
+    } else if (id == "native.world") {
+        // R55: the deep bank's preset-baked bag (the collector's
+        // buildEngineConfig law: every key the descriptor declares, the
+        // preset's own values; the F0 method is the bank preset's axis —
+        // DIO the fast default, Harvest the R56 preset-pack's accurate
+        // axis; the Λ is the SAME for both). formant_ratio 1.0 = the pure
+        // pitch-shift axis (the FD warp is the R56 preset-pack material,
+        // the timepitch FD law's sibling); f0_floor/f0_ceil the engine's
+        // own validated defaults (71/800 Hz — the CheapTrick half-window
+        // and D4C band bounds; the WORLD analysis's frozen domain).
+        ecfg.parameters.emplace_back(
+            "f0_method", std::string(worldF0Cfg_ == 1 ? "harvest" : "dio"));
+        ecfg.parameters.emplace_back("formant_ratio", 1.0);
+        ecfg.parameters.emplace_back("f0_floor_hz", 71.0);
+        ecfg.parameters.emplace_back("f0_ceil_hz", 800.0);
     } else {  // native.vardelay (the R52 law verbatim)
         ecfg.parameters.emplace_back("excursion_seconds", excursionCfg_);
         ecfg.parameters.emplace_back("crossfade_frames", static_cast<int64_t>(seamX_));
@@ -734,6 +796,14 @@ bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
     try {
         j.engine->configure(ecfg);
         j.engine->prepare(ctx);
+        // R55 (THE ENGINE-LEAD LAW): the engine's OWN declared input
+        // latency — the async-production pump's producible bound (the
+        // wet can never lead the consumed input past it). Read fresh
+        // from the engine at every build (the recycled engines report
+        // the same value; the WORLD's 10,320, the pv family's OLA lag,
+        // the vardelay's E+k — every engine's own emission law).
+        engineLead_ = std::max<int64_t>(
+            0, j.engine->latency().inputLatencyFrames);
     } catch (...) {
         engineExceptions_.fetch_add(1, std::memory_order_relaxed);
         failedFlag_.store(true, std::memory_order_release);
@@ -834,11 +904,34 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     const pitchlab::EngineDescriptor* desc =
         exteng::registry().findById(cfg.engineId ? cfg.engineId : "native.vardelay");
     if (desc == nullptr) return false;
+    // R55: THE SUPPORTED-RATE LAW — an engine that declares an exact
+    // supported-rate list (native.world: 44100/48000/88200/96000, the
+    // WORLD analysis's validated set) rejects the prepare CLEANLY at
+    // any other rate: the bank stays inert (the wrapper treats an
+    // unprepared bank as the dry/core path — the async-activation
+    // failure path never even engages; a ConfigError throw from the
+    // engine's own configure would arrive per-JOB, far too late).
+    if (!desc->capabilities.supportedSampleRates.empty()) {
+        bool rateOk = false;
+        for (uint32_t r : desc->capabilities.supportedSampleRates)
+            if (std::llround(sampleRate) == static_cast<long>(r)) {
+                rateOk = true;
+                break;
+            }
+        if (!rateOk) return false;
+    }
 
     fs_ = sampleRate;
     maxBlock_ = maxBlock;
-    instances_ = cfg.instances;
-    activeVoices_ = cfg.instances;
+    // R55: THE ADMISSION CAP (the §11.2 heavy-class law, CLASS-GRADED) —
+    // the WORLD bank's instance count clamps to worldInstanceCap() (the
+    // static measured table's row for THIS machine's pool class; see the
+    // law's full record in voice_bank_host.h). A voice over the cap
+    // stays on bank 0 — the frozen core's path — never a fault.
+    instances_ = (std::string_view(desc->info.id) == "native.world"
+                      ? std::min(cfg.instances, worldInstanceCap())
+                      : cfg.instances);
+    activeVoices_ = instances_;
     cfgEngineId_.assign(cfg.engineId ? cfg.engineId : "native.vardelay");
     fftCfg_ = cfg.fftSize > 0 ? cfg.fftSize : 2048;
     hopCfg_ = cfg.hopSize > 0 ? cfg.hopSize : 512;
@@ -851,6 +944,7 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     tpWindowCfg_ = cfg.timepitchWindowFrames > 0 ? cfg.timepitchWindowFrames
                                                  : 2048;
     ssPresetCfg_ = cfg.signalsmithPreset == 1 ? 1 : 0;
+    worldF0Cfg_ = cfg.worldF0Method == 1 ? 1 : 0;
     activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
     if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
         activationGate_ = static_cast<int64_t>(maxBlock_) * 4;
@@ -958,6 +1052,35 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
         pacingLead_ = 0;
         envAlternate_ = false;  // the uniform-max prefill (the collector's
                                 // prefillCurve: signalsmith scans r_max)
+    } else if (id == "native.world") {
+        // R55: THE DEEP BANK — the WORLD vocoder (the collector's
+        // world/signalsmith chainGeometry branch, mirrored): WET-GRID,
+        // duration-preserving, TIME-ALIGNED — the job's INPUT span extends
+        // beyond the wet window by the engine's own declared L, so every
+        // wet frame a job owes is producible from process() with REAL
+        // input — the engine's finish() flush (which for native.world
+        // would have to wait for its internal chunk pool on the calling
+        // thread) is never needed. The seam is the engine's ANALYSIS CHUNK
+        // (worldChunkFrames — the collector's law; the engine joins its
+        // own chunks with a 10 ms raised-cosine crossfade inside the wet
+        // span, the kernel's job-splice crossfade rides at the chunk
+        // boundary). The engine's internal chunk pool (the WorldPool —
+        // process-wide, hardware-2 capped at 8) parallelises the
+        // CheapTrick/D4C frame parts INSIDE a chunk with a FIXED 4-part
+        // partition (core-count-independent determinism — the audited
+        // WORLD law, inherited verbatim by the verbatim move); the kernel
+        // pool drives the JOB grid (2 slots per instance). The prefill is
+        // the uniform-max class (the collector's prefillCurve: world is
+        // not in the alternate list — it scans r_max at the prepare-time
+        // whole-curve bound).
+        const int64_t engineLat =
+            pitchlab::worldLatencyFrames(fs_, worldF0Cfg_ == 1);
+        wetLen_ = std::max<int64_t>(1024, static_cast<int64_t>(kBankSegmentSeconds * fs_));
+        seamX_ = std::min<int64_t>(pitchlab::worldChunkFrames(fs_), wetLen_ / 4);
+        jobInputLen_ = wetLen_ + engineLat;
+        pacingLead_ = 0;
+        envAlternate_ = false;  // the uniform-max prefill (the collector's
+                                // prefillCurve: world scans r_max)
     } else if (spliceMode_) {
         // The windowed-splice geometry (varispeed — the collector's §4.2):
         // short output windows O, 15 ms splices, the rate-following read
@@ -1062,6 +1185,10 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
     jobsCompleted_.store(0, std::memory_order_relaxed);
     jobsRecycled_.store(0, std::memory_order_relaxed);
     engineExceptions_.store(0, std::memory_order_relaxed);
+    // R55: the starvation telemetry's state — the warm horizon (the same
+    // law as warm_) and the per-voice dry-run trackers start clean.
+    warmHorizon_ = activationGate_ + latency_ + wetLen_ / 4;
+    for (int v = 0; v < kMaxBankVoices; ++v) mixPrevDry_[v] = false;
 
     // The initial jobs (0 and 1) per instance — main thread, allocation OK.
     for (int v = 0; v < instances_; ++v) {
@@ -1335,6 +1462,11 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
         };
         while (!allReady()) {
             if (std::chrono::steady_clock::now() >= deadline) break;
+            // R55: WAKE THE POOL (the async-production law — the same fix
+            // as the per-position wait below): the async engines' emission
+            // pump claims run on the workers; this pre-probe holds the
+            // feed thread and must not dead against its own production.
+            BankPool::instance().wake();
             telemetrySnapshot_.offlineWaits++;
             // R53 fix (the timed-wait law — see the activation wait above):
             // the bounded poll replaces the timeoutless atomic wait; the
@@ -1412,6 +1544,13 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
                     if (readyForMix(in, c)) break;  // dry by LAW — the
                                                     // wait cannot close it
                     if (std::chrono::steady_clock::now() >= deadline) break;
+                    // R55: WAKE THE POOL — the async engines' emission
+                    // pump claims run on the workers; without the wake a
+                    // frozen input frontier (this wait holds the only
+                    // feed thread) leaves the outstanding chunks unclaimed
+                    // and the wait deadlocks against itself (the measured
+                    // WORLD stall's second half).
+                    BankPool::instance().wake();
                     telemetrySnapshot_.offlineWaits++;
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     got = readWet(in, c, wet, seam);
@@ -1422,10 +1561,26 @@ void BankHost::process(const float* in0, float* outL, float* outR, int n) {
                 outR[i] += static_cast<float>(wet * gR * gBank);
                 telemetrySnapshot_.wetVoiceFrames++;
                 if (seam) telemetrySnapshot_.seamVoiceFrames++;
+                mixPrevDry_[v] = false;
             } else {
                 outL[i] += static_cast<float>(inRing_.at(c) * gL * gBank);
                 outR[i] += static_cast<float>(inRing_.at(c) * gR * gBank);
                 telemetrySnapshot_.dryFallbackVoiceFrames++;
+                // R55: THE STARVATION TELEMETRY — a dry frame PAST the warm
+                // horizon is a steady-state miss (a job hand-over or a
+                // production gap the pool did not close in time): count the
+                // frame, and count the RUN (a maximal consecutive dry span,
+                // per voice — spanning block boundaries as one) as one
+                // EVENT. Before the horizon the dry frames are the warm-up
+                // law, never events (the admission instrument measures the
+                // STEADY pace — the collector CI law's class).
+                if (c >= warmHorizon_) {
+                    telemetrySnapshot_.starvedVoiceFrames++;
+                    if (!mixPrevDry_[v]) {
+                        telemetrySnapshot_.jobsLate++;
+                        mixPrevDry_[v] = true;
+                    }
+                }
             }
         }
     }
@@ -1581,9 +1736,93 @@ void BankHost::produceJob(Instance& in, Job& j) {
                                                   // after the next block
         bumpProgress();
     }
+    // R55 (THE EMISSION PUMP — the async-production law): when the feed
+    // loop exits with the wet not full, the engine may still owe frames
+    // from ALREADY-FED input — native.world's chunks complete on its own
+    // internal pool asynchronously (measured on this class: the emission
+    // trailed the consumption by ~2 chunks at every frontier pause), and
+    // the engine's realtime-lane process() never waits (the pool law —
+    // the collector's fast machines closed the lag inside the feed
+    // window, so its adapter never needed this). The kernel PUMPS:
+    // zero-input process() calls whose emit() pulls whatever the engine's
+    // workers committed since the last call. The pump's bounded retry
+    // covers only the PRODUCIBLE lead (wet < consumed − Λ: the engine's
+    // own emission law — a wet frame needs its Λ of input first); past
+    // that the wet needs NEW INPUT (the frontier bound), and at the
+    // input's end (consumed == inSpan) it pumps to the full wet span
+    // (every chunk was submitted from real input — the time-aligned
+    // geometry's guarantee). The OFFLINE lane sleeps 1 ms between empty
+    // pulls (the two-lane determinism law: the bounce gets every wet
+    // frame — bit-exact); the REALTIME lane pulls once and returns
+    // (never waits — the next dispatch retries; the emission's own
+    // L-slack covers the in-flight depth on every admitted class).
+    // A no-op for the synchronous engines (their wet lands inside the
+    // feed — the producible bound is already satisfied) and for the
+    // splice class (the wet-full feed-stop exits with input still owed).
+    // (the splice class never reaches the pump: its wet-full feed-stop
+    // exits with input still owed — guarded here)
+    if (!spliceMode_ && j.wetWritten < wetSpan && !j.finished) {
+        const bool rtLane = realtimeLane_.load(std::memory_order_acquire);
+        const bool inputExhausted = j.consumed >= inSpan;
+        for (int attempt = 0; attempt < kPumpMaxAttempts &&
+                               j.wetWritten < wetSpan && !j.failed;
+             ++attempt) {
+            // R55 FIX: the ENGINE's own declared lead (engineLead_, read
+            // at build from latency().inputLatencyFrames — every engine's
+            // own emission law) — NOT the chain Λ (which carries the
+            // read-tail margins, the R54 +2*maxBlock law) and NOT zero
+            // (the pv family's OLA lag would make the pump spin its whole
+            // retry budget on every claim — the measured wrapper-suite
+            // stall). The pump pulls exactly what the already-fed input
+            // can produce; past the lead the wet needs NEW input.
+            const int64_t producible = j.consumed - engineLead_;
+            if (!inputExhausted && j.wetWritten >= producible) break;
+            int64_t free = (readFloor + j.wet.capacity()) -
+                           (j.spanStart + j.wetWritten);
+            free = std::min(free, wetSpan - j.wetWritten);
+            free = std::min(free,
+                            j.wet.contiguous(j.spanStart + j.wetWritten, free));
+            if (free <= 0) break;
+            double* dst = j.wet.writeAt(j.spanStart + j.wetWritten);
+            double* outCh[1] = {dst};
+            const double* inCh[1] = {nullptr};
+            pitchlab::AudioBlockView inView{inCh, 1, 0};
+            pitchlab::AudioBlockOut outView{outCh, 1, free};
+            pitchlab::ProcessReport rep{};
+            try {
+                rep = j.engine->process(inView, 0, outView,
+                                        static_cast<int>(free), j.curveView,
+                                        j.consumed);
+            } catch (...) {
+                engineExceptions_.fetch_add(1, std::memory_order_relaxed);
+                j.failed = true;
+                failedFlag_.store(true, std::memory_order_release);
+                bumpProgress();
+                return;
+            }
+            const int64_t append = std::min<int64_t>(
+                std::max<int64_t>(rep.outputFramesProduced, 0),
+                wetSpan - j.wetWritten);
+            if (append > 0) {
+                j.wetWritten += append;
+                j.wetPub.store(j.spanStart + j.wetWritten,
+                               std::memory_order_release);
+                bumpProgress();
+            }
+            if (j.wetWritten >= wetSpan) break;
+            if (rep.outputFramesProduced <= 0) {
+                if (rtLane) break;  // never wait on the realtime lane
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+    }
     // The finish (exactly once, after all real input): the engine's bounded
     // tail. The collector accepts the semantic-zero edge (the seam's
-    // ~zero-weight end hides it — the measured law).
+    // ~zero-weight end hides it — the measured law). R55: with the pump
+    // above the finish is the LAST RESORT on the wet-grid (the pump pulls
+    // every real-input chunk; the finish's semantic-zero padding covers
+    // only what lies beyond the real input — never the wet span of a
+    // correctly-geometried job).
     if (!j.finished && j.consumed >= inSpan) {
         j.finished = true;
         if (j.wetWritten < wetSpan) {
@@ -1690,7 +1929,20 @@ bool BankHost::tryRunWork() {
                     (j.spanStart + j.consumed);
             const bool pendingFinish =
                 !j.finished && j.consumed >= jobInputLen_ && j.wetWritten < wetLen_;
-            if (!pendingInput && !pendingFinish) continue;
+            // R55 (THE ASYNC-PRODUCTION PENDING): a job whose wet still
+            // trails its PRODUCIBLE frontier (consumed − Λ: the engine's
+            // emission law) has asynchronous production outstanding —
+            // native.world's chunks complete on its own pool after the
+            // feed; the emission pump (produceJob) pulls them into the
+            // wet. Without this arm the worker never re-claims such a job
+            // while the input frontier is paused (the offline mix's wait
+            // freezes the frontier) and the wet never lands — the measured
+            // WORLD stall. A no-op for the synchronous engines (their wet
+            // lands inside the feed; the bound is already satisfied).
+            const bool pendingPump =
+                !spliceMode_ && !j.finished && j.wetWritten < wetLen_ &&
+                j.wetWritten < j.consumed - engineLead_;
+            if (!pendingInput && !pendingFinish && !pendingPump) continue;
             bool expected = false;
             if (j.busy.compare_exchange_strong(expected, true,
                                                std::memory_order_acq_rel)) {
@@ -1734,11 +1986,15 @@ std::unique_ptr<IVoiceBank> makeBank(const char* engineId) {
     // (vardelay, pv.classic, pv.phaselocked) and the windowed-splice
     // (varispeed) geometries (the per-engine table in prepare()). Unknown
     // ids yield an inert slot.
+    // R55: + native.world — the DEEP BANK (the wet-grid time-aligned
+    // geometry with the engine's own chunk seam; the instances under the
+    // admission cap; the §11.2 heavy class).
     if (engineId == nullptr) return nullptr;
     const std::string_view id(engineId);
     if (id != "native.vardelay" && id != "native.pv.classic" &&
         id != "native.pv.phaselocked" && id != "native.varispeed" &&
-        id != "native.timepitch" && id != "native.signalsmith")
+        id != "native.timepitch" && id != "native.signalsmith" &&
+        id != "native.world")
         return nullptr;
     auto host = std::make_unique<BankHost>();
     return host;  // IVoiceBank interface; prepare() validates the config

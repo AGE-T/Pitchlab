@@ -70,10 +70,12 @@ constexpr ParamDomain kDomChordWander{0.0, 1.0, 0.0};
 /// [R52], 1 = pv.classic, 2 = pv.phaselocked, 3 = varispeed [R53]);
 /// R54 appends the character banks: 4 = timepitch (the psync/fd modes, the
 /// streaming pYIN tracker), 5 = signalsmith (the float class + the tracked
-/// base) — the append-only choice law: later rounds only APPEND values,
-/// the earlier indices never move (a v11 blob saved with an index beyond
-/// its round's count clamps to the last — the recorded forward-compat).
-constexpr ParamDomain kDomBankEngine{0.0, 5.0, 1.0};
+/// base); R55 appends the deep bank: 6 = world (the WORLD vocoder, the
+/// heaviest class under the admission cap) — the append-only choice law:
+/// later rounds only APPEND values, the earlier indices never move (a v11
+/// blob saved with an index beyond its round's count clamps to the last —
+/// the recorded forward-compat).
+constexpr ParamDomain kDomBankEngine{0.0, 6.0, 1.0};
 constexpr ParamDomain kDomBankMix{0.0, 1.0, 0.0};
 
 // The core's per-voice default base delay (256 + 32*v samples) expressed in
@@ -493,7 +495,11 @@ const char* const kParamHelp[kNumParams] = {
     "[windowed-splice geometry]; R54: 4 = TimePitch — the TD-PSOLA "
     "character voice [pitch-synchronous, the streaming pYIN tracker]; "
     "5 = Signalsmith — the spectral glass with the tracked formant base "
-    "[the float class, per-build pinned]). The registry's stable order, "
+    "[the float class, per-build pinned]; R55: 6 = WORLD — the deep bank, "
+    "the source-filter vocoder voice [F0/envelope/aperiodicity "
+    "resynthesis, the heaviest class under the admission cap: the first 6 "
+    "voices sing the WORLD character, the rest stay on the core; the deep-L "
+    "report ~0.25 s when a WORLD bank runs]). The registry's stable order, "
     "indices never move; a live change crossfades to the new engine (the "
     "retire/fade/adopt law).",
     "Bank 1 Mix ([0,1], default 1 = full wet): bank 1's contribution level.",

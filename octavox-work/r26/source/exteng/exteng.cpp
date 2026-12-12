@@ -13,6 +13,9 @@
 #include "analysis/pitch_tracker_streaming.h"
 #include "analysis/spectral.h"
 #include "engines/signalsmith_engine.h"
+// R55: the deep-bank composition helper — the WORLD engine's declared
+// latency (the chunk/crossfade/context/headroom composition).
+#include "engines/world_engine.h"
 
 namespace octavox {
 namespace exteng {
@@ -41,11 +44,12 @@ const char* const* bankEngineIds() {
   // under exteng/signalsmith-{stretch,linear}/).
   static const char* const kIds[] = {"native.vardelay", "native.pv.classic",
                                      "native.pv.phaselocked", "native.varispeed",
-                                     "native.timepitch", "native.signalsmith"};
+                                     "native.timepitch", "native.signalsmith",
+                                     "native.world"};
   return kIds;
 }
 
-int bankEngineCount() { return 6; }
+int bankEngineCount() { return 7; }
 
 std::unique_ptr<pitchlab::PitchEngine> makeEngine(const char* engineId) {
   if (engineId == nullptr) return nullptr;
@@ -185,6 +189,24 @@ int64_t bankLatencyFrames(const char* engineId, const BankGeometryIn& g,
     const int preset = g.signalsmithPreset == 1 ? 1 : 0;
     const int64_t tail = 2 * (g.maxBlockFrames > 0 ? g.maxBlockFrames : 512);
     return pitchlab::signalsmithLatencyBoundFrames(sampleRate, preset) +
+           kKernelMargin + kLatencySafety + tail;
+  }
+  if (id == "native.world") {
+    // R55: the DEEP BANK — the collector's chainGeometry world/signalsmith
+    // branch mirrored (worldLatencyFrames = the engine's own declared L:
+    // the 80 ms analysis chunk + the 10 ms crossfade + the 45 ms context
+    // + the 80 ms worker headroom ≈ 0.215 s @48k; the DIO and Harvest
+    // methods share the SAME L — both headroom constants are 80 ms, the
+    // collector's own measured decision) PLUS the R54 emission read-tail
+    // term (the wet-grid law: the mix reads its block's tail beyond the Λ
+    // point while the worker's pass completes only after the mix — every
+    // wet-grid engine carries it; see PITCHLAB_ROUND54_FINDINGS.md §2).
+    //   Λ = worldLatencyFrames(fs) + kKernelMargin + kLatencySafety + 2*maxBlock
+    // The engine's declared L already carries its own production headroom
+    // (the 80 ms term), so the in-situ reach deficit is negative at the Λ
+    // point — the tail term keeps the pass-visibility margin honest.
+    const int64_t tail = 2 * (g.maxBlockFrames > 0 ? g.maxBlockFrames : 512);
+    return pitchlab::worldLatencyFrames(sampleRate, false) +
            kKernelMargin + kLatencySafety + tail;
   }
   return -1;

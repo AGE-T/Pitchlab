@@ -39,7 +39,9 @@ pitchlab::EngineRegistry& registry();
 /// native.vardelay. R53: + pv.classic, pv.phaselocked, varispeed. R54:
 /// + native.timepitch (the psync/fd character modes, the streaming pYIN
 /// tracker under exteng/analysis/), native.signalsmith (the float class,
-/// the tracked base, MIT vendored under exteng/signalsmith-*/).
+/// the tracked base, MIT vendored under exteng/signalsmith-*/). R55:
+/// + native.world (the deep bank — the WORLD vocoder, modified-BSD vendored
+/// under exteng/world/, the heaviest class under the admission cap).
 const char* const* bankEngineIds();
 int bankEngineCount();
 

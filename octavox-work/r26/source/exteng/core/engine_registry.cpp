@@ -9,6 +9,7 @@
 #include "engines/timepitch_engine.h"
 #include "engines/varispeed_engine.h"
 #include "engines/vardelay_engine.h"
+#include "engines/world_engine.h"
 
 namespace pitchlab {
 
@@ -71,8 +72,13 @@ void registerProductionEngines(EngineRegistry& registry) {
   // there); the earlier selector indices never move (the append-only law).
   registry.registerEngine(timePitchEngineDescriptor());      // R54 (index 4)
   registry.registerEngine(signalsmithEngineDescriptor());    // R54 (index 5)
-  // R55+: worldEngineDescriptor() — appended when the deep-bank round
-  //       lands (the exteng subset law).
+  // R55: the deep bank — the WORLD vocoder (the source-filter character
+  // engine: Harvest/DIO F0 + CheapTrick envelope + D4C aperiodicity +
+  // synthesis, the heaviest class; the vendored WORLD v1.0.1 under
+  // exteng/world/, modified-BSD, the ORIGIN.toml pin). Appended in the
+  // collector's registry order (world idx 6 there); the earlier selector
+  // indices never move (the append-only law).
+  registry.registerEngine(worldEngineDescriptor());          // R55 (index 6)
 }
 
 }  // namespace pitchlab

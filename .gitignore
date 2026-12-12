@@ -130,3 +130,11 @@ octavox-work/r26/source/vst3/build/
 # R53: the sandbox git data (the reset pattern — the bare clone + worktrees
 # live under .gitrepo/; never part of the delivery tree)
 .gitrepo/
+
+# R55: the local build/evidence trees (the sandbox builds at the repo root;
+# the CI builds in its own workdir) + the core dumps + the nulltest output
+/build_*/
+core
+core.*
+dual_nulltest_out/
+octavox-work/r26/source/vst3/dual_nulltest_out/

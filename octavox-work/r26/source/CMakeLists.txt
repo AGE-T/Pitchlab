@@ -60,6 +60,34 @@ endif()
 # verbatim engine sources (the pitchlab namespace) + the wrapper-side
 # kernel. Own code -Werror, vendored/extraction code -w where applicable.
 # ---------------------------------------------------------------------------
+# R55: the vendored WORLD vocoder library (modified-BSD, WORLD v1.0.1 by
+# M. Morise, the ORIGIN.toml pin under exteng/world/) — a SEPARATE static
+# library, the collector's own pitchlab_world target mirrored verbatim
+# (the vendored -w lane; -ffp-contract=off pins our builds' determinism).
+add_library(octavox_world STATIC
+    exteng/world/src/cheaptrick.cpp
+    exteng/world/src/codec.cpp
+    exteng/world/src/common.cpp
+    exteng/world/src/d4c.cpp
+    exteng/world/src/dio.cpp
+    exteng/world/src/fft.cpp
+    exteng/world/src/harvest.cpp
+    exteng/world/src/matlabfunctions.cpp
+    exteng/world/src/stonemask.cpp
+    exteng/world/src/synthesis.cpp
+    exteng/world/src/synthesisrealtime.cpp)
+target_include_directories(octavox_world SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/exteng/world/src)
+target_compile_features(octavox_world PRIVATE cxx_std_20)
+set_target_properties(octavox_world PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(octavox_world PRIVATE /W0)
+    target_compile_definitions(octavox_world PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(octavox_world PRIVATE -w -ffp-contract=off)
+endif()
+
 add_library(octavox_exteng STATIC
     exteng/exteng.cpp
     exteng/core/engine_registry.cpp
@@ -70,11 +98,13 @@ add_library(octavox_exteng STATIC
     exteng/engines/varispeed_engine.cpp
     exteng/engines/timepitch_engine.cpp
     exteng/engines/signalsmith_engine.cpp
+    exteng/engines/world_engine.cpp
     exteng/analysis/spectral.cpp
     exteng/analysis/pitch_tracker.cpp
     exteng/analysis/pitch_tracker_streaming.cpp
     src/voice_bank_host.cpp)
 target_include_directories(octavox_exteng PUBLIC include src exteng)
+target_link_libraries(octavox_exteng PUBLIC octavox_world)
 # R54: the Signalsmith Stretch 1.4.0 + signalsmith-linear 0.6.4 vendoring
 # (MIT, the ORIGIN.toml pins under exteng/signalsmith-{stretch,linear}/).
 # Header-only, consumed as SYSTEM headers (the collector's own third-party
@@ -433,6 +463,18 @@ endif()
 add_executable(octavox_r52_capacity
     cli/r52_capacity.cpp
 )
+# R55: the WORLD bank offline drive probe (the round's evidence tool --
+# the emission-pump saga's instrument: the offline drive that exposed the
+# frozen-frontier deadlock and the destruction race; kept for R56+)
+add_executable(octavox_r55_world_probe
+    cli/r55_world_probe.cpp
+)
+# R55: the RAW WORLD engine probe (the saga's isolation instrument --
+# drives the engine directly, no kernel: proved the engine's own pool
+# completes chunks asynchronously and the emission lag; kept for R56+)
+add_executable(octavox_r55_raw_world_probe
+    cli/r55_raw_world_probe.cpp
+)
 # R54 investigation: the pv production-reach probe (temporary)
 add_executable(octavox_r54_pv_reach_probe
     cli/r54_pv_reach_probe.cpp
@@ -454,11 +496,17 @@ target_link_libraries(octavox_r54_kernel_pair_probe PRIVATE octavox_exteng)
 set_source_files_properties(cli/r54_kernel_pair_probe.cpp PROPERTIES
     COMPILE_OPTIONS "-std=c++20")
 target_link_libraries(octavox_r52_capacity PRIVATE octavox_exteng)
+target_link_libraries(octavox_r55_world_probe PRIVATE octavox_exteng)
+target_link_libraries(octavox_r55_raw_world_probe PRIVATE octavox_exteng)
 if(MSVC)
     set_source_files_properties(cli/r52_capacity.cpp PROPERTIES
         COMPILE_OPTIONS "/std:c++20")
+    set_source_files_properties(cli/r55_world_probe.cpp PROPERTIES
+        COMPILE_OPTIONS "/std:c++20")
 else()
     set_source_files_properties(cli/r52_capacity.cpp PROPERTIES
+        COMPILE_OPTIONS "-std=c++20")
+    set_source_files_properties(cli/r55_world_probe.cpp PROPERTIES
         COMPILE_OPTIONS "-std=c++20")
     target_compile_options(octavox_r52_capacity PRIVATE -Wall -Wextra)
 endif()

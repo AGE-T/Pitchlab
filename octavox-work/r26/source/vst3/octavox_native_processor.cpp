@@ -1313,6 +1313,17 @@ bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) con
         cfg.envelopeSemitones = 48.0;   // the engine domain caps at 4.0
     } else if (id == "native.signalsmith") {
         cfg.signalsmithPreset = 0;
+    } else if (id == "native.world") {
+        // R55: the DEEP BANK — DIO (the fast F0 method, the bank preset;
+        // Harvest is the R56 preset-pack's accurate axis through the same
+        // BankConfig field), formant_ratio 1.0 (the pure pitch axis), the
+        // engine's own f0 floor/ceil defaults — and the ADMISSION CAP: the
+        // WORLD bank's instances = worldInstanceCap() (the §11.2
+        // heavy-class law, class-graded by the machine's pool size; the
+        // kernel clamps the same number — the two agree by law; the voices
+        // over the cap stay on the frozen core).
+        cfg.worldF0Method = 0;
+        cfg.instances = bank::worldInstanceCap();
     } else {
         cfg.excursionSeconds = 0.10;
         cfg.crossfadeFrames = 1024.0;
@@ -1549,20 +1560,12 @@ void OctavoxNativeProcessor::banksProcessChunk(const float* in0, int n) {
             std::memset(wl, 0, sizeof(float) * static_cast<std::size_t>(n));
             std::memset(wr, 0, sizeof(float) * static_cast<std::size_t>(n));
             h->process(in0, wl, wr, n);
-            // WRAP_DEBUG
-            static std::atomic<uint64_t> s_dbgN{0};
-            if ((s_dbgN.fetch_add(1) & 63) == 0) {
-                long nz = 0;
-                for (int i = 0; i < n; ++i) if (wl[i] != 0.0f) ++nz;
-                const bank::BankTelemetry& t = h->telemetry();
-                std::fprintf(stderr,
-                    "WDBG b=%d mix=%.3f nz=%ld wet=%llu dry=%llu jobs=%llu "
-                    "failed=%d act=%d lat=%lld\n", b, mix, nz,
-                    (unsigned long long)t.wetVoiceFrames,
-                    (unsigned long long)t.dryFallbackVoiceFrames,
-                    (unsigned long long)t.jobsCompleted, (int)t.failed,
-                    (int)h->activationDone(), (long long)h->latencySamples());
-            }
+            // [R55: the R53-era WRAP_DEBUG stderr line REMOVED — a
+            // debug-leftover fprintf on the AUDIO path every 64 blocks,
+            // caught in this round's audit of the delivery line (it
+            // survived the R53/R54 deliveries; no test read it — grep
+            // WDBG over the tree). The bank telemetry's real surface is
+            // the 50 ms duty poll's counters, not stderr.)]
             for (int i = 0; i < n; ++i) {
                 injL[i] += static_cast<float>(wl[i] * mix);
                 injR[i] += static_cast<float>(wr[i] * mix);

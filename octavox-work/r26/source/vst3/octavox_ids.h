@@ -77,34 +77,33 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.15.0";  // R54: the Character Banks
-// (R54: the character banks — native.timepitch [the unified time-pitch
-// engine's psync mode: TD-PSOLA, the streaming pYIN tracker under
-// exteng/analysis/, the WINDOWED-SPLICE geometry with the tracker
-// warm-up window; the pitch_formant FD axis and the fixed/adaptive
-// OLA/WSOLA wet-grid modes live on the same BankConfig axis — the R56
-// preset-pack material] and native.signalsmith [the float class: MIT
-// vendored signalsmith-stretch 1.4.0 + signalsmith-linear 0.6.4, the
-// TIME-ALIGNED wet-grid (the job input extended by the library latency
-// bound), preserve_formants ON = the tracked base]. THE R54 Λ LAW: the
-// wet-grid chain-Λ gains the EMISSION READ-TAIL term +2*maxBlock (the pv
-// seam band's root cause, measured and fixed this round — the mix reads
-// its block's tail beyond the Λ point while the worker's pass completes
-// only after the mix; the pv family 2656 -> 3680 @512-block; the
-// vardelay is unaffected through the core's 2304; the varispeed's own
-// O-wide slack carries it). THE FLOAT DOCTRINE IN OPERATION: the
-// signalsmith wet is SeededDeterministic per build — same binary +
-// same input = bit-identical (the two-lane offline law holds within a
-// build) — but NOT cross-build bit-exact (the float class; the wrapper
-// records per-build hash pins, never cross-build bit-compares). The
-// selector domain widens 0..5 (the append-only choice law); the blob
-// stays v11 (no new parameters — ids 67..79 unchanged), the defaults
-// all-off = the default output BIT-IDENTICAL to the R49/R52 records —
-// the lockstep law). State blobs remain compatible across every round
-// ('OVR1' v10 restores with the bank slots at their all-off bit-neutral
-// defaults; a v11 blob saved with engine index 1 under R52 [clamped to
-// vardelay then] restores as pv.classic now — the recorded R52
-// forward-compat choice).
+constexpr const char* kPluginVersion = "1.16.0";  // R55: the Deep Banks
+// (R55: the deep banks — native.world [the WORLD vocoder: Harvest/DIO F0 +
+// CheapTrick spectral envelope + D4C aperiodicity + synthesis, modified-BSD
+// vendored under exteng/world/, the verbatim move from the collector
+// 002f8ed1; the WET-GRID time-aligned geometry (the job input extended by
+// the engine's declared L, the seam = the 80 ms analysis chunk); the §11.2
+// heavy-class ADMISSION CAP — the WORLD bank clamps to 6 instances (the
+// static measured table's row, the kernel + the wrapper + the capacity tool
+// agree by law), the voices over the cap stay on the frozen core; the
+// STARVATION TELEMETRY — the kernel counts the steady-state dry EVENTS and
+// FRAMES past the warm horizon (BankTelemetry.jobsLate/starvedVoiceFrames),
+// the admission table's own columns; the supported-rate law — the engine's
+// declared rate list rejects the prepare cleanly (the bank stays inert at
+// any rate outside 44100/48000/88200/96000); the R53-era WRAP_DEBUG stderr
+// leftover on the audio path removed]. THE R55 Λ LAW: the deep bank's chain
+// Λ = worldLatencyFrames (chunk + crossfade + context + the 80 ms worker
+// headroom ≈ 0.215 s @48k, the SAME for DIO and Harvest) + margins + the
+// R54 emission read-tail 2*maxBlock — the plugin's deep-L report ≈ 0.25 s
+// when a WORLD bank runs (the align-all law: the core's voices are
+// compensated to the deepest active bank). The selector domain widens
+// 0..6 (the append-only choice law); the blob stays v11 (no new
+// parameters — ids 67..79 unchanged), the defaults all-off = the default
+// output BIT-IDENTICAL to the R49/R52 records — the lockstep law). State
+// blobs remain compatible across every round ('OVR1' v10 restores with the
+// bank slots at their all-off bit-neutral defaults; a v11 blob saved with
+// engine index 6 under R54 [clamped to signalsmith then] restores as WORLD
+// now — the recorded R52 forward-compat choice).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap
