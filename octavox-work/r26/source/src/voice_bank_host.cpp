@@ -774,9 +774,42 @@ bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
     // prepare-time scan's view of the not-yet-streamed tail is the
     // envelope bound (the collector's prefill philosophy: the scan bounds
     // the worst case — the sizing is a bound, never a value shaper).
+    // R55 FIXUP (THE MATERIALISED-BOUND LAW — the glide-crown divergence's
+    // root cause, the 2-thread CI's 35,751): the snapshot's "stream" bound
+    // is the MATERIELLISED position (materialisedPub), NOT the input
+    // frontier. The frontier publishes at step 1 (the input append) while
+    // the glide materialisation (the ring append + the live curves' copies)
+    // publishes at step 2 — a worker's recycle-buildJob that reads the
+    // frontier in the inter-step window snapshots ring positions
+    // [materialised, frontier) whose cells are NOT YET WRITTEN (the ring's
+    // zero-initialised cells): the curve carries ZEROS, the engine's
+    // configure-time whole-curve scan (its own §4.4.1 law — verbatim)
+    // rejects them ("curve ratio at frame N is non-finite or non-positive",
+    // a CONFIG ERROR), buildJob's catch retires the WHOLE BANK
+    // (failedFlag_: no further recycles, no production, the mix serves
+    // dry-only) — one render of the fresh pair dies mid-render while its
+    // sibling (different worker timing) produces the full wet: the
+    // fresh-pair bit-identity law fails on the retargeted glide
+    // (bank_glide_crown_both_banks, 35,751 diffs on the loaded CI runner;
+    // reproduced locally under CPU load at the same magnitude, the bank
+    // dead from ~1/3 into the render). The R54-era window was
+    // microsecond-wide and its CI never hit it; R55's wait-loop
+    // WAKE-THE-POOL (every 1 ms during the offline waits) + the
+    // async-production pendingPump arm raised the worker-claim frequency
+    // into the window (the R54 splice-saga lesson's own echo: the loaded
+    // 2-thread class exposes what the quiet box cannot). materialisedPub
+    // is release-stored AFTER the ring append AND the live curves' copies
+    // — the acquire here gives the happens-before: every ring cell at or
+    // below it is the TRUE value. The bound is one block behind the
+    // frontier at most (the materialisation runs every block): the prefill
+    // covers that tail and the LIVE materialisation fills it in — the
+    // "every frame the engine ever reads is the TRUE value" law now holds
+    // at the build moment too (it already held for the feed — the
+    // completion-time wet hashes were bit-identical across every captured
+    // divergent pair; the ONLY divergence was the dead bank's dry region).
     {
         const int64_t streamNow =
-            inFrontier_.load(std::memory_order_acquire);
+            in.materialisedPub.load(std::memory_order_acquire);
         const int64_t snapEnd =
             std::min(spanStart + curveLen, streamNow);
         if (spanStart < snapEnd) {

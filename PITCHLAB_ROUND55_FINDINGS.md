@@ -214,3 +214,64 @@ the coexistence probe's backend-neutrality law (R56), granular (not carried,
 the R54 standing decision), bungee (the MPL-2.0 gate open, not carried). The
 engine swap machinery covers the selector 6 (the same retire/fade/adopt path
 — the R53 law, unchanged).
+
+## 7. THE FIXUP SAGA (the first push's own CI gate — bank_glide_crown_both_banks, 35,751; closed the same round)
+
+**THE SYMPTOM:** the delivery CI (48971089304, the Linux bundle job, 2 pool
+threads on the loaded 4-vCPU runner) failed ONE wrapper case —
+`bank_glide_crown_both_banks`, `both_banks_fresh_pair_diffs = 35,751` (must
+be 0) — while every other fresh-pair law passed (the single-bank
+timepitch/signalsmith/world determinisms all 0). The Windows leg skipped on
+the dependency. Local (quiet box): 55/55 including under the 2-thread pool —
+the R54 splice-saga signature: a loaded-2-thread race the quiet box cannot
+show.
+
+**THE REPRODUCTION:** CPU hogs + `OCTAVOX_TEST_POOL_THREADS=2` + the
+bank-isolated glide crown → the divergence at ~1/15 runs locally, one run at
+EXACTLY the CI's 35,751; bank 0 alone (timepitch psync, the retargeted
+surface) reproduces it — bank 1 (signalsmith) is clean. THE INSTRUMENTATION
+(temporary, removed): render markers, per-block stream positions, per-claim
+(consumed/wet) logs, per-job curve+wet FNV hashes at build and completion,
+the failure-site reason prints, and the exception's own message.
+
+**THE ROOT CAUSE (one defect, four stages):** the R54 history-ring snapshot
+bounds its copy by the INPUT FRONTIER — but the frontier publishes at step 1
+(the input append) while the glide materialisation (the ring append + the
+live curves' copies) publishes at step 2. A worker's recycle-buildJob that
+reads the frontier inside the inter-step window snapshots ring positions
+[materialised, frontier) whose cells are NOT YET WRITTEN — the ring's
+zero-initialised cells. The curve carries ZEROS; the engine's configure-time
+whole-curve scan (its own §4.4.1 law, verbatim) rejects them ("curve ratio
+at frame N is non-finite or non-positive" — the captured CONFIG ERROR);
+buildJob's catch sets failedFlag_ — the WHOLE BANK retires mid-render (no
+recycles, no production; the mix serves dry-only, fast — no offline waits).
+One render of the fresh pair dies ~1/3 in; the sibling (different worker
+timing) produces the full wet — every completed job's wet hash
+bit-identical between the renders; the ONLY divergence is the dead bank's
+dry region (35-43k frames, run-varying). The R54-era window is
+microsecond-wide — its CI never hit it; R55's wait-loop WAKE-THE-POOL (every
+1 ms during the offline waits) + the async-production pendingPump arm raised
+the worker-claim frequency into the window (the R54 lesson's own echo: the
+loaded 2-thread class exposes what the quiet box cannot).
+
+**THE FIX (the kernel; the engines stay verbatim): THE MATERIALISED-BOUND
+LAW — one line:** the snapshot's stream bound is `in.materialisedPub`
+(release-stored AFTER the ring append AND the live curves' copies — the
+acquire gives the happens-before: every ring cell at or below it is TRUE),
+NOT `inFrontier_`. The bound trails the frontier at most one block (the
+materialisation runs every block): the envelope prefill covers that tail,
+the LIVE materialisation fills it in — the "every frame the engine ever
+reads is the TRUE value" law now holds at the build moment too.
+
+**THE VERIFICATION:** glide crown under load × 30 (the reproduction
+condition): 0 divergences (pre-fix ~1/15); + 40 further loaded runs: 0; the
+full wrapper suite 55/55 at pool=2 quiet, pool=2 loaded, pool=4; core
+177/177 Release. The CI re-run: green end-to-end (both legs).
+
+**THE LEDGER (honest):** a kernel-level pair probe with a simplified surface
+protocol showed an ADDITIONAL fixed-position 360-frame bimodal divergence
+(pre- and post-fix, kernel level only, NOT at the wrapper level — 70/70
+loaded wrapper runs clean) — recorded as an open kernel-level observation
+(the psync feed's frontier-timed split determinism under synthetic
+protocol load), NOT reproduced by the wrapper's own protocol; not a
+delivery blocker; the R56 surface round's instrument list carries it.
