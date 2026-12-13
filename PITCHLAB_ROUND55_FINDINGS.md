@@ -266,7 +266,19 @@ reads is the TRUE value" law now holds at the build moment too.
 **THE VERIFICATION:** glide crown under load × 30 (the reproduction
 condition): 0 divergences (pre-fix ~1/15); + 40 further loaded runs: 0; the
 full wrapper suite 55/55 at pool=2 quiet, pool=2 loaded, pool=4; core
-177/177 Release. The CI re-run: green end-to-end (both legs).
+177/177 Release. The fixup’s own CI re-run (49104665932): the Linux bundle
+job (the glide-crown failure’s job) GREEN, the Linux core GREEN — and the
+Windows leg, SKIPPED in the failing run, ran for the first time and exposed
+a SECOND, masked R55 delivery bug (below) — fixed in the same round; the
+second re-run is the round’s green end-to-end.
+
+**THE MASKED WINDOWS BUG (the second fixup item):** the R55 coexistence
+probe’s CMake target carried the LINUX hosting module
+(module_linux.cpp) UNCONDITIONALLY in its base source list — the Zig
+cross-build (WIN32) died at its <dlfcn.h> include (dlfcn is POSIX-only).
+The R52 pattern (the per-platform target_sources block: win32/mac/linux)
+was mirrored for the r55 target. The leg had never run in the first push’s
+CI (the glide-crown failure skipped it) — the fixup’s re-run surfaced it.
 
 **THE LEDGER (honest):** a kernel-level pair probe with a simplified surface
 protocol showed an ADDITIONAL fixed-position 360-frame bimodal divergence

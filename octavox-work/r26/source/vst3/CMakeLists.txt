@@ -673,20 +673,31 @@ add_executable(octavox_r52_coexistence
     ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
 )
 # R55: the deep-bank coexistence probe (R49 vs R55 bundles: the WORLD
-# selector 6 live + deterministic + the gates, beside the R52 law set)
+# selector 6 live + deterministic + the gates, beside the R52 law set).
+# R55 FIXUP (THE WINDOWS LEG'S dlfcn.h): the base source list carried the
+# LINUX hosting module UNCONDITIONALLY — the Zig cross-build (WIN32) died
+# at module_linux.cpp's <dlfcn.h> (the leg was skipped in the first push's
+# CI — the glide-crown failure masked it; the fixup's re-run surfaced it).
+# The platform module follows the R52 pattern below — the per-platform
+# target_sources block, never a hardcoded one.
 add_executable(octavox_r55_coexistence
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../r55/probe/r55_coexistence.cpp
     ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp
 )
 if(WIN32)
     target_sources(octavox_r52_coexistence PRIVATE
         ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+    target_sources(octavox_r55_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
 elseif(APPLE)
     target_sources(octavox_r52_coexistence PRIVATE
         ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+    target_sources(octavox_r55_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
 else()
     target_sources(octavox_r52_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+    target_sources(octavox_r55_coexistence PRIVATE
         ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
 endif()
 target_link_libraries(octavox_r52_coexistence sdk sdk_hosting)
