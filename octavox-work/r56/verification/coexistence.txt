@@ -1,0 +1,112 @@
+R56 coexistence probe (the Surface Closure: the bag + the backend-neutrality law)
+  R56 bundle: build_ci/VST3/Release/PitchLab_Lagrange6_Balanced_R56.vst3
+  R49 bundle: /tmp/r49pkg/PitchLab_Lagrange6_Balanced_R49.vst3
+
+[1] the simultaneous load (the side-by-side law)
+  R56(a) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56(a): exactly one Audio Module Class with the expected id
+  R49(a) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49(a): exactly one Audio Module Class with the expected id
+  [ok] the factory names differ by the round tag
+  [ok] the versions rolled (1.12.0 -> 1.17.0)
+
+[2] the append law (67 -> 80)
+  R49 parameters: 67, R56 parameters: 80
+  [ok] R49 exposes 67 parameters
+  [ok] R56 exposes 80 parameters (ids 67..79 appended: the bank schema; the bag rides the v12 state section)
+
+[3] the default-surface lockstep (the neutrality crown)
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  default surface diffs: 0 / 144000
+  [ok] the default lockstep is bit-identical (0/144000)
+
+[4a] the bank wet is LIVE + DETERMINISTIC (the crown)
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  bank-on vs default: 117344 diffs / 144000
+  [ok] the bank wet is live (differs from the default)
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  fresh pair determinism: 0 diffs
+  [ok] a fresh pair renders the wet bit-identically
+  [ok] the wet renders reproducibly (same diff count twice)
+
+[4b] the gates: mix 0 and master 0 (on the real module)
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  mix-0 vs default: 0 diffs
+  [ok] mix 0 folds back to the default bit-exactly
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  master-0 vs default: 0 diffs
+  [ok] an enabled bank under a closed master renders the default bit-exactly
+
+[4d] THE WORLD BANK (the deep bank, selector 6, live + deterministic)
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  WORLD-on vs default: 108048 diffs / 144000
+  [ok] the WORLD bank wet is live (the deep bank sings beside the frozen core)
+  WORLD fresh pair: 0 diffs
+  [ok] a fresh WORLD pair renders bit-identically (the double class)
+  [ok] the WORLD bank at mix 0 folds back to the default
+
+[5] the state chain (a v10 blob from R49 restores into R55)
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] R49 getState
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  [ok] the v10 blob restores into R55 (the append law)
+  restored: banks master 0.000, bank1 mix 1.000, mode 0.643, seed 0.190
+  [ok] the restored banks master sits at its inert default 0
+  [ok] the restored bank mix sits at its default 1
+  [ok] the chord surface survives the v10 restore verbatim
+  R49 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49: exactly one Audio Module Class with the expected id
+  [ok] the same v10 blob restores into a fresh R49
+  restored R56 session vs restored R49 session: 0 / 144000 diffs
+  [ok] the restored blob drives both rounds bit-identically
+
+[6] THE BACKEND-NEUTRALITY LAW (R56, the surface closure's crown)
+  R49(def) factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R49" id 39D5EB3E140662C14CF517798EC99CDD version 1.12.0
+  [ok] R49(def): exactly one Audio Module Class with the expected id
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 0 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 1 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 2 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 3 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 4 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 5 at mix 0 vs the R49 default: 0 / 144000 diffs
+  R56 factory: 1 class(es); audio class "PitchLab Harmonizer Lagrange6 Balanced R56" id EB753197B455F3A92B815477F5A81ACE version 1.17.0
+  [ok] R56: exactly one Audio Module Class with the expected id
+  engine 6 at mix 0 vs the R49 default: 0 / 144000 diffs
+  [ok] every engine choice at mix 0 folds back bit-exactly (the backend-neutrality law: the surface never depends on the backend through the mix gate, across the version line)
+
+=====================================================
+ALL LAWS HOLD (0 failures)

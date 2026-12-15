@@ -1,0 +1,21 @@
+[ OK ] font_table                   
+[ OK ] renderer_primitives          
+[ OK ] hitmap_coverage              
+[ OK ] slider_drag_protocol         
+[ OK ] value_relative_drag          
+[ OK ] toggle_and_stepper           
+[ OK ] double_click_default         
+[ OK ] low_end_controls             
+[ OK ] low_end_status               
+[ OK ] telemetry_display_values     
+[ OK ] preset_strip                 
+[ OK ] per_voice_pan                
+[ OK ] morph_row                    
+[ OK ] wander_row                   
+[ OK ] bank_panel                   
+[ OK ] bank_bag_fields              
+[ OK ] golden_render                golden FNV-1a = 0x7fe2b11bade0974d
+[ OK ] view_lifecycle               
+[SKIP] x11_pixel_identity           SKIPPED (no DISPLAY; run under xvfb-run for this case)
+
+UI tests: 18 passed, 0 failed, 1 skipped (19 total)
