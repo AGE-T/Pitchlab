@@ -198,7 +198,12 @@ jobs:
 
       - name: Start Xvfb :99 (the editor's real-X11 attach + pixel-identity tests)
         run: |
-          Xvfb :99 -screen 0 1280x800x24 &
+          # R56: the view grew 784x776 -> 784x952 (the BANKS panel) -- the
+          # screen must be TALLER than the view or XGetImage cannot read
+          # the child window's full extent and the pixel-identity case
+          # reads the off-screen rows back wrong (the 800-px R55-era
+          # screen's own lesson, caught by this round's first CI push).
+          Xvfb :99 -screen 0 1280x1024x24 &
           sleep 2
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
