@@ -12,7 +12,7 @@
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 55 + module-integration 19 + UI 17 tests
+#                 -> wrapper 60 + module-integration 19 + UI 19 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -74,7 +74,7 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R55
+  BUNDLE: PitchLab_Lagrange6_Balanced_R56
 
 jobs:
   # --------------------------------------------------------------------------

@@ -70,6 +70,8 @@
 
 #include "octavox_params.h"
 #include "octavox_telemetry_interface.h"
+#include "octavox_bag_surface.h"   // R56: the bank-bag vendor interface
+#include "octavox_bank_bag.h"     // R56: the bag descriptor table
 
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
@@ -95,10 +97,13 @@ public:
     /// `owner` drives the 38-parameter surface (public EditController API:
     /// getParamNormalized / setParamNormalized / beginEdit / performEdit /
     /// endEdit); `telemetry` is the R31 vendor interface (any-thread
-    /// snapshot readers). Both must outlive the model; both are only ever
-    /// called from the thread the platform layer runs the model on.
+    /// snapshot readers); `bag` is the R56 vendor interface (the BANK BAG:
+    /// setBagValue/getBagValue -- the per-engine configuration knobs that
+    /// are NOT host parameters). All must outlive the model; all are only
+    /// ever called from the thread the platform layer runs the model on.
     MinimalUiModel(Steinberg::Vst::EditController* owner,
-                   IPitchTelemetry* telemetry, const char* variantLabel);
+                   IPitchTelemetry* telemetry, const char* variantLabel,
+                   IBagSurface* bag = nullptr);
 
     //--- input (from the platform layer's event source) -------------------
     /// Mouse button 1 pressed at view pixel (x, y). Starts a gesture (and
@@ -140,7 +145,18 @@ public:
     /// matches no factory program). Refreshed by tick() (the matcher
     /// compares EVERY parameter against each program's default+edits
     /// surface, so host-side preset loads resolve to the name too).
+    /// R56: the matcher compares the BANK BAG too -- a hand tweak on ANY
+    /// canonical slot (even one the bank's engine never reads) drops the
+    /// strip to "Custom" (the honest matcher law).
     int presetIndex() const { return presetIndex_; }
+    /// R56: the cached bag slot (the model's own mirror of the vendor
+    /// surface -- the canonical default when the surface is absent).
+    double cachedBag(int bank, int key) const {
+        if (bank < 0 || bank >= kBankCount || key < 0 ||
+            key >= bag::kSlotCount)
+            return 0.0;
+        return bag_[bank][key];
+    }
 
     /// The fixed view size (identical on every platform). R35: the height
     /// grew 416 -> 520 for the Low End panel. R42: the height grew
@@ -166,8 +182,17 @@ public:
     /// (the section-wandering stage's control: the WANDER amount field +
     /// the live walk census; the chord panel grew 160 -> 192 px, every
     /// panel below shifted down by 32 px).
+    /// R56: the height grew 776 -> 952 for the BANKS panel (the surface
+    /// closure: the four generated bank rows -- the enable toggle, the
+    /// engine cycler, the wet MIX bar and the engine's generated bag
+    /// fields, one row per bank + the MASTER gate row; the panel
+    /// (16,488,752,176) sits between the CHORD panel and the Voice
+    /// panel, the voice panel pulled up to 664 (no gap -- the BANKS
+    /// panel's own frame abuts it), the telemetry panel shifted to 812,
+    /// the footer rule to 932 -- the golden-frame re-pin of the round,
+    /// 0x7fe2b11bade0974d).
     static constexpr int kWidth = 784;
-    static constexpr int kHeight = 776;
+    static constexpr int kHeight = 952;
 
 private:
     struct Rect {
@@ -179,6 +204,7 @@ private:
     struct Gesture {
         bool active = false;
         bool relative = false;   ///< absolute slider vs relative value drag
+        bool bag = false;        ///< R56: a bag-field drag (no host protocol)
         uint32_t param = 0;     ///< the edited parameter id
         double startPlain = 0.0;///< plain value at press (relative drags)
         int startX = 0, startY = 0;
@@ -191,15 +217,43 @@ private:
                                     ///<  switch-to-Random -- one gesture,
                                     ///<  two parameter edits)
                      PresetPrev,    ///< R45: the PRESET strip's [<] button
-                     PresetNext };  ///< R45: the PRESET strip's [>] button
+                     PresetNext,    ///< R45: the PRESET strip's [>] button
+                     BagField };    ///< R56: a BANKS panel bag field (the
+                                    ///< encoded slot; Real drags, Choice
+                                    ///< cycles -- the bag is NOT a host
+                                    ///< parameter: the edit rides the
+                                    ///< IBagSurface vendor interface)
+
+    /// R56: the bag-field hit encoding (the synthetic param id the hit
+    /// protocol carries for a bag field: bank 0..3, key 0..9).
+    static constexpr uint32_t kBagFieldTag = 0x40000000u;
+    static uint32_t bagFieldParam(int bank, int key) {
+        return kBagFieldTag | (static_cast<uint32_t>(bank) << 16) |
+               static_cast<uint32_t>(key);
+    }
+    static bool decodeBagField(uint32_t param, int* bankOut, int* keyOut) {
+        if ((param & kBagFieldTag) == 0) return false;
+        if (bankOut) *bankOut = static_cast<int>((param >> 16) & 0xFFu);
+        if (keyOut) *keyOut = static_cast<int>(param & 0xFFFFu);
+        return true;
+    }
 
     void beginGestureAt(uint32_t param, bool relative, const Rect& map, int x,
                         int y);
     /// R45: apply factory preset `index` (the whole program: one
     /// host-legal begin/perform/end triplet per parameter it edits).
+    /// R56: the program's BAG EDITS apply too -- through the vendor
+    /// surface (setBagValue: the same law the pack writer bakes and the
+    /// blob carries; the bag is NOT a host parameter -- no host gesture
+    /// protocol rides the bag edits, the vendor surface IS the surface).
     void applyFactoryPresetByIndex(int index);
     /// R45: the live surface's factory-preset match (-1 = Custom).
+    /// R56: the bag rows ride the comparison (any canonical slot's tweak
+    /// drops the strip to Custom -- the honest matcher law).
     int matchFactoryPreset() const;
+    /// R56: one bag edit through the vendor surface (the sanitised law;
+    /// bumps the bank's config epoch -- the swap machinery delivers it).
+    void setBagSlot(int bank, int key, double value);
     void applyPlain(uint32_t param, double plain);  ///< set+perform (quantized)
     void discreteEdit(uint32_t param, double plain);
     Ctl hitTest(int x, int y, uint32_t* paramOut, Rect* mapOut) const;
@@ -210,10 +264,15 @@ private:
     Steinberg::Vst::EditController* owner_;  ///< the processor (non-owning)
     IPitchTelemetry* telemetry_;             ///< the processor (non-owning)
     const char* variantLabel_;               ///< build identity line (header)
+    IBagSurface* bagSurface_;               ///< R56: the processor (non-owning)
 
     double plain_[kNumParams] = {};          ///< cached plain values
     VoiceTelemetryFrame tel_[kMaxVoices] = {};///< cached telemetry frames
     bool voiceDirty_[kMaxVoices] = {};       ///< dirty bits from last tick
+    /// R56: the cached bag rows (the canonical defaults when the vendor
+    /// surface is absent; the model's own mirror for the render + the
+    /// matcher).
+    double bag_[kBankCount][bag::kSlotCount];
     bool firstTick_ = true;
     Gesture gesture_;
     // double-click bookkeeping (steady_clock; UI thread only)

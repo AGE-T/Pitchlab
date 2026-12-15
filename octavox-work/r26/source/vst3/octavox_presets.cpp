@@ -157,5 +157,27 @@ void applyFactoryPreset(Surface& s, const FactoryPreset& p) {
         setSurfaceFieldPlain(s, p.edits[i].id, p.edits[i].plain);
 }
 
+void applyFactoryPresetFull(Surface& s, double bag[kBankCount][bag::kSlotCount],
+                            const FactoryPreset& p) {
+    // R56: the pack's law on BOTH spaces -- the surface over the defaults
+    // (the R45 law verbatim) AND the bag rows over the canonical defaults
+    // (the default-neutrality law's own preset-side statement: an unlisted
+    // bag slot keeps the canonical default == the R55 preset-baked
+    // constant). The bag edits ride through the descriptor table's own
+    // sanitisation law (octavox_bank_bag.h: clamp/quantise or the nearest
+    // choice -- ONE law for every consumer: the pack writer, the editor's
+    // strip, the matcher).
+    applyFactoryPreset(s, p);
+    for (int b = 0; b < kBankCount; ++b)
+        for (int k = 0; k < bag::kSlotCount; ++k)
+            bag[b][k] = bag::kCanonicalDefaults[k];
+    for (int i = 0; i < p.nBagEdits; ++i) {
+        const PresetBagEdit& e = p.bagEdits[i];
+        if (e.bank < 0 || e.bank >= kBankCount) continue;
+        if (e.key < 0 || e.key >= bag::kSlotCount) continue;
+        bag[e.bank][e.key] = bag::sanitizeSlot(e.key, e.value);
+    }
+}
+
 }  // namespace vst3wrap
 }  // namespace octavox

@@ -985,9 +985,9 @@ void caseMinimalEditorSurface(CaseResult& c) {
     check(c, view->getSize(&vr) == kResultOk, "getSize failed");
     addValue(c, "view_width", (double)(vr.right - vr.left));
     addValue(c, "view_height", (double)(vr.bottom - vr.top));
-    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 776,
-          "expected the fixed 784x776 editor size (the R49 re-pin: the "
-          "CHORD panel's WANDER row)");
+    check(c, vr.right - vr.left == 784 && vr.bottom - vr.top == 952,
+          "expected the fixed 784x952 editor size (the R56 re-pin: the "
+          "BANKS panel between the CHORD and Voice panels)");
 #if defined(__linux__)
     check(c, view->isPlatformTypeSupported("X11EmbedWindowID") == kResultTrue,
           "X11EmbedWindowID must be supported");

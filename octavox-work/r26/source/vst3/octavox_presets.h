@@ -19,9 +19,10 @@
 #ifndef OCTAVOX_PRESETS_H
 #define OCTAVOX_PRESETS_H
 
-#include "octavox_params.h"
+#include "octavox_params.h"  // kBankCount + the Surface (the bag rides the state)
 
 #include <cstdint>
+#include "octavox_bank_bag.h"  // R56: the bag descriptor table (the canonical space)
 
 namespace octavox {
 namespace vst3wrap {
@@ -34,11 +35,24 @@ struct PresetParam {
     double plain;
 };
 
-/// One factory program: a display name + its edits.
+/// One preset BAG edit (R56): set bag slot `key` (bag::BagKey) of bank
+/// `bank` (0..3) to `value` (over the canonical default row; every slot
+/// the preset does not list keeps its canonical default -- the pack's
+/// documented semantics on BOTH spaces: parameters AND bag).
+struct PresetBagEdit {
+    int bank;
+    int key;
+    double value;
+};
+
+/// One factory program: a display name + its edits (the parameter
+/// space AND -- R56 -- the bank-bag space).
 struct FactoryPreset {
     const char* name;
     const PresetParam* edits;
     int nEdits;
+    const PresetBagEdit* bagEdits;  ///< R56: the bank-bag recipes (may be null)
+    int nBagEdits;
 };
 
 constexpr double kPresetPlain = 0.0;  // (documentation marker only)
@@ -143,43 +157,94 @@ constexpr PresetParam kProcessionalMorph[] = {
     {kChordWander, 0.50}, {kChordPan, 0.80}, {kWetDry, 0.85},
     {kFeedback, 0.22}, {kStereoWidth, 1.0}};
 
+// R56: THE CURATED BANK RECIPES (the surface closure's preset pack, 32 ->
+// 37). Five new programs, each driving bank 0 with the master on (the
+// frozen core sings underneath, the external engine's wet blended on
+// top -- the choir philosophy), each carrying ONE bag edit on bank 0 (the
+// recipe's own axis) over the canonical default row. The surfaces are
+// the delivered pack's own blobs (verbatim, decoded from the shipped
+// .vstpreset files -- the R56 ground truth).
+namespace preset_bag_edits {
+
+constexpr PresetBagEdit kWorldBankHarvest[] = {
+    {0, bag::kWorldF0, 1.0}};   // F0 = Harvest (the accurate axis)
+constexpr PresetBagEdit kWorldFormantWarp[] = {
+    {0, bag::kWorldFormant, 1.3}};  // the FD warp's sibling
+constexpr PresetBagEdit kCharacterFDChoir[] = {
+    {0, bag::kTimepitchMode, 3.0}};  // mode = pitch_formant (the FD axis)
+constexpr PresetBagEdit kTimePitchFixed[] = {
+    {0, bag::kTimepitchMode, 0.0}};  // mode = fixed (the OLA wet-grid axis)
+constexpr PresetBagEdit kTightVarispeed[] = {
+    {0, bag::kEnvelope, 12.0}};  // envelope 12 st (Lambda 3.0 s -> 0.2 s:
+                                 // the reach-for-latency trade, the R53 note's
+                                 // own axis)
+
+constexpr PresetParam kWorldBankHarvestP[] = {
+    {kWetDry, 0.85}, {kChordMode, 4.0}, {kBankMaster, 1.0},
+    {bankEnableId(0), 1.0}, {bankEngineId(0), 6.0}, {bankMixId(0), 0.45}};
+constexpr PresetParam kWorldFormantWarpP[] = {
+    {kWetDry, 0.85}, {kChordMode, 9.0}, {kBankMaster, 1.0},
+    {bankEnableId(0), 1.0}, {bankEngineId(0), 6.0}, {bankMixId(0), 0.5}};
+constexpr PresetParam kCharacterFDChoirP[] = {
+    {kWetDry, 0.85}, {kChordMode, 4.0}, {kBankMaster, 1.0},
+    {bankEnableId(0), 1.0}, {bankEngineId(0), 4.0}, {bankMixId(0), 0.5}};
+constexpr PresetParam kTimePitchFixedP[] = {
+    {kWetDry, 0.85}, {kChordMode, 3.0}, {kBankMaster, 1.0},
+    {bankEnableId(0), 1.0}, {bankEngineId(0), 4.0}, {bankMixId(0), 0.4}};
+constexpr PresetParam kTightVarispeedP[] = {
+    {kWetDry, 0.85}, {kChordMode, 11.0}, {kBankMaster, 1.0},
+    {bankEnableId(0), 1.0}, {bankEngineId(0), 3.0}, {bankMixId(0), 0.5}};
+
+}  // namespace preset_bag_edits
+
 }  // namespace preset_edits
 
 /// The factory program list, in pack order (the .vstpreset file names and
 /// the UI's prev/next cycle both follow this order).
 constexpr FactoryPreset kFactoryPresets[] = {
-    {"Powerchord Wall", preset_edits::kPowerchordWall, 4},
-    {"Cathedrals", preset_edits::kCathedrals, 5},
-    {"Suspended", preset_edits::kSuspended, 3},
-    {"Maj9", preset_edits::kMaj9, 3},
-    {"Quartal Stack", preset_edits::kQuartal, 3},
-    {"Polychord", preset_edits::kPolychord, 3},
-    {"Altered", preset_edits::kAltered, 3},
-    {"Cluster", preset_edits::kCluster, 3},
-    {"Harmonic Series", preset_edits::kHarmonicSeries, 3},
-    {"Subharmonic", preset_edits::kSubharmonic, 3},
-    {"Bell Cloud", preset_edits::kBellCloud, 4},
-    {"Chord Cloud", preset_edits::kChordCloud, 3},
-    {"Natural Harmonic", preset_edits::kNaturalHarmonic, 2},
-    {"Random Cloud", preset_edits::kRandomCloud, 3},
-    {"Deep Powerchord", preset_edits::kDeepPowerchord, 6},
-    {"Wide Cathedrals", preset_edits::kWideCathedrals, 5},
-    {"Subharmonic Bass Stack", preset_edits::kSubharmonicBassStack, 9},
-    {"Bell Shimmer", preset_edits::kBellShimmer, 5},
-    {"Risset Rise", preset_edits::kRissetRise, 3},
-    {"Falling Cathedral", preset_edits::kFallingCathedral, 5},
-    {"Ever-Rising Cloud", preset_edits::kEverRisingCloud, 5},
-    {"Drifting Cluster", preset_edits::kDriftingCluster, 5},
-    {"Panoramic Wall", preset_edits::kPanoramicWall, 3},
-    {"Shepard Bells", preset_edits::kShepardBells, 8},
-    {"Sunday Choir", preset_edits::kSundayChoir, 5},
-    {"Chamber Choir", preset_edits::kChamberChoir, 4},
-    {"Antiphonal Choir", preset_edits::kAntiphonalChoir, 3},
-    {"Cathedral Choir", preset_edits::kCathedralChoir, 6},
-    {"Choir Morph", preset_edits::kChoirMorph, 6},
-    {"Spectral Morph", preset_edits::kSpectralMorph, 6},
-    {"Wandering Choir", preset_edits::kWanderingChoir, 6},
-    {"Processional Morph", preset_edits::kProcessionalMorph, 8},
+    {"Powerchord Wall", preset_edits::kPowerchordWall, 4, nullptr, 0},
+    {"Cathedrals", preset_edits::kCathedrals, 5, nullptr, 0},
+    {"Suspended", preset_edits::kSuspended, 3, nullptr, 0},
+    {"Maj9", preset_edits::kMaj9, 3, nullptr, 0},
+    {"Quartal Stack", preset_edits::kQuartal, 3, nullptr, 0},
+    {"Polychord", preset_edits::kPolychord, 3, nullptr, 0},
+    {"Altered", preset_edits::kAltered, 3, nullptr, 0},
+    {"Cluster", preset_edits::kCluster, 3, nullptr, 0},
+    {"Harmonic Series", preset_edits::kHarmonicSeries, 3, nullptr, 0},
+    {"Subharmonic", preset_edits::kSubharmonic, 3, nullptr, 0},
+    {"Bell Cloud", preset_edits::kBellCloud, 4, nullptr, 0},
+    {"Chord Cloud", preset_edits::kChordCloud, 3, nullptr, 0},
+    {"Natural Harmonic", preset_edits::kNaturalHarmonic, 2, nullptr, 0},
+    {"Random Cloud", preset_edits::kRandomCloud, 3, nullptr, 0},
+    {"Deep Powerchord", preset_edits::kDeepPowerchord, 6, nullptr, 0},
+    {"Wide Cathedrals", preset_edits::kWideCathedrals, 5, nullptr, 0},
+    {"Subharmonic Bass Stack", preset_edits::kSubharmonicBassStack, 9, nullptr, 0},
+    {"Bell Shimmer", preset_edits::kBellShimmer, 5, nullptr, 0},
+    {"Risset Rise", preset_edits::kRissetRise, 3, nullptr, 0},
+    {"Falling Cathedral", preset_edits::kFallingCathedral, 5, nullptr, 0},
+    {"Ever-Rising Cloud", preset_edits::kEverRisingCloud, 5, nullptr, 0},
+    {"Drifting Cluster", preset_edits::kDriftingCluster, 5, nullptr, 0},
+    {"Panoramic Wall", preset_edits::kPanoramicWall, 3, nullptr, 0},
+    {"Shepard Bells", preset_edits::kShepardBells, 8, nullptr, 0},
+    {"Sunday Choir", preset_edits::kSundayChoir, 5, nullptr, 0},
+    {"Chamber Choir", preset_edits::kChamberChoir, 4, nullptr, 0},
+    {"Antiphonal Choir", preset_edits::kAntiphonalChoir, 3, nullptr, 0},
+    {"Cathedral Choir", preset_edits::kCathedralChoir, 6, nullptr, 0},
+    {"Choir Morph", preset_edits::kChoirMorph, 6, nullptr, 0},
+    {"Spectral Morph", preset_edits::kSpectralMorph, 6, nullptr, 0},
+    {"Wandering Choir", preset_edits::kWanderingChoir, 6, nullptr, 0},
+    {"Processional Morph", preset_edits::kProcessionalMorph, 8, nullptr, 0},
+    // R56: the five curated bank recipes (the pack 32 -> 37).
+    {"World Bank Harvest", preset_edits::preset_bag_edits::kWorldBankHarvestP, 6,
+     preset_edits::preset_bag_edits::kWorldBankHarvest, 1},
+    {"World Formant Warp", preset_edits::preset_bag_edits::kWorldFormantWarpP, 6,
+     preset_edits::preset_bag_edits::kWorldFormantWarp, 1},
+    {"Character FD Choir", preset_edits::preset_bag_edits::kCharacterFDChoirP, 6,
+     preset_edits::preset_bag_edits::kCharacterFDChoir, 1},
+    {"TimePitch Fixed", preset_edits::preset_bag_edits::kTimePitchFixedP, 6,
+     preset_edits::preset_bag_edits::kTimePitchFixed, 1},
+    {"Tight Varispeed", preset_edits::preset_bag_edits::kTightVarispeedP, 6,
+     preset_edits::preset_bag_edits::kTightVarispeed, 1},
 };
 constexpr int kFactoryPresetCount =
     static_cast<int>(sizeof(kFactoryPresets) / sizeof(kFactoryPresets[0]));
@@ -196,6 +261,14 @@ void setSurfaceFieldPlain(Surface& s, uint32_t id, double plain);
 /// Apply a factory preset over the DEFAULT surface (the pack's law: an
 /// unlisted parameter keeps its default).
 void applyFactoryPreset(Surface& s, const FactoryPreset& p);
+
+/// R56: apply a factory preset over BOTH spaces -- the default surface
+/// AND the canonical default bag rows (the pack's law on both: an
+/// unlisted parameter keeps its default, an unlisted bag slot its
+/// canonical default). The bag edits ride through the descriptor
+/// table's sanitisation law (one law for every consumer).
+void applyFactoryPresetFull(Surface& s, double bag[kBankCount][bag::kSlotCount],
+                           const FactoryPreset& p);
 
 }  // namespace vst3wrap
 }  // namespace octavox

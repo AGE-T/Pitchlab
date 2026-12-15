@@ -53,6 +53,7 @@
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
 
+#include "octavox_bag_surface.h"     // R56: the bank-bag vendor interface
 #include "octavox_telemetry_interface.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
@@ -61,6 +62,7 @@
 // octavox_params.h -- the setState/getState rename ordering)
 
 #include <atomic>
+#include <mutex>
 #include <vector>
 #include <memory>
 
@@ -73,6 +75,7 @@ namespace vst3wrap {
 
 class OctavoxNativeProcessor : public Steinberg::Vst::SingleComponentEffect,
                                public IPitchTelemetry,
+                               public IBagSurface,
                                private Steinberg::ITimerCallback {
 public:
     OctavoxNativeProcessor();
@@ -81,7 +84,10 @@ public:
     //--- R31: vendor queryInterface (the R29 vendor-interface pattern) -----
     // The m02-style telemetry is served through IPitchTelemetry (a custom
     // IID answered HERE, before the base chain), keeping the 38-parameter
-    // automation surface and the state blob byte-frozen.
+    // automation surface and the state blob byte-frozen. R56: the BANK BAG
+    // is served through IBagSurface the SAME way (queryInterface next to
+    // the base chain -- the per-engine knobs are NOT host parameters, the
+    // R52 iron rule 3 intact: the parameter count stays 80).
     Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid,
                                                  void** obj) SMTG_OVERRIDE;
 
@@ -92,6 +98,21 @@ public:
                                             Steinberg::int32* idOut) SMTG_OVERRIDE;
     Steinberg::uint64 PLUGIN_API consumeDirtyBits() SMTG_OVERRIDE;
     Steinberg::uint64 PLUGIN_API getDirtyBits() SMTG_OVERRIDE;
+
+    //--- from IBagSurface (R56; see octavox_bag_surface.h) ------------------
+    /// The BANK BAG edit path: sanitised through the descriptor table's
+    /// law, the bank's config epoch bumps (a bag edit IS a config swap at
+    /// the same engine index -- the R53 retire/fade/adopt machinery
+    /// delivers it; the live L report follows mid-stream when the axis
+    /// moves the latency). MAIN THREAD (the editor's UI thread / the
+    /// state-restore / the preset-load paths).
+    Steinberg::tresult PLUGIN_API setBagValue(Steinberg::int32 bank,
+                                              Steinberg::int32 key,
+                                              double value) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API getBagValue(Steinberg::int32 bank,
+                                               Steinberg::int32 key,
+                                               double* valueOut) SMTG_OVERRIDE;
+    Steinberg::uint64 PLUGIN_API getBagEpoch(Steinberg::int32 bank) SMTG_OVERRIDE;
 
     // The SDK's documented pattern for an FObject-based class that adds an
     // extra FUnknown-derived interface (fobject.h): declare the refcount
@@ -350,14 +371,52 @@ private:
     bool banksRealtimeLane_ = true;  ///< the lane flag cache (R52)
     bool banksNeedSurfacePush_ = false;  ///< a bank activated: re-push voices
     bool banksWereReady_[kBankCount] = {};  ///< the activation transitions
+    // -- R56: THE BANK BAG (the surface closure's core state) -------------
+    /// The canonical bag rows (sanitised by construction; the canonical
+    /// defaults == the R55 preset-baked constants). Read by ANY thread
+    /// through the seqlock; written ONLY under bagMutex_ with the seqlock
+    /// protocol (odd = writer in flight).
+    double bankBag_[kBankCount][bag::kSlotCount];
+    /// The live-bag SEQLOCK: one counter per bank. The audio thread's
+    /// initial-activation path reads the LIVE bag (not a stale snapshot)
+    /// wait-free with a bounded retry; the writer pair runs under the
+    /// writer mutex (the editor's UI thread / the state restore).
+    std::atomic<uint64_t> bagSeq_[kBankCount] = {};
+    /// The CONFIG EPOCH per bank (monotone from 1; bumps on every bag
+    /// edit). The swap detection compares it with the active host's
+    /// adopted epoch -- a bag edit is a config swap at the same engine
+    /// index, delivered through the R53 retire/fade/adopt machinery.
+    std::atomic<uint64_t> bagEpoch_[kBankCount] = {};
+    /// The active host's adopted epoch (audio thread; the epoch of the
+    /// config the ACTIVE host runs).
+    uint64_t bankActiveEpoch_[kBankCount] = {};
+    /// The pending host's epoch (the duty timer's swap record, written at
+    /// the hand-off; the adopt takes it).
+    std::atomic<uint64_t> bankPendingEpoch_[kBankCount] = {};
+    /// The first-activation epoch record (the epoch of the config the
+    /// async-activation worker is preparing; set at the FIRST request --
+    /// requestActivate is idempotent, the first call's config wins).
+    uint64_t bankReqEpoch_[kBankCount] = {};
+    bool bankReqEpochRecorded_[kBankCount] = {};
+    /// The writer pair's mutex (setBagValue / setState / the state
+    /// restore path -- MAIN THREAD only by contract).
+    mutable std::mutex bagMutex_;
     /// The enabled engine id for bank b (false: disabled/unknown -> inert).
     bool bankEngineIdOf(int b, const char** id) const;
     /// R53: the raw selector index for bank b (no master/enable gate — the
     /// construct/swap paths read the choice itself, clamped append-only).
     int bankEngineIdxBySelector(int b) const;
     /// R53: the per-engine preset-baked BankConfig (the wrapper's table —
-    /// the same constants the R52 law baked for vardelay).
-    bank::BankConfig bankConfigFor(const char* engineId) const;
+    /// the same constants the R52 law baked for vardelay). R56: the LIVE
+    /// BANK BAG of bank b overrides the baked fields (the canonical
+    /// defaults == the baked constants: the default bag reproduces the R55
+    /// configuration BIT-EXACTLY -- the default-neutrality law); the hop
+    /// clamps DOWN into H <= N/2 (the descriptor table's materialisation
+    /// law). Reads the live bag through the seqlock (audio-thread safe).
+    bank::BankConfig bankConfigFor(int b, const char* engineId) const;
+    /// R56: the LIVE bag snapshot of bank b (the seqlock read, bounded
+    /// retry; the canonical defaults on an impossible torn read).
+    void bagSnapshot(int b, double out[bag::kSlotCount]) const;
     /// R52: does bank b run (master + enable + a valid engine)?
     bool bankShouldRun(int b) const;
     /// Main thread: construct the hosts + the wet scratch (setActive).

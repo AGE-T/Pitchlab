@@ -91,6 +91,7 @@
 // ---------------------------------------------------------------------------
 #include "octavox_ids.h"
 #include "octavox_native_processor.h"
+#include "octavox_presets.h"   // R56: the factory table (the preset-pack bag law)
 #include "octavox_params.h"
 
 #include "public.sdk/source/common/memorystream.h"
@@ -2341,7 +2342,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 11, "blob version offset self-check failed (R52 v11)");
+        check(c, ver == 12, "blob version offset self-check failed (R56 v12)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2403,12 +2404,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (11 is now the CURRENT version (R52); 10, 9, 8, 7,
-    // 6, 5, 4, 3, 2 and 1 are the supported legacy versions -- an
+    // (c) wrong version (12 is now the CURRENT version (R56); 11, 10, 9,
+    // 8, 7, 6, 5, 4, 3, 2 and 1 are the supported legacy versions -- an
     // unsupported future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 12;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 13;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3347,9 +3348,14 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     selector [0..6, the append-only choice law], the class-graded
     //     admission cap + the starvation telemetry + the emission pump; NO
     //     new parameters -- the blob stays v11, the core 16.15.0).
+    //     R56: 1.17.0 (the Surface Closure; the BANK BAG -- the v12 state
+    //     section + the IBagSurface vendor interface, the parameter surface
+    //     UNCHANGED at 80; the generated BANKS panel 784x952; the preset
+    //     pack 32 -> 37 with the five curated bank recipes; the core stays
+    //     16.15.0).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.16.0") == 0,
-              "the plugin version must be 1.16.0 (the R55 Deep Banks "
+        check(c, std::strcmp(wrap::kPluginVersion, "1.17.0") == 0,
+              "the plugin version must be 1.17.0 (the R56 Surface Closure "
               "round; 80-param surface unchanged, 16.15.0 core)");
     }
 }
@@ -3509,10 +3515,11 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         // the blob size grew by exactly 8 bytes (1 double) over v9
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v11_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 592 + 64 + 24 + 8 + 104,
-              "the v11 blob must be the v10 size (688) + 104 bytes "
-              "(13 R52 Bank Kernel doubles)");
+        addValue(c, "v12_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64 + 24 + 8 + 104 + 320,
+              "the v12 blob must be the v10 size (688) + 104 bytes (13 "
+              "R52 Bank Kernel doubles) + 320 bytes (the R56 BANK BAG "
+              "section: 4 banks x 10 canonical slot doubles)");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }
@@ -5811,6 +5818,563 @@ static void caseBankWorldSupportedRateLaw(CaseResult& c) {
     }
 }
 
+// ---- R56: the surface closure (the BANK BAG) ----------------------------
+namespace {
+
+/// R56: the processor's own IBagSurface (queryInterface; the ref netted
+/// out -- non-owning: the test's processor outlives the surface's use).
+octavox::vst3wrap::IBagSurface* bagSurfaceOf(OctavoxNativeProcessor* p) {
+    using IBag = octavox::vst3wrap::IBagSurface;
+    IBag* bag = nullptr;
+    p->queryInterface(IBag::iid, reinterpret_cast<void**>(&bag));
+    if (bag != nullptr) bag->release();  // net the queryInterface ref
+    return bag;
+}
+
+/// A minimal read/write/seek IBStream over an owned byte vector (the
+/// cut-blob case's carrier).
+struct BlobStream : Steinberg::IBStream {
+    std::vector<char> data;
+    int64_t pos = 0;
+    Steinberg::uint32 refs = 1;
+    Steinberg::tresult PLUGIN_API read(void* buffer, Steinberg::int32 numBytes,
+                                      Steinberg::int32* numBytesRead) override {
+        const int32_t n = numBytes < 0 ? 0
+            : static_cast<int32_t>(std::min<size_t>(
+                  static_cast<size_t>(numBytes),
+                  data.size() > static_cast<size_t>(pos)
+                      ? data.size() - static_cast<size_t>(pos)
+                      : 0));
+        if (n > 0) std::memcpy(buffer, data.data() + pos, static_cast<size_t>(n));
+        if (numBytesRead) *numBytesRead = n;
+        pos += n;
+        return Steinberg::kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API write(void* buffer, Steinberg::int32 numBytes,
+                                       Steinberg::int32* numBytesWritten) override {
+        const char* p = static_cast<const char*>(buffer);
+        data.insert(data.end(), p, p + numBytes);
+        if (numBytesWritten) *numBytesWritten = numBytes;
+        pos = static_cast<int64_t>(data.size());
+        return Steinberg::kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API seek(Steinberg::int64 where, Steinberg::int32 mode,
+                                      Steinberg::int64* posOut) override {
+        int64_t base = mode == Steinberg::IBStream::kIBSeekSet   ? 0
+                       : mode == Steinberg::IBStream::kIBSeekCur ? pos
+                                                                 : static_cast<int64_t>(data.size());
+        pos = base + where;
+        if (pos < 0) pos = 0;
+        if (posOut) *posOut = pos;
+        return Steinberg::kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API tell(Steinberg::int64* posOut) override {
+        if (posOut) *posOut = pos;
+        return Steinberg::kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void**) override {
+        return Steinberg::kNotImplemented;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override { return ++refs; }
+    Steinberg::uint32 PLUGIN_API release() override { return --refs; }
+};
+
+}  // namespace
+
+// [R56-1] THE BANK-BAG BLOB CHAIN LAW: the v12 section carries the bag
+// (the fresh blob is v12), a bag edit ROUND-TRIPS through the section
+// (the same instance AND a fresh instance), and every v1..v11 blob
+// restores with the WHOLE bag at the CANONICAL defaults -- exactly the
+// R55 preset-baked constants (the default-neutrality law's version-line
+// statement, the blob chain's own cut-blob case: a restored pre-R56
+// session carries the R55 configuration exactly).
+static void caseBankBagBlobChainLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    namespace bg = vw::bag;
+
+    auto* p = makeProcessor(Setup{}, 1);
+    // (1) a FRESH blob: the v12 layout (the BANK BAG section appended).
+    MemoryStream ms;
+    check(c, p->getState(&ms) == kResultOk, "getState (fresh)");
+    uint32_t magic = 0;
+    int32_t version = 0;
+    {
+        int64_t pos = 0;
+        ms.seek(0, IBStream::kIBSeekSet, &pos);
+        uint8_t head[8];
+        int32_t n = 0;
+        check(c, ms.read(head, 8, &n) == kResultOk && n == 8, "read the header");
+        std::memcpy(&magic, head, 4);
+        std::memcpy(&version, head + 4, 4);
+    }
+    addValue(c, "fresh_blob_version", static_cast<double>(version));
+    check(c, magic == 0x3152564Fu && version == 12,
+          "the fresh blob is the v12 layout ('OVR1' + the BANK BAG section)");
+
+    // (2) the default bag == the canonical defaults (verbatim).
+    {
+        vw::StateData st;
+        int64_t pos = 0;
+        ms.seek(0, IBStream::kIBSeekSet, &pos);
+        check(c, vw::readStateData(&ms, st), "readStateData (the fresh blob)");
+        bool canon = true;
+        for (int b = 0; b < vw::kBankCount; ++b)
+            for (int k = 0; k < bg::kSlotCount; ++k)
+                if (st.bag[b][k] != bg::kCanonicalDefaults[k]) canon = false;
+        check(c, canon,
+              "the default bag == the canonical defaults (the R55 "
+              "preset-baked constants, bit-exactly)");
+    }
+
+    // (3) a bag edit round-trips through the v12 section: the surface
+    // edit -> the blob carries it -> a FRESH instance restores it (the
+    // bag reads through the vendor surface on the restored side too).
+    vw::IBagSurface* bag = bagSurfaceOf(p);
+    check(c, bag != nullptr, "the processor serves IBagSurface");
+    check(c, bag->setBagValue(0, bg::kExcursion, 0.30) == kResultTrue,
+          "setBagValue (excursion 0.10 -> 0.30, bank 0) through the vendor surface");
+    double v0 = 0.0;
+    check(c, bag->getBagValue(0, bg::kExcursion, &v0) == kResultTrue && v0 == 0.30,
+          "the live bag reads the edit back (the sanitised value)");
+    MemoryStream msEdit;
+    check(c, p->getState(&msEdit) == kResultOk, "getState (the edited bag)");
+    {
+        vw::StateData st;
+        int64_t pos = 0;
+        msEdit.seek(0, IBStream::kIBSeekSet, &pos);
+        check(c, vw::readStateData(&msEdit, st), "readStateData (the edited blob)");
+        check(c, st.bag[0][bg::kExcursion] == 0.30,
+              "the v12 blob carries the bag edit in its section");
+        bool othersCanon = true;
+        for (int k = 0; k < bg::kSlotCount; ++k)
+            if (k != bg::kExcursion && st.bag[0][k] != bg::kCanonicalDefaults[k])
+                othersCanon = false;
+        for (int b = 1; b < vw::kBankCount; ++b)
+            for (int k = 0; k < bg::kSlotCount; ++k)
+                if (st.bag[b][k] != bg::kCanonicalDefaults[k]) othersCanon = false;
+        check(c, othersCanon,
+              "the blob's bag carries ONLY the edited slot (the rest canonical)");
+    }
+    {
+        auto* q = makeProcessor(Setup{}, 1);
+        int64_t pos = 0;
+        msEdit.seek(0, IBStream::kIBSeekSet, &pos);
+        check(c, q->setState(&msEdit) == kResultOk,
+              "the edited v12 blob restores into a fresh instance");
+        vw::IBagSurface* bag2 = bagSurfaceOf(q);
+        double v1 = 0.0;
+        check(c, bag2 != nullptr &&
+                      bag2->getBagValue(0, bg::kExcursion, &v1) == kResultTrue &&
+                      v1 == 0.30,
+              "the restored bag reads the edit through the vendor surface "
+              "(the cross-instance roundtrip)");
+        q->terminate();
+        q->release();
+    }
+
+    // (4) THE CUT-BLOB CASE (the v11 chain): the edited v12 blob with the
+    // bag section REMOVED and the version patched to 11 restores with
+    // the WHOLE bag at the canonical defaults -- the pre-R56 session
+    // comes back with the R55 configuration exactly, whatever the later
+    // edits said.
+    {
+        // copy the edited blob's bytes out of the MemoryStream
+        std::vector<char> bytes;
+        {
+            int64_t pos = 0;
+            msEdit.seek(0, IBStream::kIBSeekSet, &pos);
+            uint8_t chunk[512];
+            int32_t n = 0;
+            while (msEdit.read(chunk, sizeof(chunk), &n) == kResultOk && n > 0)
+                bytes.insert(bytes.end(), chunk, chunk + n);
+        }
+        check(c, bytes.size() == 1112, "the v12 blob is the 1,112-byte layout");
+        // cut the 320-byte bag section + patch the version to 11
+        bytes.resize(bytes.size() - 320);
+        int32_t v11 = 11;
+        std::memcpy(bytes.data() + 4, &v11, 4);
+        BlobStream cut;
+        cut.data = bytes;
+        cut.seek(0, IBStream::kIBSeekSet, nullptr);
+        auto* q = makeProcessor(Setup{}, 1);
+        check(c, q->setState(&cut) == kResultOk,
+              "the cut v11-shaped blob restores (the append-only chain)");
+        vw::IBagSurface* bag3 = bagSurfaceOf(q);
+        bool allCanon = true;
+        double exc = 0.0;
+        bag3->getBagValue(0, bg::kExcursion, &exc);
+        if (exc != 0.10) allCanon = false;  // 0.30 was in the cut section!
+        for (int b = 0; b < vw::kBankCount; ++b)
+            for (int k = 0; k < bg::kSlotCount; ++k) {
+                double v = 0.0;
+                if (bag3->getBagValue(b, k, &v) != kResultTrue ||
+                    v != bg::kCanonicalDefaults[k])
+                    allCanon = false;
+            }
+        addValue(c, "v11_restore_all_default_bag", allCanon ? 1.0 : 0.0);
+        check(c, allCanon,
+              "the v11 restore carries the whole bag at the CANONICAL "
+              "defaults (the default-neutrality law across the version "
+              "line: a pre-R56 session restores the R55 configuration)");
+        q->terminate();
+        q->release();
+    }
+
+    // (5) the vendor surface's own guards: out-of-range + non-finite
+    // rejected; the epoch bumps on a real change (the swap detection's
+    // own currency).
+    check(c, bag->setBagValue(-1, 0, 1.0) == kResultFalse &&
+                  bag->setBagValue(0, -1, 1.0) == kResultFalse &&
+                  bag->setBagValue(0, bg::kSlotCount, 1.0) == kResultFalse &&
+                  bag->setBagValue(0, 0, std::numeric_limits<double>::quiet_NaN()) ==
+                      kResultFalse,
+          "the vendor surface guards its indices + finiteness");
+    const uint64 epoch0 = bag->getBagEpoch(0);
+    check(c, bag->setBagValue(0, bg::kExcursion, 0.30) == kResultTrue,
+          "a no-op edit is accepted");
+    check(c, bag->getBagEpoch(0) == epoch0,
+          "a no-op edit does NOT bump the epoch");
+    check(c, bag->setBagValue(0, bg::kExcursion, 0.20) == kResultTrue, "a real edit");
+    check(c, bag->getBagEpoch(0) == epoch0 + 1, "a real edit bumps the epoch");
+    p->terminate();
+    p->release();
+}
+
+// [R56-2] THE BAG SURFACE + SWAP LAW (the round's machinery crown):
+// (a) THE PRE-SET LAW -- a bag edited BEFORE the first activation
+// reaches the FIRST host construction (the audio thread's
+// initial-activation path reads the LIVE bag through the seqlock, never
+// a stale snapshot): the varispeed envelope 12 st pre-set carries the
+// live Λ 9,696 (ceil((2-1)*9,600)+96 -- the tight-preset axis: 12 st =
+// one octave = envMax 2.0; vs the ±48 st default's 144,096).
+// (b) THE pv SWAP -- a bag edit is a CONFIG SWAP at the same engine
+// index, delivered through the R53 retire/fade/adopt machinery: the
+// mid-render FFT edit 2048 -> 4096 bumps the epoch, the duty constructs,
+// the adoption lands, and the plugin's live L report follows MID-STREAM
+// (10,848 -> 12,896 @ this drive's 4096-declared setup); the post-edit
+// region's wet DIFFERS (the FFT resolution axis is live through the
+// swap) while the pre-edit region stays BIT-IDENTICAL (the swap never
+// disturbs the past); a fresh pair of the edited drive renders
+// bit-identically.
+static void caseBankBagSurfaceSwapLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    namespace bg = vw::bag;
+    const int N = 1024;
+
+    // ---- (a) the pre-set law: the varispeed envelope-12 axis -------------
+    {
+        auto* p = makeProcessor(Setup{}, 1);
+        vw::IBagSurface* bag = bagSurfaceOf(p);
+        check(c, bag != nullptr &&
+                      bag->setBagValue(0, bg::kEnvelope, 12.0) == kResultTrue,
+              "the envelope-12 bag edit lands BEFORE the first activation "
+              "(the pre-set path)");
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankMixId(0), 0,
+                 vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 3.0));  // varispeed
+        std::vector<float> in(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+        float* inP[1] = {in.data()};
+        std::vector<float> out(static_cast<std::size_t>(N));
+        float* outP[1] = {out.data()};
+        uint32_t lat = 2304;
+        for (int b = 0; b < 600; ++b) {
+            driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+            if (b % 8 == 7) p->banksMainDuty();
+            lat = p->getLatencySamples();
+            if (lat != 2304) break;  // the activation published the L
+        }
+        addValue(c, "varispeed_L_envelope12_preset", static_cast<double>(lat));
+        check(c, lat == 9696,
+              "the pre-set envelope-12 bag reaches the FIRST construction: "
+              "the live L is the tight Λ (ceil((2-1)*9600)+96 = 9,696 -- "
+              "the reach-for-latency trade, the R53 note's own axis)");
+        p->terminate();
+        p->release();
+    }
+
+    // ---- (b) the pv swap: the mid-render FFT edit -------------------------
+    const int totalBlocks = 320;
+    const int swapBlock = 100;
+    auto drive = [&](std::vector<float>& out, bool applyEdit, uint32_t* latBefore,
+                     uint32_t* latAfter) {
+        auto* p = makeProcessor(Setup{}, 1);
+        vw::IBagSurface* bag = bagSurfaceOf(p);
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankMixId(0), 0,
+                 vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 1.0));  // pv.classic
+        std::vector<float> in(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i)
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.15 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0));
+        out.assign(static_cast<std::size_t>(N * totalBlocks), 0.0f);
+        float* inP[1] = {in.data()};
+        for (int b = 0; b < totalBlocks; ++b) {
+            if (applyEdit && b == swapBlock)
+                check(c, bag->setBagValue(0, bg::kFftSize, 4096.0) == kResultTrue,
+                      "the mid-render FFT bag edit (2048 -> 4096) lands");
+            float* outP[1] = {out.data() + static_cast<std::size_t>(b * N)};
+            driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+            if (b % 8 == 7) p->banksMainDuty();  // the 50 ms poll, driven
+            if (b == swapBlock - 1) *latBefore = p->getLatencySamples();
+        }
+        p->banksMainDuty();
+        *latAfter = p->getLatencySamples();
+        p->terminate();
+        p->release();
+    };
+    uint32_t latB = 0, latA = 0;
+    std::vector<float> runA, runB, runPlain;
+    drive(runA, true, &latB, &latA);
+    drive(runB, true, &latB, &latA);  // (the pair: same captures)
+    uint32_t latP = 0, latQ = 0;
+    drive(runPlain, false, &latP, &latQ);
+    addValue(c, "pv_L_before_fft_edit", static_cast<double>(latB));
+    addValue(c, "pv_L_after_fft_edit", static_cast<double>(latA));
+    check(c, latB == 10848,
+          "the pv bank's chain Λ before the edit (N+H+96+2*4096 = 10,848)");
+    check(c, latA == 12896,
+          "the live L report FOLLOWS the bag swap mid-stream (4096+512+96+"
+          "2*4096 = 12,896 -- the FFT axis moves the latency, the report "
+          "is live through the swap)");
+    check(c, latP == 10848 && latQ == 10848,
+          "the un-edited drive's L stays 10,848 end to end");
+    const long dPair = diffCountVec(runA, runB);
+    addValue(c, "pv_bag_swap_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0,
+          "a fresh pair of the edited drive renders bit-identically (the "
+          "bag-swap determinism)");
+    // the pre-edit region (blocks 0..swapBlock-1): bit-identical vs the
+    // un-edited drive (the swap never disturbs the past).
+    const std::size_t preEnd = static_cast<std::size_t>(swapBlock * N);
+    long preDiffs = 0;
+    for (std::size_t i = 0; i < preEnd; ++i)
+        if (runA[i] != runPlain[i]) ++preDiffs;
+    addValue(c, "pv_bag_swap_preedit_diffs", static_cast<double>(preDiffs));
+    check(c, preDiffs == 0, "the pre-edit region stays bit-identical");
+    // the post-edit region (past the retire/fade/adopt window): the wet
+    // DIFFERS (the FFT resolution axis is live through the swap).
+    const std::size_t postStart = static_cast<std::size_t>((swapBlock + 40) * N);
+    long postDiffs = 0;
+    for (std::size_t i = postStart; i < runA.size(); ++i)
+        if (runA[i] != runPlain[i]) ++postDiffs;
+    addValue(c, "pv_bag_swap_postedit_diffs", static_cast<double>(postDiffs));
+    check(c, postDiffs > 1000,
+          "the post-edit region's wet differs (the FFT axis is LIVE "
+          "through the swap; no dropout)");
+}
+
+// [R56-3] THE BACKEND-NEUTRALITY LAW (the surface closure's crown, the
+// in-process statement): for EVERY engine selector choice (all seven)
+// with the bank enabled and the MIX at 0, the render folds back
+// BIT-EXACTLY to the default -- the surface is neutral to the backend
+// choice through the mix gate: no engine selection ever disturbs the
+// frozen core's output (the coexistence probe's [6] is the same law
+// across the version line, on the real modules).
+static void caseBankBackendNeutralityLaw(CaseResult& c) {
+    const int blocks = 144;  // 3 s @48k (the probe's own window)
+    std::vector<float> def;
+    bankRenderOffline(def, false, 1.0, 0.0, 1.0, 0, blocks);
+    for (int e = 0; e <= 6; ++e) {
+        std::vector<float> mix0;
+        bankRenderOffline(mix0, true, 0.0, 0.0, 1.0, e, blocks);
+        const long d = diffCountVec(mix0, def);
+        addValue(c, (std::string("backend_neutral_mix0_diffs_engine_") +
+                     std::to_string(e)),
+                 static_cast<double>(d));
+        check(c, d == 0,
+              std::string("engine ") + std::to_string(e) +
+                  " at mix 0 renders the default bit-exactly (the "
+                  "backend-neutrality law)");
+    }
+}
+
+// [R56-4] THE WORLD BAG AXES LAW: the deep bank's own two bag axes,
+// driven through the REAL module on the pre-set path (the live-bag
+// seqlock at the first construction): the DIO default's fresh pair (the
+// double class determinism), the F0 axis (Harvest vs DIO -- the accurate
+// estimator's OWN wet), and the formant warp (1.30 -- the FD warp's
+// sibling, the R54 FD-identity's own foundation).
+static void caseBankWorldBagAxesLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    namespace bg = vw::bag;
+    const int N = 1024;
+    const int blocks = 240;  // ~5.1 s @48k -- the R55 world geometry
+    auto render = [&](std::vector<float>& out, int f0Method, double formant) {
+        auto* p = makeProcessor(Setup{}, 1);
+        vw::IBagSurface* bag = bagSurfaceOf(p);
+        check(c, bag != nullptr, "the vendor surface serves the WORLD axes");
+        if (bag) {
+            bag->setBagValue(0, bg::kWorldF0, static_cast<double>(f0Method));
+            bag->setBagValue(0, bg::kWorldFormant, formant);
+        }
+        ParameterChanges ch;
+        addEvent(ch, ParamId::kBypass, 0, 0.0);
+        addEvent(ch, ParamId::kWetDry, 0, 1.0);
+        addEvent(ch, vw::kBankMaster, 0,
+                 vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+        addEvent(ch, vw::bankEnableId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+        addEvent(ch, vw::bankMixId(0), 0,
+                 vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+        addEvent(ch, vw::bankEngineId(0), 0,
+                 vw::normalizedFromPlain(vw::bankEngineId(0), 6.0));  // WORLD
+        // the probe's own stimulus class: 220 Hz + a quiet fifth + LCG
+        // noise (the F0 estimators diverge on the noisy component -- the
+        // accurate axis's own measurement window; a pure tone tracks
+        // identically under both estimators)
+        std::vector<float> in(static_cast<std::size_t>(N));
+        uint64_t s = 424242424242ULL;
+        for (int i = 0; i < N; ++i) {
+            s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+            const double r = static_cast<double>((s >> 11) & ((1ULL << 53) - 1)) /
+                             9007199254740992.0;
+            in[static_cast<std::size_t>(i)] =
+                (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0) +
+                        0.08 * std::sin(6.28318530717958647692 * 330.0 * i / 48000.0) +
+                        (2.0 * r - 1.0) * 0.02);
+        }
+        out.assign(static_cast<std::size_t>(N * blocks), 0.0f);
+        float* inP[1] = {in.data()};
+        for (int b = 0; b < blocks; ++b) {
+            float* outP[1] = {out.data() + static_cast<std::size_t>(b * N)};
+            driveBlock(p, inP, outP, 1, N, b == 0 ? &ch : nullptr, kOffline);
+        }
+        p->terminate();
+        p->release();
+    };
+    std::vector<float> dioA, dioB, harvest, warp;
+    render(dioA, 0, 1.0);
+    render(dioB, 0, 1.0);
+    render(harvest, 1, 1.0);
+    render(warp, 0, 1.30);
+    const long dPair = diffCountVec(dioA, dioB);
+    addValue(c, "world_dio_fresh_pair_diffs", static_cast<double>(dPair));
+    check(c, dPair == 0, "the DIO default's fresh pair renders bit-identically");
+    const long dH = diffCountVec(harvest, dioA);
+    addValue(c, "world_harvest_vs_dio_diffs", static_cast<double>(dH));
+    check(c, dH > 1000, "the F0 axis is LIVE (Harvest's own wet differs)");
+    const long dW = diffCountVec(warp, dioA);
+    addValue(c, "world_formant_warp_vs_default_diffs", static_cast<double>(dW));
+    check(c, dW > 1000, "the formant warp is LIVE (1.30's own wet differs)");
+}
+
+// [R56-5] THE PRESET PACK BAG LAW: the pack carries the five curated bank
+// recipes (32 -> 37); each recipe applies BOTH spaces (the parameters AND
+// the bag -- master on, bank 0 driven at the engine's choice, the bag's
+// single axis edit, everything unlisted at its default/canonical); and
+// the pack writer's own bake (StateData -> the v12 blob) carries the
+// same bag rows the editor's strip would set through the vendor
+// surface.
+static void caseBankPresetPackBagLaw(CaseResult& c) {
+    namespace vw = octavox::vst3wrap;
+    namespace bg = vw::bag;
+    // (1) the five recipes in the shared table.
+    int recipes = 0;
+    for (int i = 0; i < vw::kFactoryPresetCount; ++i)
+        if (vw::kFactoryPresets[i].nBagEdits > 0) ++recipes;
+    addValue(c, "bank_recipes_in_pack", static_cast<double>(recipes));
+    check(c, recipes == 5, "the preset pack carries the five curated bank recipes");
+    check(c, vw::kFactoryPresetCount == 37,
+          "the pack is 37 programs (32 + the five recipes)");
+
+    // (2) each recipe: the params + the bag, both spaces applied.
+    struct Expect {
+        const char* name;
+        double engine;
+        double mix;
+        int key;
+        double value;
+    };
+    const Expect table[] = {
+        {"World Bank Harvest", 6.0, 0.45, bg::kWorldF0, 1.0},
+        {"World Formant Warp", 6.0, 0.5, bg::kWorldFormant, 1.3},
+        {"Character FD Choir", 4.0, 0.5, bg::kTimepitchMode, 3.0},
+        {"TimePitch Fixed", 4.0, 0.4, bg::kTimepitchMode, 0.0},
+        {"Tight Varispeed", 3.0, 0.5, bg::kEnvelope, 12.0},
+    };
+    for (const Expect& e : table) {
+        const vw::FactoryPreset* found = nullptr;
+        for (int i = 0; i < vw::kFactoryPresetCount; ++i)
+            if (std::strcmp(vw::kFactoryPresets[i].name, e.name) == 0)
+                found = &vw::kFactoryPresets[i];
+        check(c, found != nullptr, std::string(e.name) + " is in the table");
+        if (!found) continue;
+        vw::Surface s;
+        double bag[vw::kBankCount][bg::kSlotCount];
+        vw::applyFactoryPresetFull(s, bag, *found);
+        check(c, s.bankMaster == 1.0 && s.bankEnable[0] == 1.0 &&
+                      s.bankEngine[0] == e.engine && s.bankMix[0] == e.mix,
+              std::string(e.name) + ": the bank-0 params (master on, "
+                                    "engine, mix) land");
+        check(c, bag[0][e.key] == e.value,
+              std::string(e.name) + ": the recipe's bag axis lands");
+        bool othersCanon = true;
+        for (int k = 0; k < bg::kSlotCount; ++k)
+            if (k != e.key && bag[0][k] != bg::kCanonicalDefaults[k])
+                othersCanon = false;
+        for (int b = 1; b < vw::kBankCount; ++b)
+            for (int k = 0; k < bg::kSlotCount; ++k)
+                if (bag[b][k] != bg::kCanonicalDefaults[k]) othersCanon = false;
+        check(c, othersCanon,
+              std::string(e.name) + ": the unlisted bag slots keep their "
+                                    "canonical defaults (the pack's law on "
+                                    "both spaces)");
+    }
+
+    // (3) the pack writer's own bake: the v12 blob carries the bag rows.
+    {
+        const vw::FactoryPreset* harvest = nullptr;
+        for (int i = 0; i < vw::kFactoryPresetCount; ++i)
+            if (std::strcmp(vw::kFactoryPresets[i].name, "World Bank Harvest") == 0)
+                harvest = &vw::kFactoryPresets[i];
+        check(c, harvest != nullptr, "the Harvest recipe is in the table");
+        if (harvest) {
+            vw::StateData st;
+            st.cfg = vw::defaultConfig();
+            st.channels = 2;
+            st.surface = vw::defaultSurface();
+            vw::applyFactoryPresetFull(st.surface, st.bag, *harvest);
+            BlobStream bs;
+            check(c, vw::writeStateData(&bs, st), "the pack writer's blob bake");
+            bs.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+            vw::StateData rd;
+            check(c, vw::readStateData(&bs, rd), "the baked blob reads back");
+            check(c, rd.bag[0][bg::kWorldF0] == 1.0,
+                  "the baked v12 blob carries the recipe's bag edit (Harvest)");
+            bool othersCanon = true;
+            for (int k = 0; k < bg::kSlotCount; ++k)
+                if (k != bg::kWorldF0 &&
+                    rd.bag[0][k] != bg::kCanonicalDefaults[k])
+                    othersCanon = false;
+            check(c, othersCanon,
+                  "the baked blob's bag carries ONLY the recipe's slot");
+        }
+    }
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -5899,6 +6463,12 @@ int main(int argc, char** argv) {
         {"bank_world_starvation_telemetry_law",
          caseBankWorldStarvationTelemetryLaw},
         {"bank_world_supported_rate_law", caseBankWorldSupportedRateLaw},
+        // R56: the surface closure (the BANK BAG's five laws)
+        {"bank_bag_blob_chain_law", caseBankBagBlobChainLaw},
+        {"bank_bag_surface_swap_law", caseBankBagSurfaceSwapLaw},
+        {"bank_backend_neutrality_law", caseBankBackendNeutralityLaw},
+        {"bank_world_bag_axes_law", caseBankWorldBagAxesLaw},
+        {"bank_preset_pack_bag_law", caseBankPresetPackBagLaw},
     };
 
     const char* filter = argc > 1 ? argv[1] : nullptr;

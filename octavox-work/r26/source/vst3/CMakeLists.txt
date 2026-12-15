@@ -148,6 +148,10 @@ add_library(octavox_core_vst3 STATIC
     # test harnesses).
     ../src/telemetry.cpp
     octavox_telemetry_interface.cpp
+    # R56: the BANK BAG vendor interface's single FUID definition (the
+    # R31 IPitchTelemetry pattern, verbatim -- linked by the module AND
+    # the test harnesses AND the editor's view).
+    octavox_bag_surface.cpp
     # R34: the chain-end stereo width stage (MultichannelShifter owns one;
     # include/octavox/stereo_width.hpp carries the full contract).
     ../src/stereo_width.cpp
@@ -707,6 +711,36 @@ target_include_directories(octavox_r52_coexistence PRIVATE
 if(NOT MSVC)
     target_compile_options(octavox_r52_coexistence PRIVATE -Wall -Wextra)
     target_compile_options(octavox_r55_coexistence PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
+# R56: the surface-closure coexistence probe (R49 vs R56 bundles: the
+# side-by-side load, the append law 67 -> 80, the default-surface
+# lockstep, the bank wet + gates, the WORLD bank, the v10 -> v12 state
+# chain, and THE BACKEND-NEUTRALITY LAW -- every engine choice at mix 0
+# renders bit-identically to the R49 module's default, across the
+# version line. The surviving source of the round's own delivery,
+# committed verbatim: octavox-work/r56/probe/r56_coexistence.cpp).
+# ---------------------------------------------------------------------------
+add_executable(octavox_r56_coexistence
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../r56/probe/r56_coexistence.cpp
+    ${VST3_SDK_ROOT}/public.sdk/source/common/memorystream.cpp
+)
+if(WIN32)
+    target_sources(octavox_r56_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_win32.cpp)
+elseif(APPLE)
+    target_sources(octavox_r56_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_mac.mm)
+else()
+    target_sources(octavox_r56_coexistence PRIVATE
+        ${VST3_SDK_ROOT}/public.sdk/source/vst/hosting/module_linux.cpp)
+endif()
+target_link_libraries(octavox_r56_coexistence sdk sdk_hosting)
+target_include_directories(octavox_r56_coexistence PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+    target_compile_options(octavox_r56_coexistence PRIVATE -Wall -Wextra)
 endif()
 
 # ---------------------------------------------------------------------------

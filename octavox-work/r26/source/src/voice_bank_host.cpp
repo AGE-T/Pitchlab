@@ -419,6 +419,8 @@ private:
     int worldF0Cfg_ = 0;         // R55: native.world's F0 method (0 DIO /
                                  // 1 Harvest — buildJob's bag; the Λ is the
                                  // same for both, the collector's law)
+    double worldFormantCfg_ = 1.0;  // R56: the formant warp (1.0 = the pure
+                                 // pitch axis, the R55 baked constant)
     int64_t engineLead_ = 0;     // R55: the engine's OWN declared input
                                  // latency (the pump's producible bound —
                                  // read at every build from the engine's
@@ -692,7 +694,7 @@ bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
         // and D4C band bounds; the WORLD analysis's frozen domain).
         ecfg.parameters.emplace_back(
             "f0_method", std::string(worldF0Cfg_ == 1 ? "harvest" : "dio"));
-        ecfg.parameters.emplace_back("formant_ratio", 1.0);
+        ecfg.parameters.emplace_back("formant_ratio", worldFormantCfg_);
         ecfg.parameters.emplace_back("f0_floor_hz", 71.0);
         ecfg.parameters.emplace_back("f0_ceil_hz", 800.0);
     } else {  // native.vardelay (the R52 law verbatim)
@@ -978,6 +980,10 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
                                                  : 2048;
     ssPresetCfg_ = cfg.signalsmithPreset == 1 ? 1 : 0;
     worldF0Cfg_ = cfg.worldF0Method == 1 ? 1 : 0;
+    worldFormantCfg_ =
+        (std::isfinite(cfg.worldFormantRatio) && cfg.worldFormantRatio > 0.0)
+            ? cfg.worldFormantRatio
+            : 1.0;
     activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
     if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
         activationGate_ = static_cast<int64_t>(maxBlock_) * 4;

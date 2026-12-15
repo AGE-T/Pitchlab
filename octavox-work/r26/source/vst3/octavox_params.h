@@ -26,6 +26,8 @@
 
 #pragma once
 
+#include "octavox_bank_bag.h"  // R56: the bag descriptor table (the slot space)
+
 // The SingleComponentEffect include MUST come first in any translation
 // unit that also includes vstparameters.h/vsteditcontroller.h: it renames
 // EditController's setState/getState to setEditorState/getEditorState
@@ -524,10 +526,26 @@ struct StateData {
                      ///< engine is to be prepared at)
     int32_t channels;///< informational: bus channel count at save time
     Surface surface; ///< the 67 plain values
+    /// R56: the BANK BAG -- 4 banks x 10 canonical slots (the v12 blob
+    /// section; every v1..v11 blob restores with the canonical defaults
+    /// -- the default-neutrality law). bag::kCanonicalDefaults == the R55
+    /// preset-baked constants verbatim.
+    double bag[kBankCount][bag::kSlotCount];
+
+    /// The bag rows initialise at the CANONICAL defaults (the R55
+    /// constants -- a StateData that never assigns the bag carries the
+    /// R55 configuration exactly: the default-neutrality law, by
+    /// construction).
+    StateData() {
+        for (int b = 0; b < kBankCount; ++b)
+            for (int k = 0; k < bag::kSlotCount; ++k)
+                bag[b][k] = bag::kCanonicalDefaults[k];
+    }
 };
 
 /// Write magic + version + Config(21 fields) + channels + 80 plain doubles
-/// (v11; see the version history at the layout constants).
+/// + the v12 BANK BAG section (4 banks x 10 doubles, bank-major, BagKey
+/// order -- see the version history at the layout constants).
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 

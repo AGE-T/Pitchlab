@@ -92,14 +92,18 @@ struct MemStream : Steinberg::IBStream {
 
 bool writePresetFile(const std::string& path, const FactoryPreset& def) {
     // (1) the state blob (the component = the controller chunk: the
-    // single-component law)
+    // single-component law). R56: the preset applies BOTH spaces -- the
+    // parameter surface AND the BANK BAG rows (applyFactoryPresetFull: the
+    // curated bank recipes bake their bag edits into the v12 blob section,
+    // the same rows the editor's strip would set through the vendor
+    // surface; the unlisted slots keep their canonical defaults).
     MemStream ms;
     StateData st;
     st.cfg = defaultConfig();
     st.cfg.sample_rate = 48000.0;
     st.channels = 2;
     st.surface = defaultSurface();
-    applyFactoryPreset(st.surface, def);  // R45: the shared table
+    applyFactoryPresetFull(st.surface, st.bag, def);  // R56: both spaces
     if (!writeStateData(&ms, st)) {
         std::fprintf(stderr, "writeStateData failed for %s\n", def.name);
         return false;

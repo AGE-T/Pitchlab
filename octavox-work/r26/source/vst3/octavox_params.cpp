@@ -791,7 +791,19 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // Chord Wander). Version 1..9 blobs remain READABLE: the wander slot
 // takes the bit-neutral default 0 (a restored pre-R49 session is
 // bit-identical to a pre-R49 build: the wander layer is INERT at 0).
-constexpr int32_t kStateVersion = 11;
+// R52: version 11 appends the 13 Bank Kernel doubles (param ids 67..79).
+// Version 1..10 blobs remain READABLE: the bank slots take the
+// bit-neutral defaults (master off, banks off, mix 1).
+// R56: version 12 appends the BANK BAG section -- 4 banks x 10 canonical
+// slot doubles (bank-major, BagKey order), the per-engine configuration
+// knobs that are NOT host parameters (the R52 iron rule 3 intact: the
+// parameter count stays 80; the bag rides the STATE section, never the
+// param count). Version 1..11 blobs remain READABLE: the whole bag
+// restores at the CANONICAL defaults -- exactly the R55 preset-baked
+// constants (the default-neutrality law: a restored pre-R56 session is
+// bit-identical to a pre-R56 build at every engine choice).
+constexpr int32_t kStateVersion = 12;
+constexpr int32_t kStateVersionLegacy11 = 11;
 constexpr int32_t kStateVersionLegacy10 = 10;
 constexpr int32_t kStateVersionLegacy9 = 9;
 constexpr int32_t kStateVersionLegacy8 = 8;
@@ -886,10 +898,21 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
 
     if (!w.writeInt32(st.channels)) return false;
 
-    // The plain values, fixed order (slot i == parameter id i; v10 = 67)
+    // The plain values, fixed order (slot i == parameter id i; v11 = 80)
     double vals[kNumParams];
     surfaceToPlainArray(st.surface, vals);
     if (!w.writeDoubleArray(vals, kNumParams)) return false;
+    // R56 (version 12): the BANK BAG section -- 4 banks x 10 canonical
+    // slot doubles, bank-major, BagKey order (the sanitised values; the
+    // caller guarantees the rows are law-sanitised -- the processor's
+    // bag lives sanitised by construction, the pack writer applies the
+    // recipes through the same law).
+    for (int b = 0; b < kBankCount; ++b) {
+        double row[bag::kSlotCount];
+        for (int k = 0; k < bag::kSlotCount; ++k)
+            row[k] = bag::sanitizeSlot(k, st.bag[b][k]);
+        if (!w.writeDoubleArray(row, bag::kSlotCount)) return false;
+    }
     return true;
 }
 
@@ -901,7 +924,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy10 &&
+        (version != kStateVersion && version != kStateVersionLegacy11 &&
+         version != kStateVersionLegacy10 &&
          version != kStateVersionLegacy9 &&
          version != kStateVersionLegacy8 &&
          version != kStateVersionLegacy7 &&
@@ -920,7 +944,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v8 = (version >= kStateVersionLegacy8);
     const bool v9 = (version >= kStateVersionLegacy9);
     const bool v10 = (version >= kStateVersionLegacy10);
-    const bool v11 = (version >= kStateVersion);
+    const bool v11 = (version >= kStateVersionLegacy11);
+    const bool v12 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -991,6 +1016,24 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     out.cfg = c;
     out.channels = (channels >= 0 && channels <= 64) ? channels : 0;
     plainArrayToSurface(vals, out.surface);
+    // R56: the BANK BAG section. Every v1..v11 blob restores with the
+    // whole bag at the CANONICAL defaults (exactly the R55 preset-baked
+    // constants -- the default-neutrality law, the blob chain law's own
+    // cut-blob case). A v12 blob carries 4 banks x 10 slot doubles
+    // (bank-major, BagKey order); each slot sanitises through the
+    // descriptor table's value law (the blob sanitiser, generated from
+    // the table).
+    for (int b = 0; b < kBankCount; ++b) {
+        if (v12) {
+            double row[bag::kSlotCount];
+            if (!r.readDoubleArray(row, bag::kSlotCount)) return false;
+            for (int k = 0; k < bag::kSlotCount; ++k)
+                out.bag[b][k] = bag::sanitizeSlot(k, row[k]);
+        } else {
+            for (int k = 0; k < bag::kSlotCount; ++k)
+                out.bag[b][k] = bag::kCanonicalDefaults[k];
+        }
+    }
     return true;
 }
 

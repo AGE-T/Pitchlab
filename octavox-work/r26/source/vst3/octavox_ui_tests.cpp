@@ -419,6 +419,13 @@ static void caseHitMapCoverage(CaseResult& c) {
         // below pins the full semantics).
         {107, 64, octavox::vst3wrap::kChordMode},  // [<] (applies a program)
         {611, 64, octavox::vst3wrap::kChordMode},  // [>] (applies a program)
+        // R56: the BANKS panel's own controls (the MASTER gate + the B1
+        // row's enable/engine/mix -- the bank slots are host parameters
+        // 67..79; the hit zones follow the panel's geometry).
+        {649, 499, octavox::vst3wrap::kBankMaster},          // the MASTER gate
+        {66, 523, octavox::vst3wrap::bankEnableId(0)},       // the B1 enable
+        {137, 523, octavox::vst3wrap::bankEngineId(0)},       // the B1 cycler
+        {344, 534, octavox::vst3wrap::bankMixId(0)},          // the B1 MIX bar
     };
     for (const auto& t : pts) {
         m.press(t.x, t.y);
@@ -451,7 +458,9 @@ static void caseHitMapCoverage(CaseResult& c) {
         const uint32_t expect[] = {voiceOffsetId(v), voiceGainId(v),
                                    voicePanId(v), voiceDelayId(v),
                                    voiceMuteId(v)};
-        const int ys[] = {518, 539, 559, 582, 605};  // R49: +32 (the WANDER row)
+        // R56: +176 (the BANKS panel; the voice rows moved 512/534/554/
+        // 576/598 -> 688/710/730/752/774).
+        const int ys[] = {694, 715, 735, 758, 781};
         for (int k = 0; k < 5; ++k) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
@@ -589,7 +598,8 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // V1 transpose field: drag UP by 50 px == +1.00 st (0.02/px).
     // (Consecutive gestures on the same control are spaced > 4 px apart so
     // the model's double-click detector does not fire between them.)
-    const int cx = 24 + 42, cy = 518;  // R49: +32 (the WANDER row)
+    const int cx = 24 + 42, cy = 694;  // R56: +176 (the BANKS panel; the
+                                       // voice rows moved 512 -> 688)
     m.press(cx, cy);
     m.dragTo(cx, cy - 50);
     m.release(cx, cy - 50);
@@ -610,9 +620,9 @@ static void caseValueRelativeDrag(CaseResult& c) {
     // transpose fields).
     m.tick();
     const double d0 = m.cachedPlain(voiceDelayId(0));
-    m.press(cx, 582);   // R49: the delay row's Y (576 + center)
-    m.dragTo(cx, 582 - 25);
-    m.release(cx, 582 - 25);
+    m.press(cx, 758);   // R56: the delay row's Y (752 + center; +176)
+    m.dragTo(cx, 758 - 25);
+    m.release(cx, 758 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(0)) - (d0 + 10.0)) < 1e-9,
           "25px up == +10 ms");
 
@@ -634,7 +644,7 @@ static void caseToggleAndStepper(CaseResult& c) {
 
     // Mute V1: one begin/perform/end, value 1.
     const size_t b0 = mh.ev.size();
-    m.press(24 + 42, 605);   // R49: the mute row's Y (598 + center)
+    m.press(24 + 42, 781);   // R56: the mute row's Y (774 + center; +176)
     m.release(24 + 42, 605);
     check(c, mh.ev.size() - b0 == 3, "mute = exactly begin/perform/end");
     check(c, mh.ev[b0].kind == 0 && mh.ev[b0 + 1].kind == 1 &&
@@ -749,10 +759,10 @@ static void caseDoubleClickDefault(CaseResult& c) {
     p->setParamNormalized(voiceDelayId(4), normalizedFromPlain(voiceDelayId(4), 77.0));
     m.tick();
     const int cx5 = 24 + 4 * 93 + 42;
-    m.press(cx5, 582);   // R49: the delay row's Y (576 + center)
-    m.release(cx5, 582);
-    m.press(cx5, 582);
-    m.release(cx5, 558);
+    m.press(cx5, 758);   // R56: the delay row's Y (752 + center; +176)
+    m.release(cx5, 758);
+    m.press(cx5, 758);
+    m.release(cx5, 758 - 25);
     check(c, std::fabs(m.cachedPlain(voiceDelayId(4)) - dflt) < 1e-9,
           "double-click resets V5 delay to default");
 }
@@ -1016,6 +1026,210 @@ static void caseTelemetryDisplayValues(CaseResult& c) {
     check(c, ratio > 0.0 && std::isfinite(ratio), "id 8 ratio finite > 0");
 }
 
+// B9. R56: the BANKS panel (the surface closure's generated panel)
+// =========================================================================
+static void caseBankPanel(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    MinimalUiModel m(p, p, "V");
+    m.tick();
+
+    // The BANKS panel (R56): frame (16,488,752,176) between the CHORD
+    // panel and the Voice panel (the voice panel pulled up to 664); the
+    // title row (y=496) with the MASTER gate (box at 640,492); four bank
+    // rows (B1..B4) at 36-px spacing (text row 520, boxes at 516, bars at
+    // 530). The bank enable/engine/mix slots are HOST parameters (ids
+    // 67..79); the bag fields ride the vendor surface (the next case).
+    // (a) the MASTER gate toggles (the single neutrality toggle).
+    m.press(649, 499);
+    m.release(649, 499);
+    check(c, m.cachedPlain(kBankMaster) == 1.0,
+          "the MASTER gate toggles on (the single neutrality toggle)");
+    m.press(649, 499);
+    m.release(649, 499);
+    check(c, m.cachedPlain(kBankMaster) == 0.0,
+          "the MASTER gate toggles back off");
+    // (b) the B1 enable toggle.
+    m.press(66, 523);
+    m.release(66, 523);
+    check(c, m.cachedPlain(bankEnableId(0)) == 1.0,
+          "the B1 enable toggle toggles on");
+    // (c) the B1 engine cycler cycles the stable 0..6 domain WRAPPING:
+    //     from 0 (Var Delay), a full lap is SEVEN presses (0->1->..->6->0).
+    for (int i = 0; i < 7; ++i) {
+        m.press(137, 523);
+        m.release(137, 523);
+    }
+    check(c, m.cachedPlain(bankEngineId(0)) == 0.0,
+          "the engine cycler wraps at 6 (eight presses: 0->..->6->0, the "
+          "append-only choice domain's newest edge)");
+    // (d) the engine cycler's discrete-control law: every click steps
+    //     (a quick same-spot pair = +2, never a double-click reset).
+    m.press(137, 523);
+    m.release(137, 523);
+    m.press(137, 523);
+    m.release(137, 523);
+    check(c, m.cachedPlain(bankEngineId(0)) == 2.0,
+          "a quick pair on the cycler steps +2 (the discrete-control law)");
+    // (e) the wet MIX bar is an ABSOLUTE slider (bankMixId): a press at
+    //     the bar's centre jumps the mix to ~0.5.
+    m.press(344, 534);  // the bar (300..388, y 530..537)
+    m.release(344, 534);
+    const double mixAfter = m.cachedPlain(bankMixId(0));
+    check(c, std::fabs(mixAfter - 0.5) < 0.03,
+          "the MIX bar is an absolute slider (a centre press = ~0.5)");
+    // (f) the B4 row's toggle sits at its own row (628+... = y 624).
+    m.press(66, 627 + 12);
+    m.release(66, 627 + 12);
+    check(c, m.cachedPlain(bankEnableId(3)) == 1.0,
+          "the B4 enable toggle hits at its own row (the 36-px row spacing)");
+    // Detach the mock handler before teardown (the ASan law).
+    p->setComponentHandler(nullptr);
+}
+
+// B10. R56: the generated BANK BAG fields (the vendor-surface machinery)
+// =========================================================================
+static void caseBankBagFields(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    namespace bg = bag;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MockHandler mh;
+    p->setComponentHandler(&mh);
+    // The model WITH the vendor bag surface (the same object the live
+    // view queries from its owner).
+    IBagSurface* bagSurf = nullptr;
+    p->queryInterface(IBagSurface::iid, reinterpret_cast<void**>(&bagSurf));
+    if (bagSurf) bagSurf->release();  // net the queryInterface ref
+    MinimalUiModel m(p, p, "V", bagSurf);
+    m.tick();
+    check(c, bagSurf != nullptr, "the processor serves IBagSurface");
+    if (!bagSurf) {
+        p->setComponentHandler(nullptr);
+        return;
+    }
+
+    // The B1 row (engine 0 = Var Delay): the Excursion field (label at
+    // 424, value at 509, the 44x6 position-bar tail at 540) + the
+    // Crossfade field (label 600, value 685, the "fr" unit tail).
+    // (a) a REAL field drags at the generic sensitivity law
+    //     ((0.35-0.00)/150 per px): a 100-px vertical drag from 0.10 =
+    //     +0.2333 -> the 0.01 grid -> 0.33; NO host protocol events fire
+    //     (the bag is NOT a host parameter).
+    const size_t evBefore = mh.ev.size();
+    m.press(520, 524);
+    m.dragTo(520, 524 - 100);
+    m.release(520, 524 - 100);
+    check(c, std::fabs(m.cachedBag(0, bg::kExcursion) - 0.33) < 1e-9,
+          "the excursion drags at (max-min)/150 per px (100 px = 0.33 on "
+          "the 0.01 grid)");
+    check(c, mh.ev.size() == evBefore,
+          "a bag drag fires NO host gesture events (the bag is not a "
+          "host parameter -- the vendor surface is the surface)");
+    double v = 0.0;
+    bagSurf->getBagValue(0, bg::kExcursion, &v);
+    check(c, v == 0.33, "the drag landed through the vendor surface (0.33)");
+    // (b) the drag CLAMPS at the domain's edge (0.35): a 500-px drag
+    //     saturates. (The gesture is spaced > 4 px from the previous one
+    //     so the double-click detector does not fire between them.)
+    m.press(526, 526);
+    m.dragTo(526, 526 - 500);
+    m.release(526, 526 - 500);
+    bagSurf->getBagValue(0, bg::kExcursion, &v);
+    check(c, std::fabs(v - 0.35) < 1e-9,
+          "the drag clamps at the domain's max (0.35)");
+    // (c) double-click on a REAL bag field = the CANONICAL default
+    //     (0.10 -- the R55 preset-baked constant).
+    m.press(520, 524);
+    m.release(520, 524);
+    m.press(520, 524);
+    m.release(520, 524);
+    bagSurf->getBagValue(0, bg::kExcursion, &v);
+    check(c, v == 0.10,
+          "a bag field's double-click resets the CANONICAL default (0.10)");
+    // (d) the crossfade (the second field) drags on its own domain
+    //     (0..8192, the 64-frame grid): a 100-px drag = +5461.3 ->
+    //     the grid -> 1024 + 5440 = 6464? -- the grid law: 8192/150*100 =
+    //     5461.33; 1024 + 5461.33 = 5485.33 -> the 64 grid -> 5488? The
+    //     exact landing is the surface's own sanitisation; assert the
+    //     value MOVED and is on the 64-grid.
+    m.press(696, 524);
+    m.dragTo(696, 524 - 100);
+    m.release(696, 524 - 100);
+    bagSurf->getBagValue(0, bg::kCrossfade, &v);
+    check(c, v > 1024.0 && std::fmod(v, 64.0) == 0.0,
+          "the crossfade drags on its own domain (the 64-frame grid)");
+    // (e) reset both fields to canonical (the double-click law) for the
+    //     matcher checks below.
+    for (int x : {520, 696}) {
+        m.press(x, 524);
+        m.release(x, 524);
+        m.press(x, 524);
+        m.release(x, 524);
+    }
+    // (f) the CHOICE field cycles on every click (never a dbl reset):
+    //     the B1 engine -> pv.classic (1) shows the FFT/Hop choices; the
+    //     FFT field cycles 2048 -> 4096 -> 1024 (wrapping).
+    for (int i = 0; i < 1; ++i) {  // engine 0 -> 1
+        m.press(137, 523);
+        m.release(137, 523);
+    }
+    check(c, m.cachedPlain(bankEngineId(0)) == 1.0, "the B1 engine is pv.classic");
+    const double fft0 = m.cachedBag(0, bg::kFftSize);
+    check(c, fft0 == 2048.0, "the pv row's FFT default is 2048 (canonical)");
+    m.press(514, 524);  // the FFT value zone (field1: value at 509)
+    m.release(514, 524);
+    bagSurf->getBagValue(0, bg::kFftSize, &v);
+    check(c, v == 4096.0, "the FFT choice cycles 2048 -> 4096 on one click");
+    m.press(514, 524);
+    m.release(514, 524);
+    bagSurf->getBagValue(0, bg::kFftSize, &v);
+    check(c, v == 1024.0, "the FFT choice wraps 4096 -> 1024 (the cycle law)");
+    // a quick same-spot pair on the CHOICE field = +2 steps (the
+    // discrete-control law, never a double-click reset)
+    m.press(514, 524);
+    m.release(514, 524);
+    m.press(514, 524);
+    m.release(514, 524);
+    bagSurf->getBagValue(0, bg::kFftSize, &v);
+    check(c, v == 4096.0, "a quick pair on the choice field steps +2 (the "
+                          "discrete-control law, never a dbl reset)");
+
+    // (g) THE HONEST MATCHER LAW: a hand tweak on ANY canonical slot (even
+    //     one the row's engine never reads -- the envelope, a varispeed
+    //     axis under a pv engine) drops the strip to "Custom"; the preset
+    //     strip's program load applies BOTH spaces (the params + the bag).
+    // First apply the LAST program (Tight Varispeed, index 36) through
+    // the [<] button from Custom.
+    m.press(106, 64);   // the [<] button (from Custom -> the LAST program)
+    m.release(106, 64);
+    check(c, m.presetIndex() == 36,
+          "[<] from Custom enters at the LAST program (Tight Varispeed)");
+    double env = 0.0;
+    bagSurf->getBagValue(0, bg::kEnvelope, &env);
+    check(c, env == 12.0,
+          "the program's BAG EDIT lands through the vendor surface (the "
+          "tight envelope 12 st)");
+    check(c, m.cachedPlain(bankEngineId(0)) == 3.0,
+          "the program's params land (bank 0 = varispeed)");
+    // a hand tweak on a canonical slot the engine never reads (the
+    // WORLD formant under a varispeed engine) -> Custom.
+    bagSurf->setBagValue(0, bg::kWorldFormant, 1.2);
+    m.tick();
+    check(c, m.presetIndex() == -1,
+          "a hand tweak on ANY canonical slot drops the strip to Custom "
+          "(the honest matcher law -- even a slot the engine never reads)");
+    // the double-click law restores the canonical row -> the matcher
+    // returns to the program.
+    bagSurf->setBagValue(0, bg::kWorldFormant, 1.0);
+    m.tick();
+    check(c, m.presetIndex() == 36,
+          "restoring the canonical slot returns the strip to the program");
+    // Detach the mock handler before teardown (the ASan law).
+    p->setComponentHandler(nullptr);
+}
+
 static void caseGoldenRender(CaseResult& c) {
     Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);  // born-1 ownership
     // R40: the variant label comes from the build configuration (the
@@ -1130,7 +1344,21 @@ static void caseGoldenRender(CaseResult& c) {
     // The frame hash changed consciously from the R52 pin
     // 0x6f7c4a581e7a4902 to the value below (measured locally under Xvfb;
     // the CI's linux-vst3 leg reproduces the same render path).
-    const uint64_t kGolden = 0x5f45752a94aa690dULL;  // the R55 pin (the R55 round tag in the header; identity-only re-roll, the R46/R53/R54 law)
+    // R56 re-pin (DELIBERATE layout change, documented -- the Surface
+    // Closure round): the BANKS panel joined between the CHORD panel and
+    // the Voice panel (frame (16,488,752,176): the title row with the
+    // MASTER gate + the four generated bank rows -- the enable toggle,
+    // the engine cycler, the wet MIX bar and the engine's generated bag
+    // fields), the view grew 784x776 -> 784x952, the Voice panel pulled up
+    // to 664 (abutting the BANKS panel's own frame), the telemetry panel
+    // shifted to 812, the footer rule to 932, and the header's round tag
+    // rolled R55 -> R56 (the VLM visual check of the round's screenshots
+    // verified the panel: the four rows, the values, no overlaps) -- the
+    // frame hash changed consciously from the R55 pin 0x5f45752a94aa690d
+    // to the value below (the golden frame recovered bit-exactly from the
+    // round's own surviving screenshot r56_editor.png: the rebuilt
+    // default render is pixel-identical to it, 0 diffs of 746,368).
+    const uint64_t kGolden = 0x7fe2b11bade0974dULL;  // the R56 pin (the BANKS panel + the R56 round tag; the deliberate layout change of the round)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1488,7 +1716,7 @@ static void casePerVoicePan(CaseResult& c) {
 
     // V1's pan bar: x from colX(0)+8 = 32, w = kColW-16 = 69 (the L/R
     // letters sit outside the bar; the hit zone covers them).
-    const int bx = 32, bw = 69, by = 559;  // kVoPanY (554) + center
+    const int bx = 32, bw = 69, by = 735;  // kVoPanY (730) + center (R56: +176)
     // (a) click the LEFT quarter -> a negative position (the left side).
     m.press(bx + bw / 4, by);
     m.release(bx + bw / 4, by);
@@ -1671,6 +1899,8 @@ int main() {
         {"per_voice_pan", casePerVoicePan},
         {"morph_row", caseMorphRow},
         {"wander_row", caseWanderRow},
+        {"bank_panel", caseBankPanel},
+        {"bank_bag_fields", caseBankBagFields},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},
 #if defined(__linux__)

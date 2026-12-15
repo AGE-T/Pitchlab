@@ -50,6 +50,16 @@ using namespace Steinberg::Vst;
 OctavoxNativeProcessor::OctavoxNativeProcessor() {
     surface_ = defaultSurface();
     cfg_ = defaultConfig();
+    // R56: the BANK BAG initialises at the CANONICAL defaults (== the R55
+    // preset-baked constants -- the default-neutrality law: the default bag
+    // reproduces the R55 configuration bit-exactly at every engine choice;
+    // the blob chain test pins it on both sides of the version line).
+    for (int b = 0; b < kBankCount; ++b) {
+        for (int k = 0; k < bag::kSlotCount; ++k)
+            bankBag_[b][k] = bag::kCanonicalDefaults[k];
+        bagSeq_[b].store(0, std::memory_order_relaxed);
+        bagEpoch_[b].store(1, std::memory_order_relaxed);
+    }
     processSetup.sampleRate = 0;
     processSetup.maxSamplesPerBlock = 0;
     // R44: the chord delay-push cache starts NEVER-PUSHED (all NaN).
@@ -100,8 +110,11 @@ tresult PLUGIN_API OctavoxNativeProcessor::queryInterface(const Steinberg::TUID 
                                                           void** obj) {
     // The vendor telemetry IID is answered FIRST (the R29 vendor-interface
     // pattern); everything else (IComponent/IAudioProcessor/IEditController/
-    // IConnectionPoint/FUnknown...) falls through to the base chain.
+    // IConnectionPoint/FUnknown...) falls through to the base chain. R56:
+    // the BANK BAG's IBagSurface answers the SAME way -- next to the base
+    // chain, before the fall-through.
     QUERY_INTERFACE(iid, obj, IPitchTelemetry::iid, IPitchTelemetry)
+    QUERY_INTERFACE(iid, obj, IBagSurface::iid, IBagSurface)
     return SingleComponentEffect::queryInterface(iid, obj);
 }
 
@@ -127,6 +140,66 @@ uint64 PLUGIN_API OctavoxNativeProcessor::consumeDirtyBits() {
 
 uint64 PLUGIN_API OctavoxNativeProcessor::getDirtyBits() {
     return telemetry_.dirtyBits();
+}
+
+//==========================================================================
+// R56: the BANK BAG vendor surface (IBagSurface; see octavox_bank_bag.h)
+//==========================================================================
+
+void OctavoxNativeProcessor::bagSnapshot(int b, double out[bag::kSlotCount]) const {
+    // The LIVE-bag SEQLOCK read (any thread; the audio thread's
+    // initial-activation path and the duty construct read the LIVE bag
+    // here -- never a stale snapshot). Bounded retry: a correct writer
+    // pair runs under bagMutex_ with the even/odd protocol, so a torn read
+    // is practically impossible; the bounded fallback carries the
+    // canonical defaults (defensive only).
+    if (b < 0 || b >= kBankCount || out == nullptr) return;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const uint64_t s0 = bagSeq_[b].load(std::memory_order_acquire);
+        if (s0 & 1u) continue;  // writer in flight
+        for (int k = 0; k < bag::kSlotCount; ++k) out[k] = bankBag_[b][k];
+        const uint64_t s1 = bagSeq_[b].load(std::memory_order_acquire);
+        if (s0 == s1) return;  // consistent pair
+    }
+    // The impossible torn read: the canonical defaults (defensive).
+    for (int k = 0; k < bag::kSlotCount; ++k) out[k] = bag::kCanonicalDefaults[k];
+}
+
+tresult PLUGIN_API OctavoxNativeProcessor::setBagValue(int32 bank, int32 key,
+                                                       double value) {
+    // MAIN THREAD (the editor's UI thread / the state-restore / the
+    // preset-load paths -- the writer pair's contract). The value law is
+    // the descriptor table's OWN (octavox_bank_bag.h: clamp/quantise or
+    // the nearest choice) -- one law for every consumer; the epoch bumps
+    // ONLY on a real change (a no-op edit is not an edit); the seqlock
+    // pair publishes the row.
+    if (bank < 0 || bank >= kBankCount) return Steinberg::kResultFalse;
+    if (key < 0 || key >= bag::kSlotCount) return Steinberg::kResultFalse;
+    if (!std::isfinite(value)) return Steinberg::kResultFalse;
+    const double v = bag::sanitizeSlot(key, value);
+    std::lock_guard<std::mutex> lock(bagMutex_);
+    if (bankBag_[bank][key] != v) {
+        bagSeq_[bank].fetch_add(1, std::memory_order_relaxed);  // -> odd
+        bankBag_[bank][key] = v;
+        bagSeq_[bank].fetch_add(1, std::memory_order_release);  // -> even
+        bagEpoch_[bank].fetch_add(1, std::memory_order_acq_rel);
+    }
+    return Steinberg::kResultTrue;
+}
+
+tresult PLUGIN_API OctavoxNativeProcessor::getBagValue(int32 bank, int32 key,
+                                                       double* valueOut) {
+    if (bank < 0 || bank >= kBankCount || !valueOut) return Steinberg::kResultFalse;
+    if (key < 0 || key >= bag::kSlotCount) return Steinberg::kResultFalse;
+    double row[bag::kSlotCount];
+    bagSnapshot(bank, row);
+    *valueOut = row[key];
+    return Steinberg::kResultTrue;
+}
+
+uint64 PLUGIN_API OctavoxNativeProcessor::getBagEpoch(int32 bank) {
+    if (bank < 0 || bank >= kBankCount) return 0;
+    return bagEpoch_[bank].load(std::memory_order_acquire);
 }
 
 //==========================================================================
@@ -1149,6 +1222,14 @@ tresult PLUGIN_API OctavoxNativeProcessor::getState(IBStream* state) {
     st.cfg.sample_rate = sampleRate();
     st.channels = channels_;
     st.surface = surface_;
+    // R56: the BANK BAG rides the v12 section (main thread; the writer
+    // mutex gives the seqlock pair -- a consistent snapshot).
+    {
+        std::lock_guard<std::mutex> lock(bagMutex_);
+        for (int b = 0; b < kBankCount; ++b)
+            for (int k = 0; k < bag::kSlotCount; ++k)
+                st.bag[b][k] = bankBag_[b][k];
+    }
     return writeStateData(state, st) ? Steinberg::kResultOk : Steinberg::kResultFalse;
 }
 
@@ -1188,6 +1269,30 @@ tresult PLUGIN_API OctavoxNativeProcessor::setState(IBStream* state) {
     // verbatim per the core's Config semantics).
     cfg_.sample_rate = sampleRate();
     surface_ = st.surface;
+    // R56: THE BANK BAG restores (the v12 section; a v1..v11 blob restores
+    // with the whole bag at the canonical defaults -- the default-
+    // neutrality law, the blob chain's own cut-blob case). A restore is a
+    // bag edit: the seqlock pair publishes the rows and the epochs bump
+    // where the restored bag differs from the live one (a bank whose bag
+    // changed mid-session re-constructs through the swap machinery at
+    // the next banksSync; a bank not yet activated reads the LIVE bag at
+    // its first requestActivate -- the pre-set law).
+    {
+        std::lock_guard<std::mutex> lock(bagMutex_);
+        for (int b = 0; b < kBankCount; ++b) {
+            bool rowChanged = false;
+            for (int k = 0; k < bag::kSlotCount; ++k) {
+                if (bankBag_[b][k] != st.bag[b][k]) {
+                    rowChanged = true;
+                    bagSeq_[b].fetch_add(1, std::memory_order_relaxed);
+                    bankBag_[b][k] = st.bag[b][k];
+                    bagSeq_[b].fetch_add(1, std::memory_order_release);
+                }
+            }
+            if (rowChanged)
+                bagEpoch_[b].fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
 
     // Adapt the bus arrangement to the saved channel count (a fresh
     // instance defaults to stereo; a restored mono session must come back
@@ -1279,7 +1384,7 @@ int OctavoxNativeProcessor::bankEngineIdxBySelector(int b) const {
     return idx;
 }
 
-bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) const {
+bank::BankConfig OctavoxNativeProcessor::bankConfigFor(int b, const char* engineId) const {
     // R53: the per-engine preset-baked table (the R52 surface law: the
     // engine's own knobs are NOT host parameters — the wrapper bakes the
     // constants; the collector's own defaults, verbatim):
@@ -1298,6 +1403,13 @@ bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) con
     //              base (the engine's own streaming pYIN feeds
     //              setFormantBase; the automatic base measured 9.4 dB
     //              mean formant error vs 2.0 dB tracked)
+    // R56: THE BANK BAG overrides the baked fields (the canonical
+    // defaults ARE the baked constants — the default-neutrality law: the
+    // default bag reproduces this table bit-exactly; the surface closure's
+    // own coherence). The LIVE bag of bank b is read through the seqlock
+    // (the audio thread's initial-activation path reads the LIVE bag, not
+    // a stale snapshot — the pre-set law), and the descriptor table's
+    // materialisation clamps the hop DOWN into H <= N/2 for the pv pair.
     bank::BankConfig cfg;
     cfg.engineId = engineId != nullptr ? engineId : "native.vardelay";
     cfg.instances = bank::kMaxBankVoices;
@@ -1328,6 +1440,27 @@ bank::BankConfig OctavoxNativeProcessor::bankConfigFor(const char* engineId) con
         cfg.excursionSeconds = 0.10;
         cfg.crossfadeFrames = 1024.0;
     }
+    // R56: the LIVE BAG materialisation (the default row == the table
+    // above, bit-exactly; an edited row overrides the fields the engine
+    // reads — the bag is the engine-configuration surface).
+    double row[bag::kSlotCount];
+    bagSnapshot(b, row);
+    int engineIdx = 0;
+    for (int i = 0; i < exteng::bankEngineCount(); ++i)
+        if (id == exteng::bankEngineIds()[static_cast<std::size_t>(i)])
+            engineIdx = i;
+    double mat[bag::kSlotCount];
+    bag::materialiseConfig(engineIdx, row, mat);  // the hop clamp (H <= N/2)
+    cfg.excursionSeconds = mat[bag::kExcursion];
+    cfg.crossfadeFrames = mat[bag::kCrossfade];
+    cfg.fftSize = static_cast<int>(mat[bag::kFftSize]);
+    cfg.hopSize = static_cast<int>(mat[bag::kHop]);
+    cfg.envelopeSemitones = mat[bag::kEnvelope];
+    cfg.timepitchMode = static_cast<int>(mat[bag::kTimepitchMode]);
+    cfg.timepitchWindowFrames = static_cast<int>(mat[bag::kTimepitchWindow]);
+    cfg.signalsmithPreset = static_cast<int>(mat[bag::kSignalsmithPreset]);
+    cfg.worldF0Method = static_cast<int>(mat[bag::kWorldF0]);
+    cfg.worldFormantRatio = mat[bag::kWorldFormant];
     return cfg;
 }
 
@@ -1354,6 +1487,12 @@ void OctavoxNativeProcessor::banksConstruct() {
         bankSwapWanted_[b].store(false, std::memory_order_relaxed);
     }
     for (int b = 0; b < kBankCount; ++b) banksWereReady_[b] = false;
+    // R56: the epoch bookkeeping resets with the hosts (a fresh host's
+    // first activation records its own epoch at the first request).
+    for (int b = 0; b < kBankCount; ++b) {
+        bankReqEpochRecorded_[b] = false;
+        bankActiveEpoch_[b] = 0;
+    }
     banksConfigDirty_ = true;
     for (int b = 0; b < kBankCount; ++b) bankMixCur_[b] = 0.0;
 }
@@ -1411,23 +1550,50 @@ void OctavoxNativeProcessor::banksSync(int n) {
             any = any || want;
             bank::IVoiceBank* h = bankHosts_[b].get();
             if (want && h != nullptr && !h->activationDone()) {
-                // R53: the per-engine preset-baked table.
+                // R53: the per-engine preset-baked table. R56: the LIVE bag
+                // (the seqlock read inside bankConfigFor -- the pre-set
+                // law: a bag edited before the first activation reaches the
+                // FIRST host construction; requestActivate is idempotent,
+                // the FIRST call's config wins, so the epoch record is
+                // taken at the first request and handed to the active
+                // bookkeeping at the ready transition).
                 h->setRealtimeLane(banksRealtimeLane_);
                 h->requestActivate(sampleRate(),
                                    static_cast<int>(processSetup.maxSamplesPerBlock) > 0
                                        ? static_cast<int>(processSetup.maxSamplesPerBlock)
                                        : 4096,
-                                   bankConfigFor(id));
+                                   bankConfigFor(b, id));
+                if (!bankReqEpochRecorded_[b]) {
+                    bankReqEpochRecorded_[b] = true;
+                    bankReqEpoch_[b] = bagEpoch_[b].load(std::memory_order_acquire);
+                }
             }
             // R53 (the swap detection — the §11.5 retire/fade/adopt law):
             // the bank is ON and the ACTIVE host's engine differs from the
             // selector's -> request the swap (the DUTY TIMER constructs the
             // new host off the audio thread; the adoption is one pointer
             // exchange below). A bank with no swap in flight only.
+            // R56: THE CONFIG EPOCH — a bag edit is a config swap at the
+            // SAME engine index: the detection compares the bank's live
+            // epoch with the active host's ADOPTED epoch (0 = none yet:
+            // the first activation has not landed — the epoch arm is
+            // SKIPPED until the ready transition adopts the request's
+            // epoch; a pre-set edit reached the FIRST construction by the
+            // live-bag seqlock already, and a mid-activation edit lands
+            // through the adopted-vs-live mismatch after the adoption).
+            // [The adoption gate is the fix for the spurious first-block
+            // swap: the initialised active epoch 0 always mismatched the
+            // live epoch 1, firing a retire/fade/adopt of the SAME engine
+            // at the very first block — worker-timing-dependent, the
+            // engine-swap determinism failure the suite caught.]
             if (want && h != nullptr && bankRetiring_[b] == nullptr &&
                 bankPending_[b].load(std::memory_order_acquire) == nullptr) {
                 const int wantIdx = bankEngineIdxBySelector(b);
-                if (wantIdx >= 0 && wantIdx != bankActiveEngineIdx_[b])
+                if (wantIdx >= 0 &&
+                    (wantIdx != bankActiveEngineIdx_[b] ||
+                     (bankActiveEpoch_[b] != 0 &&
+                      bagEpoch_[b].load(std::memory_order_acquire) !=
+                          bankActiveEpoch_[b])))
                     bankSwapWanted_[b].store(true, std::memory_order_release);
             }
         }
@@ -1459,6 +1625,8 @@ void OctavoxNativeProcessor::banksSync(int n) {
                 bankHosts_[b].reset(p);  // adopts the raw pointer
                 bankPending_[b].store(nullptr, std::memory_order_release);
                 bankActiveEngineIdx_[b] = pendIdx;
+                bankActiveEpoch_[b] =
+                    bankPendingEpoch_[b].load(std::memory_order_acquire);
                 bankSwapWanted_[b].store(false, std::memory_order_relaxed);
                 if (old != nullptr) {
                     old->setWetGainTarget(0.0);
@@ -1486,10 +1654,19 @@ void OctavoxNativeProcessor::banksSync(int n) {
         }
     }
     // The activation transitions -> one surface push at the next boundary.
+    // R56: the ready transition also ADOPTS the first-activation epoch
+    // bookkeeping (the epoch of the config the async worker prepared —
+    // the swap detection then sees the live epoch against it).
     for (int b = 0; b < kBankCount; ++b) {
         bank::IVoiceBank* h = bankHosts_[b].get();
         const bool ready = h != nullptr && h->activationDone();
-        if (ready && !banksWereReady_[b]) banksNeedSurfacePush_ = true;
+        if (ready && !banksWereReady_[b]) {
+            banksNeedSurfacePush_ = true;
+            if (bankReqEpochRecorded_[b]) {
+                bankActiveEpoch_[b] = bankReqEpoch_[b];
+                bankReqEpochRecorded_[b] = false;
+            }
+        }
         banksWereReady_[b] = ready;
     }
     // The emission alignment (align-all: L = max(core, active banks)).
@@ -1644,8 +1821,10 @@ void OctavoxNativeProcessor::banksMainDuty() {
                                  static_cast<int>(processSetup.maxSamplesPerBlock) > 0
                                      ? static_cast<int>(processSetup.maxSamplesPerBlock)
                                      : 4096,
-                                 bankConfigFor(id));
+                                 bankConfigFor(b, id));  // R56: the LIVE bag under the writer lock
             bankPendingIdx_[b].store(idx, std::memory_order_relaxed);
+            bankPendingEpoch_[b].store(bagEpoch_[b].load(std::memory_order_acquire),
+                                       std::memory_order_relaxed);
             bankPending_[b].store(raw, std::memory_order_release);  // the handoff
             bankSwapWanted_[b].store(false, std::memory_order_relaxed);
         }

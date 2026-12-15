@@ -96,7 +96,7 @@ constexpr int kLeDuckX = 460, kLeDuckW = 100;        // low duck
 constexpr int kLeXoverX = 580;                       // crossover field
 constexpr int kLeSoloX = 652;                        // R38: solo cycler
 constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
-// Voice panel: frame(16,424,752,140) -- R43: shifted down by 32 px for
+// Voice panel: frame(16,664,752,140) -- R43: shifted down by 32 px for
 // the CHORD panel's second row; R45: +32 px more for the PRESET strip;
 // R47: the panel grew 116 -> 140 px for the per-voice PAN row (the
 // center-anchored L [bar] R position control -- the user's "Tudnánk
@@ -104,25 +104,67 @@ constexpr int kLeFieldW = 44, kLeFieldH = 13;        // value-field geometry
 // shifted down by 24/26 px, every panel below by 24 px);
 // R49: +32 px for the CHORD panel's WANDER row (every panel below
 // shifts 32 px, as at R48).
-constexpr int kVoicePanelY = 488, kVoicePanelH = 140;
+// R56: +176 px for the BANKS panel (the surface closure) -- the panel
+// sits at 664 DIRECTLY BELOW the BANKS panel's own bottom border (663;
+// the deliberate no-gap abutment of the round's layout, recovered from
+// the golden frame).
+constexpr int kVoicePanelY = 664, kVoicePanelH = 140;
 constexpr int kColW = 85, kColGap = 8, kColX0 = 24;
-constexpr int kVoHdrY = 494;
-constexpr int kVoOffY = 512;   // transpose value field (h 13)
-constexpr int kVoGainY = 534;  // gain bar (h 10)
-constexpr int kVoPanY = 554;   // R47: the per-voice pan bar (h 10)
-constexpr int kVoDelayY = 576; // delay value field (h 13)
-constexpr int kVoMuteY = 598;  // mute button (h 14)
+constexpr int kVoHdrY = 670;
+constexpr int kVoOffY = 688;   // transpose value field (h 13)
+constexpr int kVoGainY = 710;  // gain bar (h 10)
+constexpr int kVoPanY = 730;   // R47: the per-voice pan bar (h 10)
+constexpr int kVoDelayY = 752; // delay value field (h 13)
+constexpr int kVoMuteY = 774; // mute button (h 14)
 constexpr int kVoMuteW = 29;
-// Telemetry panel: frame(16,636,752,112) -- R43: +32 px; R45: +32 px more;
+// Telemetry panel: frame(16,812,752,112) -- R43: +32 px; R45: +32 px more;
 // R47: +24 px for the voice panel's PAN row; R48: +32 px for the CHORD
-// panel's MORPH row; R49: +32 px for the CHORD panel's WANDER row.
-constexpr int kTelPanelY = 636, kTelPanelH = 112;
-constexpr int kTelTitleY = 642, kTelRuleY = 656;
-constexpr int kTelHzY = 666, kTelCentsY = 682, kTelConfY = 698,
-              kTelRatioY = 712;
-// Footer: rule at 756 + one faint line (R43: +32 px; R45: +32 px more;
-// R47: +24 px; R48: +32 px; R49: +32 px for the CHORD panel's WANDER row).
-constexpr int kFtrRuleY = 756, kFtrTextY = 762;
+// panel's MORPH row; R49: +32 px for the CHORD panel's WANDER row;
+// R56: +176 px for the BANKS panel.
+constexpr int kTelPanelY = 812, kTelPanelH = 112;
+constexpr int kTelTitleY = 818, kTelRuleY = 832;
+constexpr int kTelHzY = 842, kTelCentsY = 858, kTelConfY = 874,
+              kTelRatioY = 888;
+// Footer: rule at 932 + one faint line (R43: +32 px; R45: +32 px more;
+// R47: +24 px; R48: +32 px; R49: +32 px for the CHORD panel's WANDER
+// row; R56: +176 px for the BANKS panel). The identity line keeps the
+// R49-era string verbatim (the lineage's own recorded leftover -- the
+// R56 golden frame's ground truth: "R49 - FIXED 784x776").
+constexpr int kFtrRuleY = 932, kFtrTextY = 938;
+
+// BANKS panel (R56 -- THE SURFACE CLOSURE): frame(16,488,752,176) -- sits
+// between the CHORD panel and the Voice panel (the voice panel pulled up
+// to 664, abutting the BANKS panel's own bottom border: the round's
+// deliberate no-gap layout, recovered from the golden frame). The title
+// row: the panel title + the subtitle + the MASTER gate (the single
+// neutrality toggle). Four bank rows (B1..B4) at 36-px spacing, each: the
+// enable toggle, the engine cycler (the registry's stable 0..6 domain,
+// wrapping), the wet MIX bar, and the GENERATED bag fields of the row's
+// selected engine -- the rows iterate the engine's field table (the
+// collector's descriptor-driven pattern): a Choice field cycles on every
+// click, a Real field drags at the generic sensitivity law
+// ((max-min)/150 per px), the double-click resets to the canonical
+// default. The geometry is the golden frame's own (r56_editor.png):
+// [B#][toggle][cycler][MIX label+value+bar][field1][field2] with the
+// field = [label][value at +85][tail at +116 -- the unit when declared,
+// else a Real field's 44x6 position bar].
+constexpr int kBkPanelY = 488, kBkPanelH = 176;
+constexpr int kBkTitleY = 496;                     // the title row's text y
+constexpr int kBkSubX = 80;                        // the subtitle's x
+constexpr int kBkMasterLblX = 576;                 // "MASTER" label
+constexpr int kBkMasterBoxX = 640, kBkMasterBoxY = 492;  // the gate box
+constexpr int kBkRow0Y = 520, kBkRowDy = 36;       // the row text baseline
+constexpr int kBkBoxDy = 4;                        // boxes at rowY-4
+constexpr int kBkBarDy = 10;                       // bars at rowY+10
+constexpr int kBkEnTglX = 56;                      // the enable toggle box
+constexpr int kBkEngX = 128;                        // the engine cycler box
+constexpr int kBkEngNameX = 154;                   // the cycler's name text
+constexpr int kBkMixLblX = 260;                    // "MIX" label
+constexpr int kBkMixBarX = 300, kBkMixBarW = 88, kBkMixBarH = 8;  // the wet bar
+constexpr int kBkFieldX0 = 424, kBkFieldDx = 176; // the field columns
+constexpr int kBkValDx = 85;                       // the value at label+85
+constexpr int kBkTailDx = 116;                     // the tail at label+116
+constexpr int kBkTailW = 44, kBkTailH = 6;         // the position-bar tail
 
 // CHORD panel (R42, the Chord Architecture I + R43, II the dynamic
 // layer + R48, III the morphing layer + R49, IV the section-wandering
@@ -249,11 +291,18 @@ void drawPanBar(UiRenderer& r, const R& t, double norm, bool dimmed) {
 }  // namespace
 
 MinimalUiModel::MinimalUiModel(EditController* owner, IPitchTelemetry* telemetry,
-                               const char* variantLabel)
-    : owner_(owner), telemetry_(telemetry), variantLabel_(variantLabel) {
+                               const char* variantLabel, IBagSurface* bag)
+    : owner_(owner), telemetry_(telemetry), variantLabel_(variantLabel),
+      bagSurface_(bag) {
     std::memset(plain_, 0, sizeof(plain_));
     std::memset(&tel_, 0, sizeof(tel_));
     std::memset(voiceDirty_, 0, sizeof(voiceDirty_));
+    // R56: the bag cache initialises at the CANONICAL defaults (the R55
+    // preset-baked constants -- the default-neutrality law; the vendor
+    // surface refreshes it at the first tick when present).
+    for (int b = 0; b < kBankCount; ++b)
+        for (int k = 0; k < bag::kSlotCount; ++k)
+            bag_[b][k] = bag::kCanonicalDefaults[k];
 }
 
 //--------------------------------------------------------------------------
@@ -405,6 +454,47 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
         return set(Ctl::ValueRel, kChordWander,
                    R{kChWanderX, kChRow4FieldY, kChDynFieldW, kLeFieldH});
 
+    // BANKS panel (R56): the MASTER gate, then the four rows. The bank
+    // enable/engine/mix slots are HOST parameters (ids 67..79 -- the R52
+    // schema); the bag fields ride the vendor surface (the encoded
+    // kBagFieldTag id; Real drags, Choice cycles).
+    if (contains(R{kBkMasterLblX - 4, kBkMasterBoxY - 6, kBkMasterBoxX +
+                          kVoBoxW + 8 - (kBkMasterLblX - 4), kVoBoxH + 12},
+                 x, y))
+        return set(Ctl::Toggle, kBankMaster,
+                   R{kBkMasterBoxX, kBkMasterBoxY, kVoBoxW, kVoBoxH});
+    for (int b = 0; b < kBankCount; ++b) {
+        const int rowY = kBkRow0Y + b * kBkRowDy;
+        const int boxY = rowY - kBkBoxDy;
+        if (contains(R{kBkEnTglX - 4, boxY - 6, 56, kVoBoxH + 12}, x, y))
+            return set(Ctl::Toggle, bankEnableId(b),
+                       R{kBkEnTglX, boxY, kVoBoxW, kVoBoxH});
+        if (contains(R{kBkEngX - 4, boxY - 6, 84, kVoBoxH + 12}, x, y))
+            return set(Ctl::Toggle, bankEngineId(b),
+                       R{kBkEngX, boxY, kVoBoxW, kVoBoxH});
+        if (contains(R{kBkMixBarX - 4, rowY + kBkBarDy - 4, kBkMixBarW + 8,
+                      kBkMixBarH + 8},
+                     x, y))
+            return set(Ctl::SliderAbs, bankMixId(b),
+                       R{kBkMixBarX, rowY + kBkBarDy, kBkMixBarW, kBkMixBarH});
+        // the generated bag fields of the row's selected engine: the
+        // value + tail zone (the drag/cycle surface -- the bag is NOT a
+        // host parameter)
+        const int engIdx = static_cast<int>(plain_[bankEngineId(b)] + 0.5);
+        int nFields = 0;
+        const int* fields = bag::engineFields(engIdx, &nFields);
+        for (int i = 0; i < nFields && i < 2; ++i) {
+            const int key = fields[i];
+            const int L = kBkFieldX0 + i * kBkFieldDx;
+            if (contains(R{L + kBkValDx - 4, rowY - 4,
+                          (kBkTailDx - kBkValDx) + kBkTailW + 8, 21},
+                         x, y))
+                return set(Ctl::BagField, bagFieldParam(b, key),
+                           R{L + kBkValDx, rowY,
+                             (kBkTailDx - kBkValDx) + kBkTailW, 13});
+        }
+    }
+
     // Voice columns (translucent order: any column hit wins).
     for (int v = 0; v < kMaxVoices; ++v) {
         const int c = colX(v);
@@ -458,11 +548,38 @@ void MinimalUiModel::applyFactoryPresetByIndex(int index) {
     // triplet per parameter, in table order -- the mode lands first, the
     // voicing values on top; the processor's own handlers do the
     // layering). The values ride the exact quantized grid (applyPlain).
+    // R56: the program's BAG EDITS apply too -- through the vendor
+    // surface (setBagSlot), over the CANONICAL defaults first (the
+    // pack's law on both spaces: an unlisted bag slot keeps its
+    // canonical default -- a program switch from a bag-edited session
+    // restores the canonical row exactly).
     if (index < 0 || index >= kFactoryPresetCount) return;
     const FactoryPreset& p = kFactoryPresets[index];
     for (int i = 0; i < p.nEdits; ++i)
         discreteEdit(p.edits[i].id, p.edits[i].plain);
+    if (bagSurface_) {
+        for (int b = 0; b < kBankCount; ++b)
+            for (int k = 0; k < bag::kSlotCount; ++k)
+                setBagSlot(b, k, bag::kCanonicalDefaults[k]);
+        for (int i = 0; i < p.nBagEdits; ++i)
+            setBagSlot(p.bagEdits[i].bank, p.bagEdits[i].key,
+                       p.bagEdits[i].value);
+    }
     presetIndex_ = index;  // the immediate display (tick() re-verifies)
+}
+
+void MinimalUiModel::setBagSlot(int bank, int key, double value) {
+    // R56: one bag edit through the vendor surface. The surface owns the
+    // law (sanitise through the descriptor table + the epoch bump -- the
+    // swap machinery delivers the config change); the cache mirrors the
+    // surface's own read-back (the render + the matcher see the live row).
+    if (!bagSurface_) return;
+    if (bank < 0 || bank >= kBankCount) return;
+    if (key < 0 || key >= bag::kSlotCount) return;
+    bagSurface_->setBagValue(bank, key, value);
+    double v = 0.0;
+    if (bagSurface_->getBagValue(bank, key, &v) == Steinberg::kResultOk)
+        bag_[bank][key] = v;
 }
 
 int MinimalUiModel::matchFactoryPreset() const {
@@ -471,9 +588,14 @@ int MinimalUiModel::matchFactoryPreset() const {
     // hand tweak on any control drops to "Custom" immediately. Exact
     // double comparison is the law here: both sides live on the same
     // quantized param grid (plainFromNormalized at every entry point).
+    // R56: the BAG rows ride the comparison too -- a hand tweak on ANY
+    // canonical slot (even one the bank's engine never reads) drops the
+    // strip to "Custom" (the honest matcher law: the bag is part of the
+    // program's identity).
     Surface expected = defaultSurface();
+    double expBag[kBankCount][bag::kSlotCount];
     for (int p = 0; p < kFactoryPresetCount; ++p) {
-        applyFactoryPreset(expected, kFactoryPresets[p]);
+        applyFactoryPresetFull(expected, expBag, kFactoryPresets[p]);
         bool match = true;
         for (uint32_t id = 0; id < static_cast<uint32_t>(kNumParams); ++id) {
             if (plain_[id] != surfaceFieldPlain(expected, id)) {
@@ -481,6 +603,13 @@ int MinimalUiModel::matchFactoryPreset() const {
                 break;
             }
         }
+        if (match)
+            for (int b = 0; b < kBankCount && match; ++b)
+                for (int k = 0; k < bag::kSlotCount; ++k)
+                    if (bag_[b][k] != expBag[b][k]) {
+                        match = false;
+                        break;
+                    }
         if (match) return p;
     }
     return -1;
@@ -525,8 +654,21 @@ void MinimalUiModel::press(int x, int y) {
     // double-click on the same 18x14 box and performed defaultPlain
     // (= 1) instead of the step -- the reported voices bug ("the + button
     // sometimes does not respond, and sometimes the counter resets to 1").
-    const bool dbl = (c == Ctl::SliderAbs || c == Ctl::ValueRel) &&
-                    isDoubleClick(x, y, param);
+    // R56: a bag field's double-click law follows its kind -- a REAL bag
+    // field is a continuous control (the dbl resets the CANONICAL
+    // default); a CHOICE bag field is discrete (never a dbl reset --
+    // every click cycles, the discrete-control law).
+    bool bagRealField = false;
+    if (c == Ctl::BagField) {
+        int bb = 0, kk = 0;
+        decodeBagField(param, &bb, &kk);
+        bagRealField =
+            kk >= 0 && kk < bag::kSlotCount &&
+            bag::kSlotTable[kk].kind == bag::FieldKind::Real;
+    }
+    const bool dbl = (c == Ctl::SliderAbs || c == Ctl::ValueRel ||
+                      bagRealField) &&
+                     isDoubleClick(x, y, param);
     // Record this click for the next double-click check (after the test).
     lastClickNs_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
@@ -535,9 +677,17 @@ void MinimalUiModel::press(int x, int y) {
     lastClickY_ = y;
     lastClickParam_ = param;
 
-    // Double-click on a CONTINUOUS control = its documented default.
+    // Double-click on a CONTINUOUS control = its documented default (a
+    // REAL bag field's default is the CANONICAL default -- the R55
+    // preset-baked constant).
     if (dbl) {
-        discreteEdit(param, paramSpec(param).defaultPlain);
+        if (c == Ctl::BagField) {
+            int bb = 0, kk = 0;
+            decodeBagField(param, &bb, &kk);
+            setBagSlot(bb, kk, bag::kCanonicalDefaults[kk]);
+        } else {
+            discreteEdit(param, paramSpec(param).defaultPlain);
+        }
         return;
     }
 
@@ -563,6 +713,9 @@ void MinimalUiModel::press(int x, int y) {
             // the R38 Low End Solo cycles its four states; the R42 Chord
             // Mode cycles its fifteen states (Off -> 13 presets -> Random
             // -> Off).
+            // R56: the bank ENGINE cycler rides the registry's stable 0..6
+            // domain, WRAPPING (the append-only choice law's newest edge:
+            // 6 -> 0 -> 1...).
             if (param == kSubOctaves)
                 discreteEdit(param, plain_[param] >= 1.5 ? 1.0 : 2.0);
             else if (param == kLowSolo)
@@ -575,6 +728,16 @@ void MinimalUiModel::press(int x, int y) {
                                        : plain_[param] + 1.0);
             else if (param == kMorphMode)  // R48: the target cycler
                 discreteEdit(param, plain_[param] >= 13.5
+                                       ? 0.0
+                                       : plain_[param] + 1.0);
+            else if (param >= kBankEnableBase &&
+                     param <= kBankMixBase + 3u * (kBankCount - 1) &&
+                     (param - kBankEnableBase) % 3u == 1u)
+                // R56: the bank engine cycler (ids 69/72/75/78) -- wraps
+                // FROM the domain's newest edge (6 = WORLD -> 0; the plain
+                // comparison rides the half-step so exactly-6 wraps and
+                // 5 steps to 6 -- the append-only choice law's own edge).
+                discreteEdit(param, plain_[param] >= 5.5
                                        ? 0.0
                                        : plain_[param] + 1.0);
             else
@@ -595,6 +758,31 @@ void MinimalUiModel::press(int x, int y) {
                 discreteEdit(kChordMode, 14.0);
             }
             break;
+        case Ctl::BagField: {
+            // R56: a bag field press. A CHOICE field cycles on EVERY click
+            // (the discrete-control law -- never a double-click reset); a
+            // REAL field starts a relative drag gesture -- NO host gesture
+            // protocol rides it (the bag is NOT a host parameter: the
+            // IBagSurface vendor interface is the surface; the edit lands
+            // through setBagValue directly, sanitised by the surface's own
+            // law).
+            int bb = 0, kk = 0;
+            decodeBagField(param, &bb, &kk);
+            if (kk < 0 || kk >= bag::kSlotCount) break;
+            if (bag::kSlotTable[kk].kind == bag::FieldKind::Choice) {
+                setBagSlot(bb, kk, bag::cycleSlot(kk, bag_[bb][kk], +1));
+            } else {
+                gesture_.active = true;
+                gesture_.relative = true;
+                gesture_.bag = true;
+                gesture_.param = param;
+                gesture_.startPlain = bag_[bb][kk];
+                gesture_.startX = x;
+                gesture_.startY = y;
+                gesture_.map = map;
+            }
+            break;
+        }
         case Ctl::PresetPrev:
         case Ctl::PresetNext: {
             // R45: the PRESET strip. [>] from Custom enters at program 0;
@@ -626,6 +814,22 @@ void MinimalUiModel::press(int x, int y) {
 
 void MinimalUiModel::dragTo(int x, int y) {
     if (!gesture_.active) return;
+    // R56: a bag-field drag -- the generic sensitivity law
+    // ((max-min)/150 per px, vertical, the Real fields' own law), the
+    // value sanitised by the vendor surface's own descriptor law.
+    if (gesture_.bag) {
+        int bb = 0, kk = 0;
+        if (!decodeBagField(gesture_.param, &bb, &kk) ||
+            kk < 0 || kk >= bag::kSlotCount)
+            return;
+        const bag::SlotDesc& d = bag::kSlotTable[kk];
+        if (d.kind != bag::FieldKind::Real) return;
+        const double sens = (d.real.maxV - d.real.minV) / 150.0;
+        const double plain =
+            gesture_.startPlain + static_cast<double>(gesture_.startY - y) * sens;
+        setBagSlot(bb, kk, plain);
+        return;
+    }
     if (gesture_.relative) {
         double sens = kOffsetStPerPx;
         // R48: the delay branch is now BOUNDED to the per-voice block
@@ -668,7 +872,10 @@ void MinimalUiModel::dragTo(int x, int y) {
 
 void MinimalUiModel::release(int /*x*/, int /*y*/) {
     if (!gesture_.active) return;
-    owner_->endEdit(gesture_.param);
+    // R56: a bag gesture has NO host endEdit (the bag is not a host
+    // parameter -- the vendor surface IS the surface; no host gesture
+    // protocol ever opened).
+    if (!gesture_.bag) owner_->endEdit(gesture_.param);
     gesture_.active = false;
 }
 
@@ -683,6 +890,21 @@ bool MinimalUiModel::tick() {
         if (p != plain_[id]) {
             plain_[id] = p;
             changed = true;
+        }
+    }
+    // R56: the bag cache refresh (the vendor surface's live rows -- the
+    // state restore / a host-external bag edit / the preset strip's own
+    // edits all land here; the render + the matcher see the live bag).
+    if (bagSurface_) {
+        for (int b = 0; b < kBankCount; ++b) {
+            for (int k = 0; k < bag::kSlotCount; ++k) {
+                double v = 0.0;
+                if (bagSurface_->getBagValue(b, k, &v) == Steinberg::kResultOk &&
+                    v != bag_[b][k]) {
+                    bag_[b][k] = v;
+                    changed = true;
+                }
+            }
         }
     }
     // R45: the live factory-preset match (the PRESET strip's name). The
@@ -1127,6 +1349,83 @@ void MinimalUiModel::render(UiRenderer& r) const {
                C::kColFaint);
     }
 
+    // ---- banks panel (R56: the surface closure) ---------------------------
+    // The four generated bank rows: the enable toggle, the engine cycler,
+    // the wet MIX bar and the GENERATED bag fields of the row's selected
+    // engine (the collector's descriptor-driven pattern: the rows iterate
+    // the engine's field table -- one code path for every engine, the
+    // geometry generated from the table). The MASTER gate (the single
+    // neutrality toggle) rides the title row.
+    r.rect(16, kBkPanelY, 752, kBkPanelH, C::kColPanel);
+    r.frame(16, kBkPanelY, 752, kBkPanelH, C::kColLine);
+    r.text(24, kBkTitleY, "BANKS", C::kColText);
+    r.text(kBkSubX, kBkTitleY,
+           "the external engine slots -- the frozen core sings on bank 0's "
+           "fallback",
+           C::kColFaint);
+    r.text(kBkMasterLblX, kBkTitleY, "MASTER", C::kColDim);
+    {
+        const bool master = plain_[kBankMaster] > 0.5;
+        r.rect(kBkMasterBoxX, kBkMasterBoxY, kVoBoxW, kVoBoxH,
+               master ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kBkMasterBoxX, kBkMasterBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kBkMasterBoxX + kVoBoxW + 8, kBkMasterBoxY + 4,
+               master ? "ON" : "OFF", master ? C::kColAccent : C::kColDim);
+    }
+    for (int b = 0; b < kBankCount; ++b) {
+        const int rowY = kBkRow0Y + b * kBkRowDy;
+        const int boxY = rowY - kBkBoxDy;
+        // the row label
+        std::snprintf(buf, sizeof(buf), "B%d", b + 1);
+        r.text(24, rowY, buf, C::kColDim);
+        // the enable toggle (the host parameter id 68/71/74/77)
+        const bool on = plain_[bankEnableId(b)] > 0.5;
+        r.rect(kBkEnTglX, boxY, kVoBoxW, kVoBoxH,
+               on ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kBkEnTglX, boxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kBkEnTglX + kVoBoxW + 8, boxY + 4, on ? "ON" : "OFF",
+               on ? C::kColAccent : C::kColDim);
+        // the engine cycler (the registry's stable 0..6 domain)
+        int engIdx = static_cast<int>(plain_[bankEngineId(b)] + 0.5);
+        if (engIdx < 0) engIdx = 0;
+        if (engIdx >= bag::kEngineCount) engIdx = bag::kEngineCount - 1;
+        r.rect(kBkEngX, boxY, kVoBoxW, kVoBoxH,
+               on ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kBkEngX, boxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kBkEngNameX, boxY + 4, bag::kEngineShortNames[engIdx],
+               C::kColText);
+        // the wet MIX bar (the host parameter id 70/73/76/79) + the value
+        r.text(kBkMixLblX, rowY, "MIX", C::kColDim);
+        std::snprintf(buf, sizeof(buf), "%.2f", plain_[bankMixId(b)]);
+        r.textRight(kBkMixBarX + kBkMixBarW, rowY, buf, C::kColAccent);
+        drawSlider(r, R{kBkMixBarX, rowY + kBkBarDy, kBkMixBarW, kBkMixBarH},
+                   normalizedFromPlain(bankMixId(b), plain_[bankMixId(b)]),
+                   false, !on);
+        // the GENERATED bag fields of the row's selected engine
+        int nFields = 0;
+        const int* fields = bag::engineFields(engIdx, &nFields);
+        for (int i = 0; i < nFields && i < 2; ++i) {
+            const int key = fields[i];
+            const bag::SlotDesc& d = bag::kSlotTable[key];
+            const int L = kBkFieldX0 + i * kBkFieldDx;
+            const double v = bag_[b][key];
+            r.text(L, rowY, d.label, C::kColDim);
+            char val[24];
+            bag::formatSlot(val, sizeof(val), key, v);
+            r.text(L + kBkValDx, rowY, val, C::kColAccent);
+            // the TAIL slot: the field's unit when declared, else a Real
+            // field's 44x6 position bar (the golden frame's own law)
+            const char* unit = bag::slotUnit(key);
+            if (unit != nullptr && unit[0] != 0) {
+                r.text(L + kBkTailDx, rowY, unit, C::kColFaint);
+            } else if (d.kind == bag::FieldKind::Real) {
+                drawSlider(r, R{L + kBkTailDx, rowY + kBkBarDy, kBkTailW,
+                                kBkTailH},
+                           bag::slotNorm(key, v), false, !on);
+            }
+        }
+    }
+
     // ---- voice panel -----------------------------------------------------
     r.rect(16, kVoicePanelY, 752, kVoicePanelH, C::kColPanel);
     r.frame(16, kVoicePanelY, 752, kVoicePanelH, C::kColLine);
@@ -1233,8 +1532,25 @@ void MinimalUiModel::render(UiRenderer& r) const {
 // MinimalView -- construction
 //==========================================================================
 
+namespace {
+/// R56: the processor's own IBagSurface (the vendor interface -- the same
+/// object as the owner, answered through queryInterface). NON-OWNING:
+/// queryInterface addRef'd, release() nets it out immediately -- the
+/// processor outlives the view it created (the exact owner/telemetry
+/// contract createView itself uses: `new MinimalView(this, this)`).
+IBagSurface* queryBagSurface(Steinberg::Vst::EditController* owner) {
+    IBagSurface* bag = nullptr;
+    if (owner != nullptr) {
+        owner->queryInterface(IBagSurface::iid, reinterpret_cast<void**>(&bag));
+        if (bag != nullptr) bag->release();  // net the queryInterface ref
+    }
+    return bag;
+}
+}  // namespace
+
 MinimalView::MinimalView(EditController* owner, IPitchTelemetry* telemetry)
-    : model_(owner, telemetry, build::kPluginDisplayName) {
+    : model_(owner, telemetry, build::kPluginDisplayName,
+             queryBagSurface(owner)) {
     pixels_.assign(static_cast<size_t>(MinimalUiModel::kWidth) *
                        MinimalUiModel::kHeight,
                    0x0017191Du);

@@ -146,6 +146,15 @@ struct BankConfig {
                                      // preset-pack axis). The Λ is the
                                      // SAME for both (the collector's own
                                      // measured 80 ms headroom law)
+    double worldFormantRatio = 1.0; // R56: native.world's formant warp —
+                                     // 1.0 = the pure pitch axis (the R55
+                                     // baked constant, the default-)
+                                     // neutrality law); the FD warp's
+                                     // sibling (the World Formant Warp
+                                     // recipe's own axis, the R54 FD-)
+                                     // identity's foundation). The Λ does
+                                     // not move (both headroom constants
+                                     // are the engine's own 80 ms law)
     int instances = 16;              // per-voice cardinality (<= kMaxBankVoices;
                                      // R55: native.world clamps to
                                      // kWorldBankInstanceCap — the §11.2

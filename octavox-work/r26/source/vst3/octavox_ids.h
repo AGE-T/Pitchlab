@@ -77,22 +77,40 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.16.0";  // R55: the Deep Banks
-// (R55: the deep banks — native.world [the WORLD vocoder: Harvest/DIO F0 +
-// CheapTrick spectral envelope + D4C aperiodicity + synthesis, modified-BSD
-// vendored under exteng/world/, the verbatim move from the collector
-// 002f8ed1; the WET-GRID time-aligned geometry (the job input extended by
-// the engine's declared L, the seam = the 80 ms analysis chunk); the §11.2
-// heavy-class ADMISSION CAP — the WORLD bank clamps to 6 instances (the
-// static measured table's row, the kernel + the wrapper + the capacity tool
+constexpr const char* kPluginVersion = "1.17.0";  // R56: the Surface Closure
+// (R56: the surface closure — the BANK BAG [the per-engine configuration
+// knobs surfaced as the fixed canonical coordinate space: 10 slots, one
+// value row per bank, carried by the blob v12 section, edited through the
+// IBagSurface vendor interface — the R29 pattern; the parameter surface
+// UNCHANGED at 80, the R52 iron rule 3 intact]; the generated BANKS panel
+// in the choir editor [the view 784x776 -> 784x952: the four bank rows
+// with the enable toggle, the engine cycler, the wet MIX bar and the
+// engine's generated bag fields]; the preset pack 32 -> 37 [the five
+// curated bank recipes: World Bank Harvest, World Formant Warp, Character
+// FD Choir, TimePitch Fixed, Tight Varispeed — each driving bank 0 with
+// the master on, the frozen core singing underneath]; the coexistence
+// probe's BACKEND-NEUTRALITY LAW [every engine choice at mix 0 renders
+// bit-identically to the R49 module's default — the surface closure's
+// own coherence statement]. The engines stay verbatim; the registry
+// untouched; the blob v1..v11 chain restores with the whole bag at the
+// canonical defaults — exactly the R55 preset-baked constants, the
+// default-neutrality law.) [R55: the deep banks — native.world {the WORLD
+// vocoder: Harvest/DIO F0 + CheapTrick spectral envelope + D4C
+// aperiodicity + synthesis, modified-BSD vendored under exteng/world/,
+// the verbatim move from the collector 002f8ed1; the WET-GRID
+// time-aligned geometry (the job input extended by the engine's declared
+// L, the seam = the 80 ms analysis chunk); the §11.2 heavy-class
+// ADMISSION CAP — the WORLD bank clamps to 6 instances (the static
+// measured table's row, the kernel + the wrapper + the capacity tool
 // agree by law), the voices over the cap stay on the frozen core; the
-// STARVATION TELEMETRY — the kernel counts the steady-state dry EVENTS and
-// FRAMES past the warm horizon (BankTelemetry.jobsLate/starvedVoiceFrames),
-// the admission table's own columns; the supported-rate law — the engine's
-// declared rate list rejects the prepare cleanly (the bank stays inert at
-// any rate outside 44100/48000/88200/96000); the R53-era WRAP_DEBUG stderr
-// leftover on the audio path removed]. THE R55 Λ LAW: the deep bank's chain
-// Λ = worldLatencyFrames (chunk + crossfade + context + the 80 ms worker
+// STARVATION TELEMETRY — the kernel counts the steady-state dry EVENTS
+// and FRAMES past the warm horizon (BankTelemetry.jobsLate/
+// starvedVoiceFrames), the admission table's own columns; the
+// supported-rate law — the engine's declared rate list rejects the
+// prepare cleanly (the bank stays inert at any rate outside
+// 44100/48000/88200/96000); the R53-era WRAP_DEBUG stderr leftover on
+// the audio path removed]. THE R55 Λ LAW: the deep bank's chain Λ =
+// worldLatencyFrames (chunk + crossfade + context + the 80 ms worker
 // headroom ≈ 0.215 s @48k, the SAME for DIO and Harvest) + margins + the
 // R54 emission read-tail 2*maxBlock — the plugin's deep-L report ≈ 0.25 s
 // when a WORLD bank runs (the align-all law: the core's voices are
@@ -100,10 +118,10 @@ constexpr const char* kPluginVersion = "1.16.0";  // R55: the Deep Banks
 // 0..6 (the append-only choice law); the blob stays v11 (no new
 // parameters — ids 67..79 unchanged), the defaults all-off = the default
 // output BIT-IDENTICAL to the R49/R52 records — the lockstep law). State
-// blobs remain compatible across every round ('OVR1' v10 restores with the
-// bank slots at their all-off bit-neutral defaults; a v11 blob saved with
-// engine index 6 under R54 [clamped to signalsmith then] restores as WORLD
-// now — the recorded R52 forward-compat choice).
+// blobs remain compatible across every round ('OVR1' v10 restores with
+// the bank slots at their all-off bit-neutral defaults; a v11 blob saved
+// with engine index 6 under R54 [clamped to signalsmith then] restores as
+// WORLD now — the recorded R52 forward-compat choice).
 constexpr const char* kPluginSubcategory = "Fx|Pitch Shift";
 
 }  // namespace vst3wrap
