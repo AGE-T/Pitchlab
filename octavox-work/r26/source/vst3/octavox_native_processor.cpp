@@ -115,6 +115,9 @@ tresult PLUGIN_API OctavoxNativeProcessor::queryInterface(const Steinberg::TUID 
     // chain, before the fall-through.
     QUERY_INTERFACE(iid, obj, IPitchTelemetry::iid, IPitchTelemetry)
     QUERY_INTERFACE(iid, obj, IBagSurface::iid, IBagSurface)
+    // R57: the ENGINE-VOICE mode's vendor interface answers the same way
+    // (the mode flag is NOT a host parameter -- the 80 stays 80).
+    QUERY_INTERFACE(iid, obj, IEngineVoiceControl::iid, IEngineVoiceControl)
     return SingleComponentEffect::queryInterface(iid, obj);
 }
 
@@ -200,6 +203,49 @@ tresult PLUGIN_API OctavoxNativeProcessor::getBagValue(int32 bank, int32 key,
 uint64 PLUGIN_API OctavoxNativeProcessor::getBagEpoch(int32 bank) {
     if (bank < 0 || bank >= kBankCount) return 0;
     return bagEpoch_[bank].load(std::memory_order_acquire);
+}
+
+//==========================================================================
+// R57: the ENGINE-VOICE vendor interface (see octavox_engine_voice.h)
+//==========================================================================
+
+tresult PLUGIN_API OctavoxNativeProcessor::setMode(int32 on) {
+    // MAIN THREAD (the editor's switch / the state-restore path -- the
+    // same writer contract the bag has). Bookkeeping ONLY: ON remembers
+    // the CURRENT WetDry as the OFF macro's restore value. The CONTRACT:
+    // the editor performs the parameter macro (WetDry -> 0) through its
+    // own host-legal gesture path BEFORE this call, so the surface still
+    // carries the pre-mode value here; OFF keeps the remembered value.
+    // The flag carries NO audio path of its own (the coherence law: the
+    // mode-ON render == the same surface with WetDry=0 set by hand).
+    const bool want = (on != 0);
+    if (want) engineVoiceSavedWet_.store(surface_.wetDry,
+                                         std::memory_order_release);
+    engineVoiceMode_.store(want ? 1 : 0, std::memory_order_release);
+    return Steinberg::kResultTrue;
+}
+
+tresult PLUGIN_API OctavoxNativeProcessor::getMode(int32* onOut,
+                                                   double* savedWetOut) {
+    if (onOut == nullptr || savedWetOut == nullptr)
+        return Steinberg::kResultFalse;
+    *onOut = engineVoiceMode_.load(std::memory_order_acquire);
+    *savedWetOut = engineVoiceSavedWet_.load(std::memory_order_acquire);
+    return Steinberg::kResultTrue;
+}
+
+tresult PLUGIN_API OctavoxNativeProcessor::getWorldAdmission(
+    int32* admittedOut, int32* requestedOut) {
+    // The R57 "no silent fallback" law: the banner's N/16 read. The
+    // admitted count is the LIVE calibrated cap (the single definition
+    // -- bank::worldInstanceCap()), the requested is the bank voice
+    // capacity itself (16): the banner says exactly how far THIS
+    // machine raised the WORLD bank and where the cap bit.
+    if (admittedOut == nullptr || requestedOut == nullptr)
+        return Steinberg::kResultFalse;
+    *admittedOut = static_cast<int32>(bank::worldInstanceCap());
+    *requestedOut = static_cast<int32>(bank::kMaxBankVoices);
+    return Steinberg::kResultTrue;
 }
 
 //==========================================================================
@@ -344,6 +390,17 @@ tresult PLUGIN_API OctavoxNativeProcessor::setupProcessing(ProcessSetup& setup) 
     if (!(setup.sampleRate > 0.0) || setup.sampleRate > 1.0e6)
         return Steinberg::kResultFalse;
     processSetup = setup;
+
+    // R57: the WORLD ADMISSION CALIBRATION (the owner's directive: "no
+    // silent fallback; as far as it can be raised, it goes; then the
+    // cap"): once per process, at setup (MAIN THREAD, before any audio
+    // starts -- the same class as the WORLD engine's own declared
+    // latency), a 1-instance WORLD drive measures THIS machine's RTF and
+    // installs the measured cap (the 1.44x safety law, ceiling at the
+    // voice count). An explicit pin (tests/tools) always wins; a
+    // non-WORLD-supported rate or a calibration failure keeps the R55
+    // static table (always visible through the admission telemetry).
+    (void)bank::calibrateWorldAdmission(setup.sampleRate);
 
     // Preallocate the in-place scratch for the host's maximum block size
     // (plus a safety margin; process() chunks if a host ever exceeds it --
@@ -654,6 +711,18 @@ void OctavoxNativeProcessor::applyManualGains() {
     // R43+R47: the manual layer's gains through the per-voice pan law
     // (the pan parameter's manual-mode handler; the 8 manual voices).
     pushVoiceGains(surface_.gain, kMaxVoices);
+    // R57 (THE PAN AUDIT'S DEFECT #2 FIX -- the bank mirror's staleness):
+    // a manual-mode surface change (PAN/Spread/gain/mute/delay -- every
+    // handler that routes here) also re-pushes the ACTIVE banks' voice
+    // surfaces, or the banks keep rendering the STALE pre-edit gains
+    // (the pan they never saw) until a transition re-pushed them. The
+    // push is idempotent at unchanged values and the delay push is
+    // cache-gated (the R43 spectral neutrality law -- the same class the
+    // block-boundary one-shot push at banksSync covers, applied at the
+    // same param-application boundary). In CHORD mode this path is never
+    // taken (the chord handlers route through applyChordToEngine, which
+    // pushes the banks itself).
+    if (banksAnyActive_) banksPushManual();
 }
 
 void OctavoxNativeProcessor::applyManualVoices() {
@@ -1222,6 +1291,12 @@ tresult PLUGIN_API OctavoxNativeProcessor::getState(IBStream* state) {
     st.cfg.sample_rate = sampleRate();
     st.channels = channels_;
     st.surface = surface_;
+    // R57: the ENGINE-VOICE mode rides the v13 section (the atomics -- a
+    // consistent pair is not strictly needed for save; the mode flag is
+    // the meaningful bit and the saved-wet is its companion).
+    st.engineVoiceMode =
+        engineVoiceMode_.load(std::memory_order_acquire) != 0 ? 1.0 : 0.0;
+    st.engineVoiceSavedWet = engineVoiceSavedWet_.load(std::memory_order_acquire);
     // R56: the BANK BAG rides the v12 section (main thread; the writer
     // mutex gives the seqlock pair -- a consistent snapshot).
     {
@@ -1269,6 +1344,21 @@ tresult PLUGIN_API OctavoxNativeProcessor::setState(IBStream* state) {
     // verbatim per the core's Config semantics).
     cfg_.sample_rate = sampleRate();
     surface_ = st.surface;
+    // R57: THE ENGINE-VOICE MODE restores (the v13 section; a v1..v12
+    // blob restores mode OFF with the saved-wet at the default 1.0 --
+    // the v13 default-neutrality law, the bag's own precedent). A
+    // restored mode-ON session comes back EXACTLY as saved: the surface's
+    // WetDry carries the mode-macro's own 0 (the session was saved
+    // in-mode), the flag rides the blob, and the OFF macro restores the
+    // remembered pre-mode value from the same section.
+    engineVoiceMode_.store(
+        st.engineVoiceMode > 0.5 ? 1 : 0, std::memory_order_release);
+    {
+        double sw = st.engineVoiceSavedWet;
+        if (!std::isfinite(sw) || sw < 0.0) sw = 1.0;
+        if (sw > 1.0) sw = 1.0;
+        engineVoiceSavedWet_.store(sw, std::memory_order_release);
+    }
     // R56: THE BANK BAG restores (the v12 section; a v1..v11 blob restores
     // with the whole bag at the canonical defaults -- the default-
     // neutrality law, the blob chain's own cut-blob case). A restore is a

@@ -2342,7 +2342,7 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         const uint32_t magic = *reinterpret_cast<const uint32_t*>(&good[0]);
         check(c, magic == 0x3152564Fu, "blob magic offset self-check failed");
         const int32_t ver = *reinterpret_cast<const int32_t*>(&good[4]);
-        check(c, ver == 12, "blob version offset self-check failed (R56 v12)");
+        check(c, ver == 13, "blob version offset self-check failed (R57 v13)");
         const double sr = *reinterpret_cast<const double*>(&good[8]);
         check(c, sr == 48000.0, "blob sample_rate offset self-check failed");
         const int32_t cfgVoices = *reinterpret_cast<const int32_t*>(&good[24]);
@@ -2404,12 +2404,12 @@ static void caseStateInvalidBlobs(CaseResult& c) {
         bad[0] = static_cast<char>(bad[0] ^ 0x5A);
         check(c, rejectsWith(bad), "wrong magic must be rejected");
     }
-    // (c) wrong version (12 is now the CURRENT version (R56); 11, 10, 9,
-    // 8, 7, 6, 5, 4, 3, 2 and 1 are the supported legacy versions -- an
+    // (c) wrong version (13 is now the CURRENT version (R57); 12, 11, 10,
+    // 9, 8, 7, 6, 5, 4, 3, 2 and 1 are the supported legacy versions -- an
     // unsupported future version must be rejected)
     {
         std::vector<char> bad = good;
-        *reinterpret_cast<int32_t*>(&bad[4]) = 13;
+        *reinterpret_cast<int32_t*>(&bad[4]) = 14;
         check(c, rejectsWith(bad), "unsupported version must be rejected");
     }
     // (d) NaN sample_rate / NaN grain (non-finite, structurally unfixable:
@@ -3515,11 +3515,12 @@ static void caseChordParamsAndBlob(CaseResult& c) {
         // the blob size grew by exactly 8 bytes (1 double) over v9
         Steinberg::MemoryStream ms2;
         p2->getState(&ms2);
-        addValue(c, "v12_blob_size", (double)ms2.getSize());
-        check(c, ms2.getSize() == 592 + 64 + 24 + 8 + 104 + 320,
-              "the v12 blob must be the v10 size (688) + 104 bytes (13 "
+        addValue(c, "v13_blob_size", (double)ms2.getSize());
+        check(c, ms2.getSize() == 592 + 64 + 24 + 8 + 104 + 320 + 16,
+              "the v13 blob must be the v10 size (688) + 104 bytes (13 "
               "R52 Bank Kernel doubles) + 320 bytes (the R56 BANK BAG "
-              "section: 4 banks x 10 canonical slot doubles)");
+              "section: 4 banks x 10 canonical slot doubles) + 16 bytes "
+              "(the R57 ENGINE-VOICE section: 2 doubles)");
         p->terminate(); p->release();
         p2->terminate(); p2->release();
     }
@@ -5894,7 +5895,8 @@ static void caseBankBagBlobChainLaw(CaseResult& c) {
     namespace bg = vw::bag;
 
     auto* p = makeProcessor(Setup{}, 1);
-    // (1) a FRESH blob: the v12 layout (the BANK BAG section appended).
+    // (1) a FRESH blob: the v13 layout (the BANK BAG + ENGINE-VOICE
+    // sections appended).
     MemoryStream ms;
     check(c, p->getState(&ms) == kResultOk, "getState (fresh)");
     uint32_t magic = 0;
@@ -5909,8 +5911,9 @@ static void caseBankBagBlobChainLaw(CaseResult& c) {
         std::memcpy(&version, head + 4, 4);
     }
     addValue(c, "fresh_blob_version", static_cast<double>(version));
-    check(c, magic == 0x3152564Fu && version == 12,
-          "the fresh blob is the v12 layout ('OVR1' + the BANK BAG section)");
+    check(c, magic == 0x3152564Fu && version == 13,
+          "the fresh blob is the v13 layout ('OVR1' + the BANK BAG + "
+          "ENGINE-VOICE sections)");
 
     // (2) the default bag == the canonical defaults (verbatim).
     {
@@ -5989,8 +5992,13 @@ static void caseBankBagBlobChainLaw(CaseResult& c) {
             while (msEdit.read(chunk, sizeof(chunk), &n) == kResultOk && n > 0)
                 bytes.insert(bytes.end(), chunk, chunk + n);
         }
+        check(c, bytes.size() == 1128,
+              "the v13 blob is the 1,128-byte layout (the v12 1,112 + the "
+              "R57 16-byte ENGINE-VOICE tail)");
+        // cut the 16-byte ENGINE-VOICE tail (v13 -> v12) ...
+        bytes.resize(bytes.size() - 16);
         check(c, bytes.size() == 1112, "the v12 blob is the 1,112-byte layout");
-        // cut the 320-byte bag section + patch the version to 11
+        // ... then the 320-byte bag section + patch the version to 11
         bytes.resize(bytes.size() - 320);
         int32_t v11 = 11;
         std::memcpy(bytes.data() + 4, &v11, 4);
@@ -6375,6 +6383,389 @@ static void caseBankPresetPackBagLaw(CaseResult& c) {
     }
 }
 
+
+//==========================================================================
+// ---- R57: the ENGINE-VOICE mode (the mode switch, the pan audit fixes,
+// the WORLD admission calibration) ----------------------------------------
+//==========================================================================
+namespace {
+
+/// R57: the processor's own IEngineVoiceControl (queryInterface; the ref
+/// netted out -- non-owning, the bag pattern verbatim).
+octavox::vst3wrap::IEngineVoiceControl* engineVoiceOf(
+    OctavoxNativeProcessor* p) {
+    using IEV = octavox::vst3wrap::IEngineVoiceControl;
+    IEV* evc = nullptr;
+    p->queryInterface(IEV::iid, reinterpret_cast<void**>(&evc));
+    if (evc != nullptr) evc->release();  // net the queryInterface ref
+    return evc;
+}
+
+/// The ENGINE-VOICE drive: stereo, chord OFF (the manual layer), bank 1
+/// enabled on vardelay at mix 1, WetDry per arg; the mode per arg. The
+/// render returns (L, R).
+std::pair<std::vector<float>, std::vector<float>> evRender(
+    double wetDry, bool modeOn, double panV0 = -0.8, double panV1 = 0.8,
+    double spread = 1.0) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+    const int N = 1024, totalBlocks = 118;
+    auto* p = makeProcessor(Setup{}, 2);
+    ParameterChanges ch;
+    addEvent(ch, ParamId::kWetDry, 0,
+             normalizedFromPlain(ParamId::kWetDry, wetDry));
+    addEvent(ch, vw::kBankMaster, 0,
+             vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+    addEvent(ch, vw::bankEnableId(0), 0,
+             vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+    addEvent(ch, vw::bankMixId(0), 0,
+             vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+    addEvent(ch, ParamId::kChordPan, 0,
+             normalizedFromPlain(ParamId::kChordPan, spread));
+    addEvent(ch, vw::voicePanId(0), 0,
+             normalizedFromPlain(vw::voicePanId(0), panV0));
+    addEvent(ch, vw::voicePanId(1), 0,
+             normalizedFromPlain(vw::voicePanId(1), panV1));
+    if (modeOn) {
+        auto* evc = engineVoiceOf(p);
+        if (evc) evc->setMode(1);
+    }
+    std::vector<float> in(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    std::vector<float> L(static_cast<std::size_t>(N * totalBlocks), 0.0f),
+        R(static_cast<std::size_t>(N * totalBlocks), 0.0f);
+    float* inP[2] = {in.data(), in.data()};
+    for (int b = 0; b < totalBlocks; ++b) {
+        float* oPL[2] = {L.data() + static_cast<std::size_t>(b * N),
+                         R.data() + static_cast<std::size_t>(b * N)};
+        driveBlock(p, inP, oPL, 2, N, b == 0 ? &ch : nullptr, kOffline);
+    }
+    p->terminate();
+    p->release();
+    return {L, R};
+}
+
+}  // namespace
+
+// [R57-1] THE ENGINE-VOICE COHERENCE LAW (the mode's own crown): the mode
+// flag carries NO audio path of its own -- the mode-ON render (the
+// bookkeeping set + the macro's WetDry=0 end state) is BIT-IDENTICAL to
+// the same bank surface with WetDry=0 set by hand; the mode's macro-state
+// is a parameter state, not a second signal path.
+static void caseEngineVoiceCoherence(CaseResult& c) {
+    // (a) THE COHERENCE: mode ON (WetDry 0 through the macro's end state)
+    // == hand-set WetDry 0, bit-identical.
+    const auto a = evRender(0.0, true);
+    const auto b = evRender(0.0, false);
+    check(c, bitIdentical(a.first, b.first) && bitIdentical(a.second, b.second),
+          "ENGINE-VOICE coherence: the mode-ON render == the hand-set "
+          "WetDry=0 render, bit-identical (the flag carries no audio path)");
+    // (b) the mode ON with the surface's WetDry still 1 (a host/tool that
+    // set the flag WITHOUT the macro): the render equals the hand-set
+    // WetDry=1 render (the flag alone changes nothing).
+    const auto d = evRender(1.0, true);
+    const auto e = evRender(1.0, false);
+    check(c, bitIdentical(d.first, e.first) && bitIdentical(d.second, e.second),
+          "a mode flag set without the macro is inert (the macro is the "
+          "parameter edit; the bookkeeping alone renders unchanged)");
+    // (c) the mode's saved-wet bookkeeping: ON remembers the CURRENT WetDry.
+    {
+        using IEV = octavox::vst3wrap::IEngineVoiceControl;
+        auto* p = makeProcessor(Setup{}, 2);
+        auto* evc = engineVoiceOf(p);
+        check(c, evc != nullptr, "the processor serves IEngineVoiceControl");
+        if (evc) {
+            int32 on = 1;
+            double sw = 0.0;
+            check(c, evc->getMode(&on, &sw) == kResultTrue && on == 0 && sw == 1.0,
+                  "the fresh mode state is OFF with the saved-wet 1.0");
+            check(c, evc->setMode(1) == kResultTrue, "setMode(ON)");
+            check(c, evc->getMode(&on, &sw) == kResultTrue && on == 1 && sw == 1.0,
+                  "ON remembers the CURRENT WetDry (the default 1.0)");
+            check(c, evc->setMode(0) == kResultTrue, "setMode(OFF)");
+            check(c, evc->getMode(&on, &sw) == kResultTrue && on == 0 && sw == 1.0,
+                  "OFF keeps the remembered value");
+        }
+        p->terminate();
+        p->release();
+    }
+}
+
+// [R57-2] THE BLOB V13 LAW: the ENGINE-VOICE section (the mode + the
+// saved-wet) round-trips; a v12 blob (the v13 tail cut) restores the pair
+// at {0, 1} (the v13 default-neutrality, the bag's own precedent); the
+// admission read serves the banner's N/16.
+static void caseEngineVoiceBlobV13(CaseResult& c) {
+    namespace vw = octavox::vst3wrap;
+    using IEV = vw::IEngineVoiceControl;
+    auto* p = makeProcessor(Setup{}, 1);
+    // (1) a FRESH blob: the v13 layout.
+    MemoryStream ms;
+    check(c, p->getState(&ms) == kResultOk, "getState (fresh)");
+    int32 version = 0;
+    {
+        int64_t pos = 0;
+        ms.seek(0, IBStream::kIBSeekSet, &pos);
+        uint8_t head[8];
+        int32_t n = 0;
+        check(c, ms.read(head, 8, &n) == kResultOk && n == 8, "read the header");
+        std::memcpy(&version, head + 4, 4);
+    }
+    addValue(c, "fresh_blob_version", static_cast<double>(version));
+    check(c, version == 13,
+          "the fresh blob is the v13 layout (the ENGINE-VOICE section)");
+
+    // (2) the mode round-trips through the v13 section.
+    {
+        auto* evc = engineVoiceOf(p);
+        check(c, evc != nullptr && evc->setMode(1) == kResultTrue,
+              "setMode(ON) for the blob edit");
+        MemoryStream msEdit;
+        check(c, p->getState(&msEdit) == kResultOk, "getState (mode ON)");
+        vw::StateData st;
+        int64_t pos = 0;
+        msEdit.seek(0, IBStream::kIBSeekSet, &pos);
+        check(c, vw::readStateData(&msEdit, st), "readStateData (mode ON)");
+        check(c, st.engineVoiceMode == 1.0 && st.engineVoiceSavedWet == 1.0,
+              "the v13 blob carries the mode ON + the remembered WetDry");
+        // a FRESH instance restores the mode.
+        auto* q = makeProcessor(Setup{}, 1);
+        int64_t pos2 = 0;
+        msEdit.seek(0, IBStream::kIBSeekSet, &pos2);
+        check(c, q->setState(&msEdit) == kResultOk, "the mode-ON blob restores");
+        auto* evc2 = engineVoiceOf(q);
+        int32 on = 0;
+        double sw = 0.0;
+        check(c, evc2 != nullptr &&
+                      evc2->getMode(&on, &sw) == kResultTrue && on == 1 && sw == 1.0,
+              "the restored mode reads back ON (the cross-instance roundtrip)");
+        q->terminate();
+        q->release();
+    }
+    // (3) THE CUT-BLOB CASE (the v12 chain): a v13 blob with the ENGINE-
+    // VOICE section removed + the version patched to 12 restores the
+    // pair at {0, 1} -- the pre-R57 session comes back with the mode OFF.
+    {
+        MemoryStream msOn;
+        check(c, p->getState(&msOn) == kResultOk, "getState (for the cut)");
+        std::vector<char> bytes;
+        {
+            int64_t pos = 0;
+            msOn.seek(0, IBStream::kIBSeekSet, &pos);
+            uint8_t chunk[512];
+            int32_t n = 0;
+            while (msOn.read(chunk, sizeof(chunk), &n) == kResultOk && n > 0)
+                bytes.insert(bytes.end(), chunk, chunk + n);
+        }
+        // cut the last 16 bytes (the 2 doubles) + patch the version to 12
+        check(c, bytes.size() >= 24, "the v13 blob has the tail to cut");
+        bytes.resize(bytes.size() - 16);
+        int32_t v12 = 12;
+        std::memcpy(bytes.data() + 4, &v12, 4);
+        auto* q = makeProcessor(Setup{}, 1);
+        {
+            BlobStream cut;
+            cut.data = bytes;
+            check(c, q->setState(&cut) == kResultOk,
+                  "the cut v12 blob restores (the v12 chain stays readable)");
+        }
+        auto* evc = engineVoiceOf(q);
+        int32 on = 1;
+        double sw = 0.0;
+        check(c, evc != nullptr &&
+                      evc->getMode(&on, &sw) == kResultTrue && on == 0 && sw == 1.0,
+              "the v12 blob restores the mode OFF + the saved-wet default "
+              "(the v13 default-neutrality law)");
+        q->terminate();
+        q->release();
+    }
+    // (4) THE ADMISSION READ (the "no silent fallback" law's own getter):
+    // admitted = the live cap, requested = the voice count.
+    {
+        auto* evc = engineVoiceOf(p);
+        int32 admitted = -1, requested = -1;
+        check(c, evc != nullptr &&
+                      evc->getWorldAdmission(&admitted, &requested) == kResultTrue,
+              "getWorldAdmission serves");
+        check(c, admitted >= 1 && admitted <= octavox::bank::kMaxBankVoices &&
+                  requested == octavox::bank::kMaxBankVoices,
+              "the admission pair is sane (1..16 / 16)");
+        addValue(c, "world_admission_banner_pair",
+                 static_cast<double>(admitted));
+        addValue(c, "world_admission_requested",
+                 static_cast<double>(requested));
+    }
+    p->terminate();
+    p->release();
+}
+
+// [R57-3] THE BANK PAN LAW (the pan audit's defect #2 regression + the
+// per-voice pan on the BANK wet): with banks ACTIVE in the manual layer,
+// the placed voices pan the BANK wet (L != R, the emission's equal-power
+// law) -- and a mid-render PAN change reaches the active banks within
+// the NEXT block (the mirror no longer stale -- the R52 gap's fix).
+static void caseBankPanLiveLaw(CaseResult& c) {
+    using octavox::vst3wrap::ParamId;
+    namespace vw = octavox::vst3wrap;
+    using vw::normalizedFromPlain;
+
+    const int N = 1024, warm = 100, live = 40;
+    // The manual layer's pans (V1 hard left, V2 hard right), Spread 1, the
+    // BANK on vardelay at mix 1: the emission applies gainL/gainR -- the
+    // panned field must be LIVE on the bank wet.
+    auto* p = makeProcessor(Setup{}, 2);
+    ParameterChanges ch;
+    addEvent(ch, vw::kBankMaster, 0,
+             vw::normalizedFromPlain(vw::kBankMaster, 1.0));
+    addEvent(ch, vw::bankEnableId(0), 0,
+             vw::normalizedFromPlain(vw::bankEnableId(0), 1.0));
+    addEvent(ch, vw::bankMixId(0), 0,
+             vw::normalizedFromPlain(vw::bankMixId(0), 1.0));
+    addEvent(ch, ParamId::kChordPan, 0,
+             normalizedFromPlain(ParamId::kChordPan, 1.0));
+    addEvent(ch, vw::voicePanId(0), 0,
+             normalizedFromPlain(vw::voicePanId(0), -0.8));
+    addEvent(ch, vw::voicePanId(1), 0,
+             normalizedFromPlain(vw::voicePanId(1), 0.8));
+    addEvent(ch, ParamId::kVoices, 0,
+             normalizedFromPlain(ParamId::kVoices, 2.0));
+
+    std::vector<float> in(static_cast<std::size_t>(N));
+    for (int i = 0; i < N; ++i)
+        in[static_cast<std::size_t>(i)] =
+            (float)(0.4 * std::sin(6.28318530717958647692 * 220.0 * i / 48000.0));
+    std::vector<float> L(static_cast<std::size_t>(N * (warm + live)), 0.0f),
+        R(static_cast<std::size_t>(N * (warm + live)), 0.0f);
+    float* inP[2] = {in.data(), in.data()};
+    for (int b = 0; b < warm; ++b) {
+        float* oP[2] = {L.data() + static_cast<std::size_t>(b * N),
+                        R.data() + static_cast<std::size_t>(b * N)};
+        driveBlock(p, inP, oP, 2, N, b == 0 ? &ch : nullptr, kOffline);
+    }
+    // (1) the warm window's L/R: the panned bank field is LIVE.
+    double rmsL = 0.0, rmsR = 0.0;
+    {
+        long diffs = 0;
+        const size_t warmN = static_cast<size_t>(N) * warm;
+        for (size_t i = 0; i < warmN; ++i) {
+            if (L[i] != R[i]) ++diffs;
+            rmsL += (double)L[i] * L[i];
+            rmsR += (double)R[i] * R[i];
+        }
+        rmsL = std::sqrt(rmsL / warmN);
+        rmsR = std::sqrt(rmsR / warmN);
+        addValue(c, "bank_pan_LR_diffs", static_cast<double>(diffs));
+        addValue(c, "bank_pan_LR_db",
+                 20.0 * std::log10((rmsL + 1e-12) / (rmsR + 1e-12)));
+        check(c, diffs > static_cast<long>(N * warm) / 100,
+              "the panned voices decorrelate the bank wet L/R (the "
+              "emission's equal-power law)");
+        check(c, std::abs(rmsL - rmsR) < 0.25 * (rmsL + rmsR),
+              "the panned bank field keeps its balance");
+    }
+    // (2) THE MIRROR LIVENESS (the staleness regression): flip the pans
+    // mid-stream (V1 <-> V2) -- the L/R BALANCE must follow within the
+    // next blocks (the banks' gainL/gainR surface re-pushed at the
+    // manual-mode param handler -- the R57 fix).
+    {
+        ParameterChanges flip;
+        addEvent(flip, vw::voicePanId(0), 0,
+                 normalizedFromPlain(vw::voicePanId(0), 0.8));
+        addEvent(flip, vw::voicePanId(1), 0,
+                 normalizedFromPlain(vw::voicePanId(1), -0.8));
+        for (int b = 0; b < live; ++b) {
+            float* oP[2] = {
+                L.data() + static_cast<std::size_t>((warm + b) * N),
+                R.data() + static_cast<std::size_t>((warm + b) * N)};
+            driveBlock(p, inP, oP, 2, N, b == 0 ? &flip : nullptr, kOffline);
+        }
+        // the last 20 blocks (well past the flip + any seam): the balance
+        // must have INVERTED relative to the warm window.
+        double rmsL1 = 0.0, rmsR1 = 0.0;
+        const size_t tail0 = static_cast<size_t>(N) * (warm + live - 20);
+        const size_t tailN = static_cast<size_t>(N) * 20;
+        for (size_t i = tail0; i < tail0 + tailN; ++i) {
+            rmsL1 += (double)L[i] * L[i];
+            rmsR1 += (double)R[i] * R[i];
+        }
+        rmsL1 = std::sqrt(rmsL1 / tailN);
+        rmsR1 = std::sqrt(rmsR1 / tailN);
+        const double beforeDb =
+            20.0 * std::log10((rmsL + 1e-12) / (rmsR + 1e-12));
+        const double afterDb =
+            20.0 * std::log10((rmsL1 + 1e-12) / (rmsR1 + 1e-12));
+        addValue(c, "bank_pan_flip_db_before", beforeDb);
+        addValue(c, "bank_pan_flip_db_after", afterDb);
+        check(c, beforeDb * afterDb < 0.0,
+              "the mid-render pan flip INVERTS the bank wet's L/R balance "
+              "within the next blocks (the manual-mode bank mirror is "
+              "LIVE -- the R52 staleness gap's own regression gate)");
+    }
+    p->terminate();
+    p->release();
+}
+
+// [R57-4] THE WORLD ADMISSION CALIBRATION LAW: the pure cap law
+// (worldCapFromRtf -- the 1.44x safety law, the ceiling at the voice
+// count), the pin override (the tests' determinism contract), the
+// calibrated record on THIS machine (reported, never asserted on the
+// machine's speed), and the admission consistency: worldInstanceCap()
+// stays the single definition the kernel clamp and the banner both read.
+static void caseWorldAdmissionCalibrationLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    // (1) the pure law: the R55 table's own rows reproduce through
+    // worldCapFromRtf at the reference RTF 0.416 (the 2-core sandbox's
+    // measured row); the ceiling is the VOICE COUNT (the directive's
+    // "as far as it can be raised"), the floor 1.
+    check(c, bk::worldCapFromRtf(1, 0.416) == 1,
+          "the law's 1-pool row at the reference RTF = 1");
+    check(c, bk::worldCapFromRtf(2, 0.416) == 3,
+          "the law's 2-pool row = 3 (the R55 table)");
+    check(c, bk::worldCapFromRtf(3, 0.416) == 5,
+          "the law's 3-pool row = 5 (the R55 table)");
+    check(c, bk::worldCapFromRtf(4, 0.416) == 6,
+          "the law's 4-pool row = 6 (the reference class)");
+    check(c, bk::worldCapFromRtf(12, 0.416) == 16,
+          "a fast machine's calibrated cap EXCEEDS the old static 6 "
+          "(the ceiling is the voice count now -- the directive's law)");
+    check(c, bk::worldCapFromRtf(3, 0.0) == 1,
+          "a non-finite/zero RTF floors at 1 (the defensive law)");
+    // (2) the pin override: setWorldInstanceCap pins;
+    // worldInstanceCap() follows (the single definition).
+    const int before = bk::worldInstanceCap();
+    bk::setWorldInstanceCap(5);
+    check(c, bk::worldInstanceCap() == 5,
+          "the pin drives the single definition (the kernel clamp + the "
+          "banner read the same value)");
+    bk::setWorldInstanceCap(1);
+    check(c, bk::worldInstanceCap() == 1, "the pin clamps to [1,16]");
+    bk::setWorldInstanceCap(99);
+    check(c, bk::worldInstanceCap() == 16, "the pin clamps to [1,16] (upper)");
+    bk::setWorldInstanceCap(before);
+    check(c, bk::worldInstanceCap() == before,
+          "the pin restores (the other cases' expectations untouched)");
+    // (3) the calibrated record on THIS machine (reported, never
+    // asserted -- the machine's own speed is not a law). The direct
+    // call makes the case SELF-CONTAINED (a filtered run with no earlier
+    // processor-creating case still calibrates; call_once keeps the
+    // full-suite run's measurement the ONE per process).
+    (void)bk::calibrateWorldAdmission(48000.0);
+    const double rtf = bk::worldAdmissionRtf();
+    addValue(c, "world_admission_rtf_this_machine", rtf);
+    addValue(c, "world_admission_calibrated",
+             bk::worldAdmissionCalibrated() ? 1.0 : 0.0);
+    addValue(c, "world_admission_cap_this_machine",
+             static_cast<double>(bk::worldInstanceCap()));
+    // the calibration ran (this process's setupProcessing calls drove it
+    // at 48000) -- the RTF is a sane positive number.
+    check(c, rtf > 0.0 && rtf < 100.0,
+          "the calibrated RTF is a sane positive number (the setup drive "
+          "measured the WORLD engine once)");
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -6469,6 +6860,12 @@ int main(int argc, char** argv) {
         {"bank_backend_neutrality_law", caseBankBackendNeutralityLaw},
         {"bank_world_bag_axes_law", caseBankWorldBagAxesLaw},
         {"bank_preset_pack_bag_law", caseBankPresetPackBagLaw},
+        // R57: the ENGINE-VOICE mode (the switch, the pan audit fixes, the
+        // WORLD admission calibration)
+        {"engine_voice_coherence_law", caseEngineVoiceCoherence},
+        {"engine_voice_blob_v13_law", caseEngineVoiceBlobV13},
+        {"bank_pan_live_law", caseBankPanLiveLaw},
+        {"world_admission_calibration_law", caseWorldAdmissionCalibrationLaw},
     };
 
     const char* filter = argc > 1 ? argv[1] : nullptr;

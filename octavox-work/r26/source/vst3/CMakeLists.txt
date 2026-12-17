@@ -152,6 +152,10 @@ add_library(octavox_core_vst3 STATIC
     # R31 IPitchTelemetry pattern, verbatim -- linked by the module AND
     # the test harnesses AND the editor's view).
     octavox_bag_surface.cpp
+    # R57: the ENGINE-VOICE vendor interface's single FUID definition
+    # (the same pattern -- linked by the module AND the test harnesses
+    # AND the editor's view).
+    octavox_engine_voice.cpp
     # R34: the chain-end stereo width stage (MultichannelShifter owns one;
     # include/octavox/stereo_width.hpp carries the full contract).
     ../src/stereo_width.cpp

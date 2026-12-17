@@ -53,7 +53,8 @@
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
 
-#include "octavox_bag_surface.h"     // R56: the bank-bag vendor interface
+#include "octavox_bag_surface.h"
+#include "octavox_engine_voice.h"  // R57: the engine-voice vendor interface     // R56: the bank-bag vendor interface
 #include "octavox_telemetry_interface.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
@@ -76,6 +77,7 @@ namespace vst3wrap {
 class OctavoxNativeProcessor : public Steinberg::Vst::SingleComponentEffect,
                                public IPitchTelemetry,
                                public IBagSurface,
+                               public IEngineVoiceControl,
                                private Steinberg::ITimerCallback {
 public:
     OctavoxNativeProcessor();
@@ -113,6 +115,24 @@ public:
                                                Steinberg::int32 key,
                                                double* valueOut) SMTG_OVERRIDE;
     Steinberg::uint64 PLUGIN_API getBagEpoch(Steinberg::int32 bank) SMTG_OVERRIDE;
+
+    //--- from IEngineVoiceControl (R57; see octavox_engine_voice.h) ---------
+    /// The ENGINE-VOICE mode flag setter. MAIN THREAD (the editor's
+    /// switch -- the same writer contract the bag has). Bookkeeping only:
+    /// ON remembers the CURRENT WetDry as the restore value (the editor
+    /// performs the parameter macro itself, host-legally, BEFORE this
+    /// call -- the surface still carries the pre-mode value here); OFF
+    /// keeps the remembered value for the next OFF macro. The flag rides
+    /// the blob v13 section; NO audio path of its own (the coherence
+    /// law: a mode-ON render == the same surface with WetDry=0 by hand).
+    Steinberg::tresult PLUGIN_API setMode(Steinberg::int32 on) SMTG_OVERRIDE;
+    /// The mode flag + the remembered pre-mode WetDry (any thread).
+    Steinberg::tresult PLUGIN_API getMode(Steinberg::int32* onOut,
+                                          double* savedWetOut) SMTG_OVERRIDE;
+    /// The R57 WORLD admission read (the "no silent fallback" law -- the
+    /// banner's N/16). Any thread.
+    Steinberg::tresult PLUGIN_API getWorldAdmission(
+        Steinberg::int32* admittedOut, Steinberg::int32* requestedOut) SMTG_OVERRIDE;
 
     // The SDK's documented pattern for an FObject-based class that adds an
     // extra FUnknown-derived interface (fobject.h): declare the refcount
@@ -401,6 +421,13 @@ private:
     /// The writer pair's mutex (setBagValue / setState / the state
     /// restore path -- MAIN THREAD only by contract).
     mutable std::mutex bagMutex_;
+    /// R57: the ENGINE-VOICE mode flag (0 off / 1 on; the editor's
+    /// BANKS-panel switch; setMode writes MAIN THREAD, getMode reads any
+    /// thread -- a single flag needs no seqlock) and the remembered
+    /// pre-mode WetDry (the OFF macro's restore value; both persist in
+    /// the blob v13 section).
+    std::atomic<int> engineVoiceMode_{0};
+    std::atomic<double> engineVoiceSavedWet_{1.0};
     /// The enabled engine id for bank b (false: disabled/unknown -> inert).
     bool bankEngineIdOf(int b, const char** id) const;
     /// R53: the raw selector index for bank b (no master/enable gate — the

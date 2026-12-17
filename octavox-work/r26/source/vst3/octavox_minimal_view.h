@@ -72,6 +72,7 @@
 #include "octavox_telemetry_interface.h"
 #include "octavox_bag_surface.h"   // R56: the bank-bag vendor interface
 #include "octavox_bank_bag.h"     // R56: the bag descriptor table
+#include "octavox_engine_voice.h"  // R57: the engine-voice vendor interface
 
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
@@ -103,7 +104,8 @@ public:
     /// ever called from the thread the platform layer runs the model on.
     MinimalUiModel(Steinberg::Vst::EditController* owner,
                    IPitchTelemetry* telemetry, const char* variantLabel,
-                   IBagSurface* bag = nullptr);
+                   IBagSurface* bag = nullptr,
+                   IEngineVoiceControl* evc = nullptr);
 
     //--- input (from the platform layer's event source) -------------------
     /// Mouse button 1 pressed at view pixel (x, y). Starts a gesture (and
@@ -149,6 +151,20 @@ public:
     /// canonical slot (even one the bank's engine never reads) drops the
     /// strip to "Custom" (the honest matcher law).
     int presetIndex() const { return presetIndex_; }
+    /// R57: the ENGINE-VOICE mode state (the switch + the banner): the
+    /// flag, the remembered pre-mode WetDry (the OFF macro's restore
+    /// value), and the WORLD admission pair (N/16 -- the "no silent
+    /// fallback" law's display). Refreshed by tick() when the vendor
+    /// interface is present; the OFF default otherwise.
+    int evMode_ = 0;
+    double evSavedWet_ = 1.0;
+    int worldAdmitted_ = -1, worldRequested_ = -1;
+    /// R57: the cached ENGINE-VOICE state (test access; -1 = the
+    /// interface absent -- the OFF default renders).
+    int cachedEvMode() const { return evMode_; }
+    double cachedEvSavedWet() const { return evSavedWet_; }
+    int cachedWorldAdmitted() const { return worldAdmitted_; }
+    int cachedWorldRequested() const { return worldRequested_; }
     /// R56: the cached bag slot (the model's own mirror of the vendor
     /// surface -- the canonical default when the surface is absent).
     double cachedBag(int bank, int key) const {
@@ -218,11 +234,18 @@ private:
                                     ///<  two parameter edits)
                      PresetPrev,    ///< R45: the PRESET strip's [<] button
                      PresetNext,    ///< R45: the PRESET strip's [>] button
-                     BagField };    ///< R56: a BANKS panel bag field (the
+                     BagField,      ///< R56: a BANKS panel bag field (the
                                     ///< encoded slot; Real drags, Choice
                                     ///< cycles -- the bag is NOT a host
                                     ///< parameter: the edit rides the
                                     ///< IBagSurface vendor interface)
+                     EngineVoice }; ///< R57: the BANKS title row's
+                                    ///< ENGINE-VOICE switch (the mode is
+                                    ///< NOT a host parameter: the flag
+                                    ///< rides the IEngineVoiceControl
+                                    ///< vendor interface + the blob v13
+                                    ///< section; the switch performs the
+                                    ///< WetDry macro host-legally)
 
     /// R56: the bag-field hit encoding (the synthetic param id the hit
     /// protocol carries for a bag field: bank 0..3, key 0..9).
@@ -265,6 +288,7 @@ private:
     IPitchTelemetry* telemetry_;             ///< the processor (non-owning)
     const char* variantLabel_;               ///< build identity line (header)
     IBagSurface* bagSurface_;               ///< R56: the processor (non-owning)
+    IEngineVoiceControl* evc_ = nullptr;     ///< R57: the processor (non-owning)
 
     double plain_[kNumParams] = {};          ///< cached plain values
     VoiceTelemetryFrame tel_[kMaxVoices] = {};///< cached telemetry frames

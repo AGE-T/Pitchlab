@@ -802,7 +802,15 @@ constexpr uint32_t kStateMagic = 0x3152564Fu;  // 'O','V','R','1' (LE byte order
 // restores at the CANONICAL defaults -- exactly the R55 preset-baked
 // constants (the default-neutrality law: a restored pre-R56 session is
 // bit-identical to a pre-R56 build at every engine choice).
-constexpr int32_t kStateVersion = 12;
+// R57: version 13 appends the ENGINE-VOICE section -- 2 doubles (the mode
+// flag 0/1 + the remembered pre-mode WetDry), the editor switch's state
+// that is NOT a host parameter (the R52 iron rule 3 intact: the
+// parameter count stays 80; the mode rides the STATE section, the bag's
+// own precedent). Version 1..12 blobs remain READABLE: the pair restores
+// at {0, 1} (mode OFF -- a restored pre-R57 session is bit-identical to a
+// pre-R57 build; the v13 default-neutrality law).
+constexpr int32_t kStateVersion = 13;
+constexpr int32_t kStateVersionLegacy12 = 12;
 constexpr int32_t kStateVersionLegacy11 = 11;
 constexpr int32_t kStateVersionLegacy10 = 10;
 constexpr int32_t kStateVersionLegacy9 = 9;
@@ -913,6 +921,17 @@ bool writeStateData(Steinberg::IBStream* stream, const StateData& st) {
             row[k] = bag::sanitizeSlot(k, st.bag[b][k]);
         if (!w.writeDoubleArray(row, bag::kSlotCount)) return false;
     }
+    // R57 (version 13): the ENGINE-VOICE section -- the mode flag (0/1)
+    // and the remembered pre-mode WetDry (sanitised: [0,1], non-finite ->
+    // the default 1.0 -- the same defensive class every tail section
+    // applies).
+    {
+        double mode = (st.engineVoiceMode > 0.5) ? 1.0 : 0.0;
+        if (!w.writeDouble(mode)) return false;
+        double sw = st.engineVoiceSavedWet;
+        if (!std::isfinite(sw) || sw < 0.0 || sw > 1.0) sw = 1.0;
+        if (!w.writeDouble(sw)) return false;
+    }
     return true;
 }
 
@@ -924,7 +943,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     int32_t version = 0;
     if (!r.readInt32u(magic) || magic != kStateMagic) return false;
     if (!r.readInt32(version) ||
-        (version != kStateVersion && version != kStateVersionLegacy11 &&
+        (version != kStateVersion && version != kStateVersionLegacy12 &&
+         version != kStateVersionLegacy11 &&
          version != kStateVersionLegacy10 &&
          version != kStateVersionLegacy9 &&
          version != kStateVersionLegacy8 &&
@@ -945,7 +965,8 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
     const bool v9 = (version >= kStateVersionLegacy9);
     const bool v10 = (version >= kStateVersionLegacy10);
     const bool v11 = (version >= kStateVersionLegacy11);
-    const bool v12 = (version >= kStateVersion);
+    const bool v12 = (version >= kStateVersionLegacy12);
+    const bool v13 = (version >= kStateVersion);
 
     Config c{};
     int32_t i32 = 0;
@@ -1033,6 +1054,23 @@ bool readStateData(Steinberg::IBStream* stream, StateData& out) {
             for (int k = 0; k < bag::kSlotCount; ++k)
                 out.bag[b][k] = bag::kCanonicalDefaults[k];
         }
+    }
+    // R57 (version 13): the ENGINE-VOICE section. Every v1..v12 blob
+    // restores with the pair at {0, 1} (mode OFF -- the v13
+    // default-neutrality law: a restored pre-R57 session is
+    // bit-identical to a pre-R57 build). A v13 blob carries the mode
+    // flag + the remembered pre-mode WetDry (sanitised through the same
+    // defensive domain).
+    if (v13) {
+        double mode = 0.0, sw = 1.0;
+        if (!r.readDouble(mode)) return false;
+        if (!r.readDouble(sw)) return false;
+        out.engineVoiceMode = (mode > 0.5) ? 1.0 : 0.0;
+        if (!std::isfinite(sw) || sw < 0.0 || sw > 1.0) sw = 1.0;
+        out.engineVoiceSavedWet = sw;
+    } else {
+        out.engineVoiceMode = 0.0;
+        out.engineVoiceSavedWet = 1.0;
     }
     return true;
 }

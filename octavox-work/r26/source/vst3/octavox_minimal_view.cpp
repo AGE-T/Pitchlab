@@ -153,6 +153,13 @@ constexpr int kBkTitleY = 496;                     // the title row's text y
 constexpr int kBkSubX = 80;                        // the subtitle's x
 constexpr int kBkMasterLblX = 576;                 // "MASTER" label
 constexpr int kBkMasterBoxX = 640, kBkMasterBoxY = 492;  // the gate box
+// R57: the ENGINE-VOICE switch rides the SAME title row, left of MASTER
+// (the label + the box + the ON/OFF word -- the MASTER gate's own
+// pattern). The mode is NOT a host parameter: the press routes through
+// the IEngineVoiceControl vendor interface (the flag) + one host-legal
+// WetDry gesture (the macro).
+constexpr int kEvLblX = 440;                     // "MOTOR" label
+constexpr int kEvBoxX = 504, kEvBoxY = 492;      // the switch box
 constexpr int kBkRow0Y = 520, kBkRowDy = 36;       // the row text baseline
 constexpr int kBkBoxDy = 4;                        // boxes at rowY-4
 constexpr int kBkBarDy = 10;                       // bars at rowY+10
@@ -291,9 +298,10 @@ void drawPanBar(UiRenderer& r, const R& t, double norm, bool dimmed) {
 }  // namespace
 
 MinimalUiModel::MinimalUiModel(EditController* owner, IPitchTelemetry* telemetry,
-                               const char* variantLabel, IBagSurface* bag)
+                               const char* variantLabel, IBagSurface* bag,
+                               IEngineVoiceControl* evc)
     : owner_(owner), telemetry_(telemetry), variantLabel_(variantLabel),
-      bagSurface_(bag) {
+      bagSurface_(bag), evc_(evc) {
     std::memset(plain_, 0, sizeof(plain_));
     std::memset(&tel_, 0, sizeof(tel_));
     std::memset(voiceDirty_, 0, sizeof(voiceDirty_));
@@ -458,6 +466,13 @@ MinimalUiModel::Ctl MinimalUiModel::hitTest(int x, int y, uint32_t* paramOut,
     // enable/engine/mix slots are HOST parameters (ids 67..79 -- the R52
     // schema); the bag fields ride the vendor surface (the encoded
     // kBagFieldTag id; Real drags, Choice cycles).
+    // R57: the ENGINE-VOICE switch first (the title row's own hit class
+    // -- the MASTER gate's pattern, one row to the left).
+    if (contains(R{kEvLblX - 4, kEvBoxY - 6,
+                   kEvBoxX + kVoBoxW + 56 - (kEvLblX - 4), kVoBoxH + 12},
+                 x, y))
+        return set(Ctl::EngineVoice, 0u,
+                   R{kEvBoxX, kEvBoxY, kVoBoxW, kVoBoxH});
     if (contains(R{kBkMasterLblX - 4, kBkMasterBoxY - 6, kBkMasterBoxX +
                           kVoBoxW + 8 - (kBkMasterLblX - 4), kVoBoxH + 12},
                  x, y))
@@ -693,6 +708,25 @@ void MinimalUiModel::press(int x, int y) {
 
     switch (c) {
         case Ctl::SliderAbs: {
+            // R57 (THE PAN AUDIT'S DEFECT #1 FIX -- the dead-knob
+            // affordance): the per-voice PAN bars are BIT-DEAD at
+            // Spread 0 (the effective deviation is |pan| x Spread; the
+            // whole pan layer is gated by panActive()) -- the user's
+            // "a pannolás nekem úgy tűnik nem működik" report's most
+            // likely class. The FIRST touch of a PAN knob now auto-arms
+            // the Spread (0.25 -- a quarter stage) through its own
+            // host-legal gesture BEFORE the pan drag starts: the knob
+            // moves and the voice audibly pans from that first drag on.
+            // The law itself is UNTOUCHED (Spread 0 still collapses
+            // every placed voice to center -- the pinned wrapper test;
+            // the dimming below is the honest visual). The ChordRandom
+            // two-gesture precedent, verbatim.
+            if (param >= static_cast<uint32_t>(ParamId::kVoicePanBase) &&
+                param < static_cast<uint32_t>(ParamId::kVoicePanBase) +
+                            kMaxVoices &&
+                plain_[kChordPan] <= 0.0) {
+                discreteEdit(kChordPan, 0.25);
+            }
             beginGestureAt(param, false, map, x, y);
             // Immediate jump to the clicked position (the common slider
             // behaviour; also guarantees >= 1 performEdit per gesture).
@@ -758,6 +792,27 @@ void MinimalUiModel::press(int x, int y) {
                 discreteEdit(kChordMode, 14.0);
             }
             break;
+        case Ctl::EngineVoice: {
+            // R57: the ENGINE-VOICE switch (the owner's "egy egyértelmű
+            // kapcsoló"). The ORDER is the vendor contract's own:
+            // setMode FIRST (the processor remembers the CURRENT WetDry
+            // as the OFF macro's restore value -- the surface still
+            // carries the pre-mode value at this moment), THEN the
+            // parameter macro through the host-legal gesture path
+            // (ON: WetDry -> 0 -- the core's wet mutes, the R19-e read
+            // suppression makes it CPU-quiet, the DRY runs bit-exact;
+            // the enabled banks' wet IS the wet. OFF: restore the
+            // remembered value). Pulling the WetDry knob back up
+            // re-blends the core voices -- the additive character
+            // survives as the blend. The ChordRandom two-gesture
+            // precedent (one triplet per parameter).
+            if (evc_ != nullptr) {
+                const int32 on = (evMode_ != 0) ? 0 : 1;
+                evc_->setMode(on);
+                discreteEdit(kWetDry, on != 0 ? 0.0 : evSavedWet_);
+            }
+            break;
+        }
         case Ctl::BagField: {
             // R56: a bag field press. A CHOICE field cycles on EVERY click
             // (the discrete-control law -- never a double-click reset); a
@@ -889,6 +944,29 @@ bool MinimalUiModel::tick() {
         const double p = plainFromNormalized(id, owner_->getParamNormalized(id));
         if (p != plain_[id]) {
             plain_[id] = p;
+            changed = true;
+        }
+    }
+    // R57: the ENGINE-VOICE mode refresh (the vendor interface's live
+    // state -- the switch + the banner + the WORLD admission display).
+    // The atomics are cheap; the tick reads them every refresh (the same
+    // class as the bag rows below).
+    if (evc_) {
+        int32 on = 0;
+        double sw = 1.0;
+        if (evc_->getMode(&on, &sw) == Steinberg::kResultOk) {
+            if (evMode_ != (on != 0 ? 1 : 0) || evSavedWet_ != sw) {
+                evMode_ = (on != 0 ? 1 : 0);
+                evSavedWet_ = sw;
+                changed = true;
+            }
+        }
+        int32 admitted = -1, requested = -1;
+        if (evc_->getWorldAdmission(&admitted, &requested) ==
+                Steinberg::kResultOk &&
+            (worldAdmitted_ != admitted || worldRequested_ != requested)) {
+            worldAdmitted_ = admitted;
+            worldRequested_ = requested;
             changed = true;
         }
     }
@@ -1359,10 +1437,49 @@ void MinimalUiModel::render(UiRenderer& r) const {
     r.rect(16, kBkPanelY, 752, kBkPanelH, C::kColPanel);
     r.frame(16, kBkPanelY, 752, kBkPanelH, C::kColLine);
     r.text(24, kBkTitleY, "BANKS", C::kColText);
-    r.text(kBkSubX, kBkTitleY,
-           "the external engine slots -- the frozen core sings on bank 0's "
-           "fallback",
-           C::kColFaint);
+    // R57: the title row's subtitle is the ENGINE-VOICE banner when the
+    // mode is ON (the visible chain statement -- which engine sings the
+    // voices; the WORLD admission display "N/16 (machine cap)" is the
+    // "no silent fallback" law's own text), the R56 subtitle otherwise.
+    if (evMode_ != 0) {
+        char banner[96];
+        std::snprintf(banner, sizeof(banner), "ENGINE-VOICE");
+        bool worldEnabled = false;
+        for (int b = 0; b < kBankCount; ++b) {
+            const int idx = static_cast<int>(plain_[bankEngineId(b)] + 0.5);
+            const bool on = plain_[kBankMaster] > 0.5 &&
+                            plain_[bankEnableId(b)] > 0.5;
+            if (on && idx >= 0 && idx < bag::kEngineCount) {
+                const char* nm = bag::kEngineShortNames[idx];
+                if (idx == 6) worldEnabled = true;
+                std::snprintf(banner + std::strlen(banner),
+                              sizeof(banner) - std::strlen(banner), " %s", nm);
+            }
+        }
+        if (worldEnabled && worldAdmitted_ > 0)
+            std::snprintf(banner + std::strlen(banner),
+                          sizeof(banner) - std::strlen(banner),
+                          " WORLD %d/%d %s", worldAdmitted_,
+                          worldRequested_ > 0 ? worldRequested_ : 16,
+                          worldAdmitted_ < 16 ? "(machine cap)" : "");
+        r.text(kBkSubX, kBkTitleY, banner, C::kColAccent);
+    } else {
+        r.text(kBkSubX, kBkTitleY,
+               "the external engine slots -- the frozen core sings on bank "
+               "0's fallback",
+               C::kColFaint);
+    }
+    // R57: the ENGINE-VOICE switch (the label + the box + the ON/OFF
+    // word -- the MASTER gate's own pattern, one row to the left).
+    r.text(kEvLblX, kBkTitleY, "MOTOR", C::kColDim);
+    {
+        const bool on = evMode_ != 0;
+        r.rect(kEvBoxX, kEvBoxY, kVoBoxW, kVoBoxH,
+               on ? C::kColAccentDim : C::kColPanelHi);
+        r.frame(kEvBoxX, kEvBoxY, kVoBoxW, kVoBoxH, C::kColLine);
+        r.text(kEvBoxX + kVoBoxW + 8, kEvBoxY + 4,
+               on ? "ON" : "OFF", on ? C::kColAccent : C::kColDim);
+    }
     r.text(kBkMasterLblX, kBkTitleY, "MASTER", C::kColDim);
     {
         const bool master = plain_[kBankMaster] > 0.5;
@@ -1448,11 +1565,16 @@ void MinimalUiModel::render(UiRenderer& r) const {
                    true, !active);
         // R47: the PAN bar (center-anchored; the L/R letters flank it).
         // Double-click = the default 0 = dead center (the SliderAbs law).
+        // R57 (the audit #1 visual): the bar + the letters dim while the
+        // layer is BIT-DEAD (Spread 0 -- the effective deviation law; the
+        // auto-arm on the knob's first touch turns it back on). The bar
+        // draws its POSITION verbatim; only the affordance dims.
+        const bool panDead = plain_[kChordPan] <= 0.0;
         drawPanBar(r, R{c + 8, kVoPanY, kColW - 16, kSliderH},
                    normalizedFromPlain(voicePanId(v), plain_[voicePanId(v)]),
-                   !active);
-        r.text(c, kVoPanY + 2, "L", vDim);
-        r.text(c + kColW - 5, kVoPanY + 2, "R", vDim);
+                   !active || panDead);
+        r.text(c, kVoPanY + 2, "L", panDead ? C::kColFaint : vDim);
+        r.text(c + kColW - 5, kVoPanY + 2, "R", panDead ? C::kColFaint : vDim);
         // Delay field.
         std::snprintf(buf, sizeof(buf), "%.1fms", plain_[voiceDelayId(v)]);
         r.textCenter(c + kColW / 2, kVoDelayY + 3, buf, vDim);
@@ -1546,11 +1668,24 @@ IBagSurface* queryBagSurface(Steinberg::Vst::EditController* owner) {
     }
     return bag;
 }
+
+/// R57: the processor's own IEngineVoiceControl (the same non-owning
+/// queryInterface net-out pattern as the bag above -- the processor
+/// outlives the view it created).
+IEngineVoiceControl* queryEngineVoice(Steinberg::Vst::EditController* owner) {
+    IEngineVoiceControl* evc = nullptr;
+    if (owner != nullptr) {
+        owner->queryInterface(IEngineVoiceControl::iid,
+                              reinterpret_cast<void**>(&evc));
+        if (evc != nullptr) evc->release();  // net the queryInterface ref
+    }
+    return evc;
+}
 }  // namespace
 
 MinimalView::MinimalView(EditController* owner, IPitchTelemetry* telemetry)
     : model_(owner, telemetry, build::kPluginDisplayName,
-             queryBagSurface(owner)) {
+             queryBagSurface(owner), queryEngineVoice(owner)) {
     pixels_.assign(static_cast<size_t>(MinimalUiModel::kWidth) *
                        MinimalUiModel::kHeight,
                    0x0017191Du);

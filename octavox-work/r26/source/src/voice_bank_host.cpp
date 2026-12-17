@@ -2039,5 +2039,165 @@ std::unique_ptr<IVoiceBank> makeBank(const char* engineId) {
     return host;  // IVoiceBank interface; prepare() validates the config
 }
 
+//==========================================================================
+// R57: THE WORLD ADMISSION CALIBRATION (the owner's directive: "no
+// silent fallback; as far as it can be raised, it goes; then the cap")
+//==========================================================================
+namespace {
+/// The admission state: the process-wide cap cache + the calibration
+/// record. The pin (tests/tools) wins over the calibration; the static
+/// table stands until one of them lands. Reads are lock-free (the audio
+/// thread reads worldInstanceCap() inside bankConfigFor's bake -- the
+/// wrapper's own law).
+std::atomic<int> gWorldCapPinned{0};       // 0 = the static law stands
+std::atomic<bool> gWorldCalibrated{false};
+std::atomic<double> gWorldRtf{0.0};
+std::once_flag gWorldCalibOnce;
+
+/// The calibration drive: one WORLD engine instance, ~0.25 s of 220 Hz
+/// sine at `rate`, offline (the bounded-wait lane -- deterministic),
+/// wall-timed. Returns the measured RTF (cpu-seconds per audio-second)
+/// or 0.0 on any failure (the static law then stands -- always visible).
+double driveWorldRtf(double sampleRate) {
+    namespace pl = pitchlab;
+    try {
+        auto engine = exteng::makeEngine("native.world");
+        if (!engine) return 0.0;
+        // The engine's own configuration defaults (the descriptor's:
+        // DIO, formant 1.0) -- the bank's default WORLD preset class.
+        pl::EngineConfiguration cfg{};
+        cfg.parameters.clear();  // engine defaults; the seed participates
+        cfg.seed = 0x57574F52u;  // "WORLD" — the calibration's fixed seed
+        engine->configure(cfg);
+
+        const int kRate = static_cast<int>(std::llround(sampleRate));
+        // The drive geometry: 0.25 s of audio in 2048-frame chunks (the
+        // production job chunk class), one channel, a constant ratio-1
+        // curve over the whole input timeline (the calibration measures
+        // the engine's throughput, not a musical surface).
+        const int64_t total = static_cast<int64_t>(0.25 * kRate);
+        const int chunk = 2048;
+        // The curve covers EXACTLY the real input timeline (the
+        // engine's own validation law: curve.frames == totalInputFrames;
+        // the padding reads beyond the timeline clamp to the last frame
+        // -- the PerSample index law).
+        std::vector<double> ratioArr(static_cast<size_t>(total), 1.0);
+        pl::PitchCurveView curve{};
+        curve.ratio = ratioArr.data();
+        curve.frames = static_cast<pl::FrameCount>(total);
+        curve.sampleRate = sampleRate;
+        pl::ProcessContext ctx{};
+        ctx.sampleRate = sampleRate;
+        ctx.channels = 1;
+        ctx.maxBlockFrames = chunk;
+        ctx.totalInputFrames = static_cast<pl::FrameCount>(total);
+        ctx.curve = &curve;
+        ctx.realtime = false;  // offline: the bounded wait -- deterministic
+        engine->prepare(ctx);
+        const int64_t padIn = engine->latency().inputLatencyFrames;
+
+        // The input buffer (sine 220 Hz) + the output scratch.
+        std::vector<double> inBuf(chunk, 0.0);
+        std::vector<double> outBuf(chunk * 2, 0.0);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        int64_t consumed = 0;
+        int64_t fed = 0;
+        const int64_t feedTotal = total + padIn;
+        while (fed < feedTotal) {
+            const int n = static_cast<int>(
+                std::min<int64_t>(chunk, feedTotal - fed));
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(fed + i) / sampleRate;
+                inBuf[static_cast<size_t>(i)] =
+                    0.5 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * t);
+            }
+            const double* inCh[1] = {inBuf.data()};
+            double* outCh[1] = {outBuf.data()};
+            pl::AudioBlockView inView{inCh, 1, n};
+            pl::AudioBlockOut outView{outCh, 1,
+                                       static_cast<int>(outBuf.size())};
+            auto rep = engine->process(inView, n, outView,
+                                       static_cast<int>(outBuf.size()),
+                                       curve, static_cast<pl::FrameCount>(fed));
+            (void)rep;
+            fed += n;
+            consumed += n;
+        }
+        {
+            double* outCh[1] = {outBuf.data()};
+            pl::AudioBlockOut outView{outCh, 1,
+                                       static_cast<int>(outBuf.size())};
+            (void)engine->finish(outView, static_cast<int>(outBuf.size()));
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const double wall =
+            std::chrono::duration<double>(t1 - t0).count();
+        const double audio = static_cast<double>(total) / sampleRate;
+        return (wall > 1e-9 && audio > 1e-9) ? (wall / audio) : 0.0;
+    } catch (const std::exception& e) {
+        // The honest diagnostic: the calibration's failure reason goes to
+        // stderr (the same class as the kernel's own telemetry prints --
+        // a silent static fallback would hide exactly the failure the
+        // admission law needs to see).
+        std::fprintf(stderr,
+                     "R57 WORLD admission calibration: the drive failed "
+                     "(%s) -- the static table stands\n",
+                     e.what());
+        return 0.0;  // the defensive fallback: the static law stands
+    } catch (...) {
+        std::fprintf(stderr,
+                     "R57 WORLD admission calibration: the drive failed "
+                     "(unknown) -- the static table stands\n");
+        return 0.0;  // the defensive fallback: the static law stands
+    }
+}
+}  // namespace
+
+int worldInstanceCap() {
+    const int pin = gWorldCapPinned.load(std::memory_order_acquire);
+    if (pin > 0) return pin;  // an explicit pin always wins
+    return worldInstanceCapStatic();
+}
+
+void setWorldInstanceCap(int n) {
+    if (n < 1) n = 1;
+    if (n > kMaxBankVoices) n = kMaxBankVoices;
+    gWorldCapPinned.store(n, std::memory_order_release);
+}
+
+double calibrateWorldAdmission(double sampleRate) {
+    double measured = 0.0;
+    std::call_once(gWorldCalibOnce, [&]() {
+        // Only the WORLD-supported rates calibrate (44100/48000/88200/
+        // 96000 -- the R55 supported-rate law); any other rate keeps the
+        // static table.
+        const long rr = std::llround(sampleRate);
+        if (rr != 44100 && rr != 48000 && rr != 88200 && rr != 96000)
+            return;
+        measured = driveWorldRtf(sampleRate);
+        if (measured > 0.0) {
+            const int pool = poolThreadCount();
+            const int cap = worldCapFromRtf(pool, measured);
+            // The calibration installs ONLY when no explicit pin stands
+            // (the tests' determinism contract -- a pin always wins).
+            if (gWorldCapPinned.load(std::memory_order_acquire) == 0)
+                gWorldCapPinned.store(cap, std::memory_order_release);
+            gWorldRtf.store(measured, std::memory_order_release);
+            gWorldCalibrated.store(true, std::memory_order_release);
+        }
+    });
+    return measured > 0.0 ? measured
+                           : gWorldRtf.load(std::memory_order_acquire);
+}
+
+bool worldAdmissionCalibrated() {
+    return gWorldCalibrated.load(std::memory_order_acquire);
+}
+
+double worldAdmissionRtf() {
+    return gWorldRtf.load(std::memory_order_acquire);
+}
+
 }  // namespace bank
 }  // namespace octavox

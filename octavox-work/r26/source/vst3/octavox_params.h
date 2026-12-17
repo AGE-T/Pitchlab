@@ -531,21 +531,35 @@ struct StateData {
     /// -- the default-neutrality law). bag::kCanonicalDefaults == the R55
     /// preset-baked constants verbatim.
     double bag[kBankCount][bag::kSlotCount];
+    /// R57: the ENGINE-VOICE mode (1.0 = ON -- the pitch-model banks are
+    /// THE voice motor, the core's wet muted by the editor's macro; 0.0 =
+    /// OFF) + the remembered pre-mode WetDry (the OFF macro's restore
+    /// value). The v13 blob section; every v1..v12 blob restores with
+    /// {0.0, 1.0} (mode OFF, the saved-wet at the default -- the
+    /// default-neutrality law, the bag's own precedent: a restored
+    /// pre-R57 session is bit-identical to a pre-R57 build).
+    double engineVoiceMode = 0.0;
+    double engineVoiceSavedWet = 1.0;
 
     /// The bag rows initialise at the CANONICAL defaults (the R55
     /// constants -- a StateData that never assigns the bag carries the
     /// R55 configuration exactly: the default-neutrality law, by
-    /// construction).
+    /// construction). The engine-voice pair initialises at the OFF
+    /// default (the v13 default-neutrality law, by construction).
     StateData() {
         for (int b = 0; b < kBankCount; ++b)
             for (int k = 0; k < bag::kSlotCount; ++k)
                 bag[b][k] = bag::kCanonicalDefaults[k];
+        engineVoiceMode = 0.0;
+        engineVoiceSavedWet = 1.0;
     }
 };
 
 /// Write magic + version + Config(21 fields) + channels + 80 plain doubles
 /// + the v12 BANK BAG section (4 banks x 10 doubles, bank-major, BagKey
-/// order -- see the version history at the layout constants).
+/// order) + the v13 ENGINE-VOICE section (2 doubles: the mode flag 0/1
+/// + the remembered pre-mode WetDry) -- see the version history at the
+/// layout constants.
 /// Returns false on stream errors.
 bool writeStateData(Steinberg::IBStream* stream, const StateData& st);
 

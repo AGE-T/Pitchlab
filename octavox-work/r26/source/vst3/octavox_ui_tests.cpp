@@ -465,8 +465,21 @@ static void caseHitMapCoverage(CaseResult& c) {
             const size_t before = mh2.ev.size();
             m2.press(cx + 42, ys[k]);
             m2.release(cx + 42, ys[k]);
-            if (mh2.ev.size() == before) allVoices = false;
-            else if (mh2.ev[before].id != expect[k]) allVoices = false;
+            if (mh2.ev.size() == before) {
+                allVoices = false;
+            } else if (k == 2 && mh2.ev[before].id ==
+                                     octavox::vst3wrap::kChordPan) {
+                // R57 (the audit #1 fix): the FIRST pan press at Spread 0
+                // auto-arms the Spread (a discreteEdit BEFORE the pan
+                // gesture's own events -- the ChordRandom two-gesture
+                // precedent). The pan's OWN event must follow.
+                bool panFollows = false;
+                for (size_t i = before + 1; i < mh2.ev.size(); ++i)
+                    if (mh2.ev[i].id == expect[k]) panFollows = true;
+                if (!panFollows) allVoices = false;
+            } else if (mh2.ev[before].id != expect[k]) {
+                allVoices = false;
+            }
         }
     }
     check(c, allVoices, "all 40 per-voice controls hit their param");
@@ -1358,7 +1371,7 @@ static void caseGoldenRender(CaseResult& c) {
     // to the value below (the golden frame recovered bit-exactly from the
     // round's own surviving screenshot r56_editor.png: the rebuilt
     // default render is pixel-identical to it, 0 diffs of 746,368).
-    const uint64_t kGolden = 0x7fe2b11bade0974dULL;  // the R56 pin (the BANKS panel + the R56 round tag; the deliberate layout change of the round)
+    const uint64_t kGolden = 0x7a060887e408f4bdULL;  // the R57 pin (the BANKS MOTOR switch + the Spread-0 pan dimming + the R57 round tag; the deliberate layout change of the round)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));

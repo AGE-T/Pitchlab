@@ -61,6 +61,7 @@
 // ---------------------------------------------------------------------------
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -251,13 +252,65 @@ constexpr int kWorldBankInstanceCap = 6;
 /// (a voice over the cap stays on bank 0 — the frozen core's path; never
 /// a fault); the wrapper bakes the same number into its WORLD preset
 /// (the two agree by law — ONE definition, here).
-inline int worldInstanceCap() {
+inline int worldInstanceCapStatic() {
     const int pool = poolThreadCount();
     int n = (pool * 5) / 3;  // floor(pool / 0.6) — the measured law
     if (n < 1) n = 1;
     if (n > kWorldBankInstanceCap) n = kWorldBankInstanceCap;
     return n;
 }
+
+/// R57 (the owner's directive, verbatim): "World módban ne legyen silent
+/// fallback, ameddig felhúzható, addig menjen. Aztán korlátozás." — no
+/// silent fallback; as far as the machine can raise it, it goes; then the
+/// cap. THE ADMISSION BECOMES A MEASURED LAW: a 1-instance calibration
+/// render (the WORLD engine at the session's rate, ~0.25 s of 220 Hz
+/// sine, driven offline ONCE PER PROCESS at setupProcessing — main
+/// thread, before audio starts) measures THIS machine's true RTF, and the
+/// cap = the same 1.44x safety law applied to the measured RTF
+/// (worldCapFromRtf), with the CEILING AT THE VOICE COUNT (16): the
+/// static law's own 6 was the pre-measurement bound (the §11.2 record's
+/// upper row), and this round's owner directive lifts it — the honest
+/// ledger records the amendment. The static table remains the law when
+/// no calibration has landed (an unsupported rate, a calibration failure
+/// — always VISIBLE through worldAdmissionCalibrated()).
+/// worldInstanceCap() stays THE SINGLE DEFINITION: every consumer (the
+/// wrapper's baked cfg.instances, the kernel's prepare clamp, the
+/// wrapper tests' expectations) reads the same function -- the two agree
+/// by law.
+int worldInstanceCap();
+
+/// Pin the WORLD admission (tests/tools; clamped [1, kMaxBankVoices]).
+/// An explicit pin ALWAYS wins over the calibration (the calibration
+/// installs only when no pin stands -- the tests' determinism contract).
+void setWorldInstanceCap(int n);
+
+/// The R57 admission law's PURE form (the test target): the cap granted
+/// for a measured 1-instance RTF on a `pool`-thread machine -- the
+/// 1.44x safety factor (the seam transits + the in-flight chunk depth +
+/// the shared-class noise; the R55 law's own factor, unchanged), the
+/// ceiling at the voice count (the "as far as it can be raised"
+/// directive), the floor 1.
+inline int worldCapFromRtf(int pool, double rtf) {
+    if (pool < 1) pool = 1;
+    if (!(rtf > 0.0) || !std::isfinite(rtf)) return 1;
+    int n = static_cast<int>(std::floor(static_cast<double>(pool) /
+                                        (rtf * 1.44)));
+    if (n < 1) n = 1;
+    if (n > kMaxBankVoices) n = kMaxBankVoices;
+    return n;
+}
+
+/// Run the ONE-PER-PROCESS admission calibration at `sampleRate` (the
+/// setupProcessing call, MAIN THREAD, before audio). Returns the
+/// measured RTF; 0.0 when the calibration could not run (the static
+/// table then stands -- worldAdmissionCalibrated() == false).
+double calibrateWorldAdmission(double sampleRate);
+
+/// The admission state (telemetry/tests): the calibrated flag + the
+/// measured RTF (0.0 when the static law stands).
+bool worldAdmissionCalibrated();
+double worldAdmissionRtf();
 
 /// Construct a bank for an engine id (nullptr for an unknown engine — the
 /// wrapper treats that as an inert bank slot). R53: the four spectral-bank
