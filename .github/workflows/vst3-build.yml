@@ -12,7 +12,7 @@
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 60 + module-integration 19 + UI 19 tests
+#                 -> wrapper 64 + module-integration 19 + UI 19 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
