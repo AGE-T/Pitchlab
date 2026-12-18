@@ -77,7 +77,7 @@ constexpr const char* kPluginName = build::kPluginDisplayName;
 constexpr const char* kVendorName = "PitchLab Project";
 constexpr const char* kVendorWeb = "";
 constexpr const char* kVendorEmail = "";
-constexpr const char* kPluginVersion = "1.17.0";  // R56: the Surface Closure
+constexpr const char* kPluginVersion = "1.18.0";  // R58: the Load Governance (the general admission law) + the UI/UX redesign
 // (R56: the surface closure — the BANK BAG [the per-engine configuration
 // knobs surfaced as the fixed canonical coordinate space: 10 slots, one
 // value row per bank, carried by the blob v12 section, edited through the

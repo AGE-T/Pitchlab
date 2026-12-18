@@ -161,6 +161,10 @@ constexpr int kBkMasterBoxX = 640, kBkMasterBoxY = 492;  // the gate box
 constexpr int kEvLblX = 440;                     // "MOTOR" label
 constexpr int kEvBoxX = 504, kEvBoxY = 492;      // the switch box
 constexpr int kBkRow0Y = 520, kBkRowDy = 36;       // the row text baseline
+constexpr int kBkLoadY = 650;                      // R58: the load line (the
+                                                   // panel's bottom -- the
+                                                   // admission + the live
+                                                   // dry/starve meter)
 constexpr int kBkBoxDy = 4;                        // boxes at rowY-4
 constexpr int kBkBarDy = 10;                       // bars at rowY+10
 constexpr int kBkEnTglX = 56;                      // the enable toggle box
@@ -299,9 +303,10 @@ void drawPanBar(UiRenderer& r, const R& t, double norm, bool dimmed) {
 
 MinimalUiModel::MinimalUiModel(EditController* owner, IPitchTelemetry* telemetry,
                                const char* variantLabel, IBagSurface* bag,
-                               IEngineVoiceControl* evc)
+                               IEngineVoiceControl* evc,
+                               IMotorLoad* motorLoad)
     : owner_(owner), telemetry_(telemetry), variantLabel_(variantLabel),
-      bagSurface_(bag), evc_(evc) {
+      bagSurface_(bag), evc_(evc), motorLoad_(motorLoad) {
     std::memset(plain_, 0, sizeof(plain_));
     std::memset(&tel_, 0, sizeof(tel_));
     std::memset(voiceDirty_, 0, sizeof(voiceDirty_));
@@ -970,6 +975,34 @@ bool MinimalUiModel::tick() {
             changed = true;
         }
     }
+    // R58: the MOTOR-LOAD refresh (the general admission law's display +
+    // the live dry/starve meter -- the load line's own data; the
+    // stutter made visible as a number). The atomics are cheap; the tick
+    // reads them every refresh (the telemetry rows' own class).
+    if (motorLoad_) {
+        for (int b = 0; b < kBankCount; ++b) {
+            int32 admitted = 0, requested = 0;
+            if (motorLoad_->getBankAdmission(b, &admitted, &requested) ==
+                Steinberg::kResultOk) {
+                if (motorAdmitted_[b] != admitted ||
+                    motorRequested_[b] != requested) {
+                    motorAdmitted_[b] = admitted;
+                    motorRequested_[b] = requested;
+                    changed = true;
+                }
+            }
+            double dry = 0.0;
+            int32 starve = 0;
+            if (motorLoad_->getMotorLoad(b, &dry, &starve) ==
+                Steinberg::kResultOk) {
+                if (motorDryPct_[b] != dry || motorStarve_[b] != starve) {
+                    motorDryPct_[b] = dry;
+                    motorStarve_[b] = starve;
+                    changed = true;
+                }
+            }
+        }
+    }
     // R56: the bag cache refresh (the vendor surface's live rows -- the
     // state restore / a host-external bag edit / the preset strip's own
     // edits all land here; the render + the matcher see the live bag).
@@ -1062,6 +1095,22 @@ void MinimalUiModel::render(UiRenderer& r) const {
     char buf[48];
     // Pitch (row A).
     r.text(kSliderX, kRowALabelY, "PITCH", C::kColDim);
+    // R58: THE PITCH'S DESTINATION (the owner's "azoknál hol állítom a
+    // pitch értékeket" — answered at the knob's own row): while any
+    // motor SINGS, the arrow states WHERE this pitch acts — "-> MOTOR"
+    // in the ENGINE-VOICE mode (the motors sing the voices; the core's
+    // wet is muted), "-> CORE + MOTOR" in the additive chain (the core
+    // and the enabled engines both carry it). The default (no motor
+    // singing) draws nothing — the core alone is the obvious case.
+    {
+        const bool master = plain_[kBankMaster] > 0.5;
+        bool anySinging = false;
+        for (int b = 0; b < kBankCount && !anySinging; ++b)
+            anySinging = master && plain_[bankEnableId(b)] > 0.5;
+        if (anySinging)
+            r.text(58, kRowALabelY, evMode_ != 0 ? "-> MOTOR" : "-> CORE + MOTOR",
+                   C::kColAccent);
+    }
     std::snprintf(buf, sizeof(buf), "%+.2f st", plain_[kPitch]);
     r.textRight(kSliderX + kSliderW, kRowALabelY, buf, C::kColAccent);
     drawSlider(r, R{kSliderX, kRowATrackY, kSliderW, kSliderH},
@@ -1091,6 +1140,13 @@ void MinimalUiModel::render(UiRenderer& r) const {
                normalizedFromPlain(kFeedback, plain_[kFeedback]), false, false);
     // Mix (row B).
     r.text(kMixX, kRowBLabelY, "MIX", C::kColDim);
+    // R58: THE MIX'S MOTOR MARK (the R57 macro's own explanation — the
+    // owner's screenshot shows MIX 0.00 with no hint WHY): in the
+    // ENGINE-VOICE mode the switch's macro set the core's wet to 0 (the
+    // engines ARE the wet); the "(MOTOR)" mark at the value states the
+    // cause in place. Pulling the knob up re-blends the core (the
+    // additive character's survival -- the R57 law).
+    if (evMode_ != 0) r.text(kMixX + 32, kRowBLabelY, "(MOTOR)", C::kColFaint);
     std::snprintf(buf, sizeof(buf), "%.2f", plain_[kWetDry]);
     r.textRight(kMixX + kMixW, kRowBLabelY, buf, C::kColAccent);
     drawSlider(r, R{kMixX, kRowBTrackY, kMixW, kSliderH},
@@ -1437,37 +1493,62 @@ void MinimalUiModel::render(UiRenderer& r) const {
     r.rect(16, kBkPanelY, 752, kBkPanelH, C::kColPanel);
     r.frame(16, kBkPanelY, 752, kBkPanelH, C::kColLine);
     r.text(24, kBkTitleY, "BANKS", C::kColText);
-    // R57: the title row's subtitle is the ENGINE-VOICE banner when the
-    // mode is ON (the visible chain statement -- which engine sings the
-    // voices; the WORLD admission display "N/16 (machine cap)" is the
-    // "no silent fallback" law's own text), the R56 subtitle otherwise.
-    if (evMode_ != 0) {
-        char banner[96];
-        std::snprintf(banner, sizeof(banner), "ENGINE-VOICE");
-        bool worldEnabled = false;
+    // R58: THE CHAIN SENTENCE (the owner's "nem egyértelmű mikor melyik
+    // motor van bekapcsolva" -- one line at the panel's own title that
+    // states WHAT SINGS and WHERE THE PITCH IS SET):
+    //   * ENGINE-VOICE ON: the motors sing the voices -- and the PITCH
+    //     PANEL is their pitch (the owner's "hol állítom a pitch
+    //     értékeket" answered in place; the coherence law's own words:
+    //     the same PITCH slider + the same per-voice TRANSPOSE fields
+    //     drive the motors).
+    //   * additive (MASTER ON, MOTOR OFF): the core sings + the enabled
+    //     engines' wet layers ride on top.
+    //   * the default (MASTER OFF): the R56 subtitle (the banks are the
+    //     inert slots).
+    // The admission caps (N/16) moved to the LOAD LINE below (R58's own
+    // display -- every capped engine, not just WORLD).
+    {
+        const bool master = plain_[kBankMaster] > 0.5;
+        char engines[80];
+        std::size_t en = 0;
+        int nSinging = 0;
         for (int b = 0; b < kBankCount; ++b) {
             const int idx = static_cast<int>(plain_[bankEngineId(b)] + 0.5);
-            const bool on = plain_[kBankMaster] > 0.5 &&
-                            plain_[bankEnableId(b)] > 0.5;
-            if (on && idx >= 0 && idx < bag::kEngineCount) {
-                const char* nm = bag::kEngineShortNames[idx];
-                if (idx == 6) worldEnabled = true;
-                std::snprintf(banner + std::strlen(banner),
-                              sizeof(banner) - std::strlen(banner), " %s", nm);
+            const bool on = master && plain_[bankEnableId(b)] > 0.5 &&
+                            idx >= 0 && idx < bag::kEngineCount;
+            if (!on) continue;
+            ++nSinging;
+            const char* nm = bag::kEngineShortNames[idx];
+            if (en > 0 && en + 2 < sizeof(engines)) {
+                engines[en++] = ' '; engines[en++] = '+'; engines[en] = 0;
             }
+            while (*nm && en + 1 < sizeof(engines)) engines[en++] = *nm++;
+            engines[en] = 0;
         }
-        if (worldEnabled && worldAdmitted_ > 0)
-            std::snprintf(banner + std::strlen(banner),
-                          sizeof(banner) - std::strlen(banner),
-                          " WORLD %d/%d %s", worldAdmitted_,
-                          worldRequested_ > 0 ? worldRequested_ : 16,
-                          worldAdmitted_ < 16 ? "(machine cap)" : "");
-        r.text(kBkSubX, kBkTitleY, banner, C::kColAccent);
-    } else {
-        r.text(kBkSubX, kBkTitleY,
-               "the external engine slots -- the frozen core sings on bank "
-               "0's fallback",
-               C::kColFaint);
+        if (evMode_ != 0) {
+            char banner[96];
+            if (nSinging > 0)
+                std::snprintf(banner, sizeof(banner),
+                              "ENGINE-VOICE - %s - the PITCH panel is the motors' pitch",
+                              engines);
+            else
+                std::snprintf(banner, sizeof(banner),
+                              "ENGINE-VOICE - (no bank enabled)");
+            r.text(kBkSubX, kBkTitleY, banner, C::kColAccent);
+        } else if (master && nSinging > 0) {
+            char banner[96];
+            std::snprintf(banner, sizeof(banner),
+                          "ADDITIVE - the core + %s wet layers", engines);
+            r.text(kBkSubX, kBkTitleY, banner, C::kColAccent);
+        } else if (master) {
+            r.text(kBkSubX, kBkTitleY,
+                   "ADDITIVE - the banks are armed, none enabled", C::kColDim);
+        } else {
+            r.text(kBkSubX, kBkTitleY,
+                   "the external engine slots -- the frozen core sings on bank "
+                   "0's fallback",
+                   C::kColFaint);
+        }
     }
     // R57: the ENGINE-VOICE switch (the label + the box + the ON/OFF
     // word -- the MASTER gate's own pattern, one row to the left).
@@ -1509,8 +1590,18 @@ void MinimalUiModel::render(UiRenderer& r) const {
         r.rect(kBkEngX, boxY, kVoBoxW, kVoBoxH,
                on ? C::kColAccentDim : C::kColPanelHi);
         r.frame(kBkEngX, boxY, kVoBoxW, kVoBoxH, C::kColLine);
-        r.text(kBkEngNameX, boxY + 4, bag::kEngineShortNames[engIdx],
-               C::kColText);
+        // R58: THE NAME'S STATE BINDING (the owner's "nem egyértelmű
+        // mikor melyik motor van bekapcsolva"): the engine's NAME reads
+        // as the motor's own state — ACCENT while SINGING (the bank ON
+        // under the MASTER gate: the voice is audible in the chain),
+        // DIM while ARMED (the bank ON but the master gate closed — the
+        // settings stand, nothing sounds yet), faint while OFF.
+        {
+            const bool master = plain_[kBankMaster] > 0.5;
+            const bool singing = master && on;
+            r.text(kBkEngNameX, boxY + 4, bag::kEngineShortNames[engIdx],
+                   singing ? C::kColAccent : (on ? C::kColDim : C::kColFaint));
+        }
         // the wet MIX bar (the host parameter id 70/73/76/79) + the value
         r.text(kBkMixLblX, rowY, "MIX", C::kColDim);
         std::snprintf(buf, sizeof(buf), "%.2f", plain_[bankMixId(b)]);
@@ -1540,6 +1631,42 @@ void MinimalUiModel::render(UiRenderer& r) const {
                                 kBkTailH},
                            bag::slotNorm(key, v), false, !on);
             }
+        }
+    }
+
+    // R58: THE LOAD LINE (the panel's bottom row — the stutter made
+    // VISIBLE): the per-bank admission (the general admission law's
+    // N/16 — "no silent fallback") + the LIVE dry-fallback percent and
+    // the starvation events of the last poll window (the audible
+    // stutter's own meter; 0.00% / 0 is the healthy state's number).
+    // The line renders ONLY when a bank is singing (master ON + a bank
+    // ON); the default surface stays clean.
+    {
+        const bool master = plain_[kBankMaster] > 0.5;
+        bool anySinging = false;
+        for (int b = 0; b < kBankCount && !anySinging; ++b)
+            anySinging = master && plain_[bankEnableId(b)] > 0.5;
+        if (anySinging) {
+            char line[96];
+            std::size_t ln = 0;
+            for (int b = 0; b < kBankCount; ++b) {
+                if (!(master && plain_[bankEnableId(b)] > 0.5)) continue;
+                const int idx = static_cast<int>(plain_[bankEngineId(b)] + 0.5);
+                if (idx < 0 || idx >= bag::kEngineCount) continue;
+                const int admitted = motorAdmitted_[b] > 0 ? motorAdmitted_[b] : 16;
+                const int requested = motorRequested_[b] > 0 ? motorRequested_[b] : 16;
+                int w = std::snprintf(line + ln, sizeof(line) - ln,
+                                      "%s%s %d/%d d%.2f%% s%d",
+                                      ln > 0 ? " | " : "",
+                                      bag::kEngineShortNames[idx], admitted,
+                                      requested, motorDryPct_[b],
+                                      motorStarve_[b]);
+                if (w < 0) break;
+                ln += static_cast<std::size_t>(w);
+                if (ln + 8 >= sizeof(line)) break;
+            }
+            r.text(24, kBkLoadY, "LOAD", C::kColDim);
+            r.text(58, kBkLoadY, line, C::kColText);
         }
     }
 
@@ -1681,11 +1808,23 @@ IEngineVoiceControl* queryEngineVoice(Steinberg::Vst::EditController* owner) {
     }
     return evc;
 }
+
+/// R58: the processor's own IMotorLoad (the same non-owning
+/// queryInterface net-out pattern -- the processor outlives the view).
+IMotorLoad* queryMotorLoad(Steinberg::Vst::EditController* owner) {
+    IMotorLoad* ml = nullptr;
+    if (owner != nullptr) {
+        owner->queryInterface(IMotorLoad::iid, reinterpret_cast<void**>(&ml));
+        if (ml != nullptr) ml->release();  // net the queryInterface ref
+    }
+    return ml;
+}
 }  // namespace
 
 MinimalView::MinimalView(EditController* owner, IPitchTelemetry* telemetry)
     : model_(owner, telemetry, build::kPluginDisplayName,
-             queryBagSurface(owner), queryEngineVoice(owner)) {
+             queryBagSurface(owner), queryEngineVoice(owner),
+             queryMotorLoad(owner)) {
     pixels_.assign(static_cast<size_t>(MinimalUiModel::kWidth) *
                        MinimalUiModel::kHeight,
                    0x0017191Du);

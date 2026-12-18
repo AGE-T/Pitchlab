@@ -55,6 +55,7 @@
 
 #include "octavox_bag_surface.h"
 #include "octavox_engine_voice.h"  // R57: the engine-voice vendor interface     // R56: the bank-bag vendor interface
+#include "octavox_motor_load.h"  // R58: the motor-load vendor interface
 #include "octavox_telemetry_interface.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
@@ -78,6 +79,7 @@ class OctavoxNativeProcessor : public Steinberg::Vst::SingleComponentEffect,
                                public IPitchTelemetry,
                                public IBagSurface,
                                public IEngineVoiceControl,
+                               public IMotorLoad,
                                private Steinberg::ITimerCallback {
 public:
     OctavoxNativeProcessor();
@@ -133,6 +135,20 @@ public:
     /// banner's N/16). Any thread.
     Steinberg::tresult PLUGIN_API getWorldAdmission(
         Steinberg::int32* admittedOut, Steinberg::int32* requestedOut) SMTG_OVERRIDE;
+
+    //--- from IMotorLoad (R58; see octavox_motor_load.h) --------------------
+    /// The per-bank admission pair (the general admission law's display --
+    /// the N/16 of ANY capped engine, the no-silent-fallback law). Any
+    /// thread (the cached host state).
+    Steinberg::tresult PLUGIN_API getBankAdmission(
+        Steinberg::int32 bank, Steinberg::int32* admittedOut,
+        Steinberg::int32* requestedOut) SMTG_OVERRIDE;
+    /// The bank's LIVE motor load (the stutter made visible: the dry
+    /// percent + the starvation events of the last 50 ms poll window).
+    /// Any thread (the duty's cached atomics).
+    Steinberg::tresult PLUGIN_API getMotorLoad(
+        Steinberg::int32 bank, double* dryPercentOut,
+        Steinberg::int32* starveEventsOut) SMTG_OVERRIDE;
 
     // The SDK's documented pattern for an FObject-based class that adds an
     // extra FUnknown-derived interface (fobject.h): declare the refcount
@@ -428,6 +444,19 @@ private:
     /// the blob v13 section).
     std::atomic<int> engineVoiceMode_{0};
     std::atomic<double> engineVoiceSavedWet_{1.0};
+    /// R58: the motor-load cache (the 50 ms duty's poll -- the stutter
+    /// made visible): the per-bank admission count, the live dry percent
+    /// (the last window's served split) and the window's starvation
+    /// events. The poll runs on the MAIN thread (banksMainDuty); the
+    /// getters read the atomics (any thread).
+    std::atomic<int> motorAdmitted_[kBankCount]{};
+    std::atomic<double> motorDryPct_[kBankCount]{};
+    std::atomic<int> motorStarve_[kBankCount]{};
+    /// R58: the poll's previous counters (the 50 ms delta window -- the
+    /// LIVE load, not the cumulative; main thread only).
+    uint64_t motorPrevWet_[kBankCount] = {};
+    uint64_t motorPrevDry_[kBankCount] = {};
+    uint64_t motorPrevLate_[kBankCount] = {};
     /// The enabled engine id for bank b (false: disabled/unknown -> inert).
     bool bankEngineIdOf(int b, const char** id) const;
     /// R53: the raw selector index for bank b (no master/enable gate — the

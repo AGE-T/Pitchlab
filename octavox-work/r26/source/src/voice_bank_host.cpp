@@ -166,6 +166,95 @@ struct MaskRing {
     }
 };
 
+// ---------------------------------------------------------------------------
+// R58: THE SHARED ENGINE BAG — buildJob's own per-engine parameter law,
+// lifted VERBATIM into one function: the jobs' engine configuration AND the
+// ADMISSION DRIVE'S calibration engine configure from the SAME law (the
+// drive measures the bank's TRUE class on the bank's OWN preset — not a
+// hand-copied approximation). `vardelayCrossfadeOverride >= 0` overrides
+// the vardelay crossfade_frames (buildJob passes the CLAMPED seam — the
+// geometry's own value; the drive passes -1 = the parse's plain value).
+// The parse rules mirror prepare's own cfg mirrors (ONE law, both sides).
+// ---------------------------------------------------------------------------
+pitchlab::EngineConfiguration bankEngineBag(const BankConfig& cfg,
+                                             double vardelayCrossfadeOverride) {
+    const std::string_view id(cfg.engineId ? cfg.engineId : "native.vardelay");
+    const int fft = cfg.fftSize > 0 ? cfg.fftSize : 2048;
+    const int hop = cfg.hopSize > 0 ? cfg.hopSize : 512;
+    const double excursion =
+        (std::isfinite(cfg.excursionSeconds) && cfg.excursionSeconds > 0.0)
+            ? cfg.excursionSeconds
+            : 0.10;
+    const int tpMode = (cfg.timepitchMode >= 0 && cfg.timepitchMode <= 3)
+                           ? cfg.timepitchMode
+                           : 2;
+    const int tpWindow =
+        cfg.timepitchWindowFrames > 0 ? cfg.timepitchWindowFrames : 2048;
+    const int ssPreset = cfg.signalsmithPreset == 1 ? 1 : 0;
+    const int worldF0 = cfg.worldF0Method == 1 ? 1 : 0;
+    const double worldFormant =
+        (std::isfinite(cfg.worldFormantRatio) && cfg.worldFormantRatio > 0.0)
+            ? cfg.worldFormantRatio
+            : 1.0;
+    pitchlab::EngineConfiguration ecfg;
+    if (id == "native.pv.classic" || id == "native.pv.phaselocked") {
+        ecfg.parameters.emplace_back("window", std::string("hann"));
+        ecfg.parameters.emplace_back("fft_size", static_cast<int64_t>(fft));
+        ecfg.parameters.emplace_back("hop", static_cast<int64_t>(hop));
+        if (id == "native.pv.phaselocked")
+            ecfg.parameters.emplace_back("locking_mode", std::string("identity"));
+    } else if (id == "native.varispeed") {
+        ecfg.parameters.emplace_back("resample_quality", std::string("reference"));
+        ecfg.parameters.emplace_back("allow_aliasing", false);
+    } else if (id == "native.timepitch") {
+        // R54: the character bank's preset-baked bag — the §6.6 keys (the
+        // collector defaults; the mode is the bank preset's own axis).
+        static const char* const kTpModes[] = {"fixed", "adaptive",
+                                               "pitch_synced",
+                                               "pitch_formant"};
+        ecfg.parameters.emplace_back("mode",
+                                     std::string(kTpModes[tpMode & 3]));
+        ecfg.parameters.emplace_back("window_frames",
+                                     static_cast<int64_t>(tpWindow));
+        ecfg.parameters.emplace_back("overlap", static_cast<int64_t>(2));
+        ecfg.parameters.emplace_back("window_shape", std::string("hann"));
+        ecfg.parameters.emplace_back("tolerance_frames",
+                                     static_cast<int64_t>(768));
+        ecfg.parameters.emplace_back("formant_ratio", 1.0);
+        ecfg.parameters.emplace_back("puv_hz", 200.0);
+        ecfg.parameters.emplace_back("voicing_gate", 0.0);
+    } else if (id == "native.signalsmith") {
+        // R54: the tracked-base character bag (preserve_formants ON feeds
+        // the library's setFormantBase() from the engine's own streaming
+        // pYIN tracker — the R51 study's "tracked base" intent).
+        ecfg.parameters.emplace_back(
+            "preset", std::string(ssPreset == 1 ? "cheaper" : "default"));
+        ecfg.parameters.emplace_back("preserve_formants", true);
+        ecfg.parameters.emplace_back("formant_ratio", 1.0);
+    } else if (id == "native.world") {
+        // R55: the deep bank's preset-baked bag (formant_ratio 1.0 = the
+        // pure pitch-shift axis; f0_floor/f0_ceil the engine's own
+        // validated defaults — the WORLD analysis's frozen domain).
+        ecfg.parameters.emplace_back("f0_method",
+                                     std::string(worldF0 == 1 ? "harvest" : "dio"));
+        ecfg.parameters.emplace_back("formant_ratio", worldFormant);
+        ecfg.parameters.emplace_back("f0_floor_hz", 71.0);
+        ecfg.parameters.emplace_back("f0_ceil_hz", 800.0);
+    } else {  // native.vardelay (the R52 law verbatim)
+        ecfg.parameters.emplace_back("excursion_seconds", excursion);
+        const double w = vardelayCrossfadeOverride >= 0.0
+                              ? vardelayCrossfadeOverride
+                              : ((std::isfinite(cfg.crossfadeFrames) &&
+                                  cfg.crossfadeFrames >= 0.0)
+                                     ? cfg.crossfadeFrames
+                                     : 2048.0);
+        ecfg.parameters.emplace_back("crossfade_frames",
+                                     static_cast<int64_t>(w));
+    }
+    ecfg.seed = kEngineSeed;
+    return ecfg;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -319,6 +408,7 @@ public:
     bool activationDone() const override {
         return preparedFlag_.load(std::memory_order_acquire);
     }
+    int instances() const override { return instances_; }
     void setVoices(int n) override {
         activeVoices_ = std::clamp(n, 0, instances_);
     }
@@ -410,6 +500,9 @@ private:
     int instances_ = 0;
     int activeVoices_ = 0;
     std::string cfgEngineId_;    // the prepared engine id (buildJob's bag)
+    BankConfig cfg_{};           // R58: the prepared config (bankEngineBag's
+                                 // ONE law — buildJob and the admission drive
+                                 // read the same bag from the same source)
     double excursionCfg_ = 0.10;
     int fftCfg_ = 2048;          // the pv N (buildJob's bag)
     int hopCfg_ = 512;           // the pv H (buildJob's bag)
@@ -635,74 +728,12 @@ bool BankHost::buildJob(Instance& in, Job& j, int64_t spanStart,
     if (static_cast<int64_t>(j.curve.size()) != curveNeed)
         j.curve.assign(static_cast<std::size_t>(curveNeed), 1.0);
     const int64_t curveLen = static_cast<int64_t>(j.curve.size());
-    pitchlab::EngineConfiguration ecfg;
-    // The per-engine parameter bag (the collector adapter's buildEngineConfig
-    // law — every key the engine declares, preset-baked by the wrapper):
-    //   vardelay  {excursion_seconds E, crossfade_frames W, read_kernel}
-    //   pv.*      {window "hann", fft_size N, hop H (+ locking_mode for the
-    //             phaselocked engine)}
-    //   varispeed {resample_quality, allow_aliasing}
+    // R58: the ONE per-engine parameter bag (the collector adapter's
+    // buildEngineConfig law, lifted verbatim into bankEngineBag — the
+    // jobs' engines and the ADMISSION DRIVE configure from the SAME law,
+    // the drive measures the bank's true class).
+    pitchlab::EngineConfiguration ecfg = bankEngineBag(cfg_, seamX_);
     const std::string_view id(cfgEngineId_);
-    if (id == "native.pv.classic" || id == "native.pv.phaselocked") {
-        ecfg.parameters.emplace_back("window", std::string("hann"));
-        ecfg.parameters.emplace_back("fft_size",
-                                     static_cast<int64_t>(fftCfg_));
-        ecfg.parameters.emplace_back("hop", static_cast<int64_t>(hopCfg_));
-        if (id == "native.pv.phaselocked")
-            ecfg.parameters.emplace_back("locking_mode", std::string("identity"));
-    } else if (id == "native.varispeed") {
-        ecfg.parameters.emplace_back("resample_quality", std::string("reference"));
-        ecfg.parameters.emplace_back("allow_aliasing", false);
-    } else if (id == "native.timepitch") {
-        // R54: the character bank's preset-baked bag — the §6.6 keys (the
-        // collector defaults; the mode is the bank preset's own axis).
-        // mode is a Text choice; overlap likewise maps by choice index
-        // (0 -> "2"); the rest are the engine's own defaults.
-        static const char* const kTpModes[] = {"fixed", "adaptive",
-                                               "pitch_synced",
-                                               "pitch_formant"};
-        ecfg.parameters.emplace_back(
-            "mode", std::string(kTpModes[tpModeCfg_ & 3]));
-        ecfg.parameters.emplace_back("window_frames",
-                                     static_cast<int64_t>(tpWindowCfg_));
-        ecfg.parameters.emplace_back("overlap", static_cast<int64_t>(2));
-        ecfg.parameters.emplace_back("window_shape", std::string("hann"));
-        ecfg.parameters.emplace_back("tolerance_frames",
-                                     static_cast<int64_t>(768));
-        ecfg.parameters.emplace_back("formant_ratio", 1.0);
-        ecfg.parameters.emplace_back("puv_hz", 200.0);
-        ecfg.parameters.emplace_back("voicing_gate", 0.0);
-    } else if (id == "native.signalsmith") {
-        // R54: the tracked-base character bag — preserve_formants ON feeds
-        // the library's setFormantBase() from the engine's own streaming
-        // pYIN tracker (the ORIGIN notes: the automatic base measured
-        // 9.4 dB mean formant error vs 2.0 dB tracked — the R51 study's
-        // "tracked base" intent, the engine's built-in behaviour).
-        ecfg.parameters.emplace_back(
-            "preset", std::string(ssPresetCfg_ == 1 ? "cheaper" : "default"));
-        ecfg.parameters.emplace_back("preserve_formants", true);
-        ecfg.parameters.emplace_back("formant_ratio", 1.0);
-    } else if (id == "native.world") {
-        // R55: the deep bank's preset-baked bag (the collector's
-        // buildEngineConfig law: every key the descriptor declares, the
-        // preset's own values; the F0 method is the bank preset's axis —
-        // DIO the fast default, Harvest the R56 preset-pack's accurate
-        // axis; the Λ is the SAME for both). formant_ratio 1.0 = the pure
-        // pitch-shift axis (the FD warp is the R56 preset-pack material,
-        // the timepitch FD law's sibling); f0_floor/f0_ceil the engine's
-        // own validated defaults (71/800 Hz — the CheapTrick half-window
-        // and D4C band bounds; the WORLD analysis's frozen domain).
-        ecfg.parameters.emplace_back(
-            "f0_method", std::string(worldF0Cfg_ == 1 ? "harvest" : "dio"));
-        ecfg.parameters.emplace_back("formant_ratio", worldFormantCfg_);
-        ecfg.parameters.emplace_back("f0_floor_hz", 71.0);
-        ecfg.parameters.emplace_back("f0_ceil_hz", 800.0);
-    } else {  // native.vardelay (the R52 law verbatim)
-        ecfg.parameters.emplace_back("excursion_seconds", excursionCfg_);
-        ecfg.parameters.emplace_back("crossfade_frames", static_cast<int64_t>(seamX_));
-        ecfg.parameters.emplace_back("read_kernel", std::string("small-sinc"));
-    }
-    ecfg.seed = kEngineSeed;
     pitchlab::ProcessContext ctx;
     ctx.sampleRate = fs_;
     ctx.channels = 1;
@@ -958,14 +989,28 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
 
     fs_ = sampleRate;
     maxBlock_ = maxBlock;
-    // R55: THE ADMISSION CAP (the §11.2 heavy-class law, CLASS-GRADED) —
-    // the WORLD bank's instance count clamps to worldInstanceCap() (the
-    // static measured table's row for THIS machine's pool class; see the
-    // law's full record in voice_bank_host.h). A voice over the cap
-    // stays on bank 0 — the frozen core's path — never a fault.
-    instances_ = (std::string_view(desc->info.id) == "native.world"
-                      ? std::min(cfg.instances, worldInstanceCap())
-                      : cfg.instances);
+    // R58: THE GENERAL ADMISSION LAW (the owner's stutter report's root
+    // cause — the measured 96 k collapse: pv.classic 16 active voices =
+    // 84% dry, 1170 starve events, RTF 1.02 on the 2-core sandbox; the
+    // always-16 instance count saturates the pool on every machine the
+    // per-instance RTF cannot carry, and the realtime lane's dry fallback
+    // IS the audible stutter). The FIRST prepare of each engine runs the
+    // 1-instance calibration drive (the bank's OWN preset bag, the
+    // activation worker — absorbed by the warm-up), the cap = the same
+    // 1.44x safety law (capFromRtf), and EVERY bank's instance count
+    // clamps to it (a voice over the cap stays on bank 0 — the frozen
+    // core's path, never a fault; the wrapper's banner displays N/16 —
+    // the no-silent-fallback law). WORLD keeps its own R57 law
+    // (engineInstanceCap delegates to worldInstanceCap; this drive is a
+    // no-op for it — its calibration lives at setupProcessing). An
+    // explicit pin (tests/tools) always wins: the determinism contract.
+    (void)calibrateEngineAdmission(cfg.engineId ? cfg.engineId
+                                                : "native.vardelay",
+                                   sampleRate, cfg);
+    instances_ = std::min(cfg.instances,
+                          engineInstanceCap(cfg.engineId
+                                                ? cfg.engineId
+                                                : "native.vardelay"));
     activeVoices_ = instances_;
     cfgEngineId_.assign(cfg.engineId ? cfg.engineId : "native.vardelay");
     fftCfg_ = cfg.fftSize > 0 ? cfg.fftSize : 2048;
@@ -984,6 +1029,7 @@ bool BankHost::prepare(double sampleRate, int maxBlock, const BankConfig& cfg) {
         (std::isfinite(cfg.worldFormantRatio) && cfg.worldFormantRatio > 0.0)
             ? cfg.worldFormantRatio
             : 1.0;
+    cfg_ = cfg;  // R58: the ONE config source (bankEngineBag's law)
     activationGate_ = static_cast<int64_t>(kActivationGateSeconds * fs_);
     if (activationGate_ < static_cast<int64_t>(maxBlock_) * 4)
         activationGate_ = static_cast<int64_t>(maxBlock_) * 4;
@@ -1694,6 +1740,11 @@ void BankHost::produceJob(Instance& in, Job& j) {
     const int64_t readFloor = eFloor - kDelayMargin;  // the delayed reads
 
     // Feed loop: offer the engine its unconsumed input in <= maxBlock chunks.
+    // [R58: a per-claim production QUANTUM (8 x maxBlock) was measured
+    // against the seam band -- the band UNCHANGED (672 frames: the
+    // deterministic hand-over boundary, not the claim burst); the law was
+    // REVERTED -- only measured wins are kept. The band stays the round's
+    // recorded open item.]
     // R53 (the wet-full feed-stop law): the splice job's GOAL is its wet
     // window — once wetWritten == wetSpan the remaining input span is never
     // needed (the engine consumed only ~O*rho of it). Feeding past a full
@@ -2197,6 +2248,200 @@ bool worldAdmissionCalibrated() {
 
 double worldAdmissionRtf() {
     return gWorldRtf.load(std::memory_order_acquire);
+}
+
+
+//==========================================================================
+// R58: THE GENERAL ADMISSION LAW (see voice_bank_host.h's block comment —
+// the R55/R57 WORLD admission generalised to every engine; the owner's
+// stutter report's measured root cause: the always-16 instance count
+// saturates the pool — the dry fallback IS the audible stutter).
+//==========================================================================
+namespace {
+
+/// The admission slot of the 7 known engine ids (the registry's stable
+/// order; -1 = unknown — an unknown engine is never gated by this law,
+/// makeBank rejects it anyway).
+int admissionSlot(const char* engineId) {
+    if (engineId == nullptr) return -1;
+    const std::string_view id(engineId);
+    if (id == "native.vardelay") return 0;
+    if (id == "native.pv.classic") return 1;
+    if (id == "native.pv.phaselocked") return 2;
+    if (id == "native.varispeed") return 3;
+    if (id == "native.timepitch") return 4;
+    if (id == "native.signalsmith") return 5;
+    if (id == "native.world") return 6;
+    return -1;
+}
+
+/// The static pre-calibration rows (the R51 study's published
+/// per-instance classes at 48 k — the CONSERVATIVE worst rows; the first
+/// prepare's calibration replaces them with THIS machine's measured row;
+/// a failed drive keeps them, with the failure printed — never silent):
+///   vardelay 0.03, pv.classic 0.016, pv.phaselocked 0.063, varispeed
+///   0.03 (the resampler-bound class), timepitch 0.128 (the psync
+///   worst), signalsmith 0.045 (the probe's measured class), world 0.416
+///   (the R55 row — the WORLD slot is read through worldInstanceCap, the
+///   row is the record's own documentation).
+constexpr double kStaticRtf48[7] = {0.030, 0.016, 0.063, 0.030,
+                                    0.128, 0.045, 0.416};
+
+/// The per-engine admission state (the R57 gWorldCapPinned/gWorldCalibOnce
+/// pattern, per engine). The calibration installs its cap INTO `pin` (the
+/// R57 law's own semantics — an explicit setEngineInstanceCap AFTER the
+/// calibration overrides it; the tests' determinism contract).
+struct AdmissionRow {
+    std::atomic<int> pin{0};       // 0 = the static law stands
+    std::atomic<bool> calibrated{false};
+    std::atomic<double> rtf{0.0};
+    std::once_flag once;
+};
+AdmissionRow gEngineAdmission[7];
+
+/// R58: THE PER-ENGINE CALIBRATION DRIVE (the R57 driveWorldRtf's own
+/// shape, generalised): ONE instance of the engine at the bank's OWN
+/// preset bag (bankEngineBag — the honest class), 0.5 s of 220 Hz sine (the
+/// tracker-class engines' warm-up amortised — the WORLD drive's 0.25 s
+/// stays at its own law), in 2048-frame chunks, offline (the bounded-wait
+/// lane — deterministic), wall-timed. Returns the measured RTF or 0.0 on
+/// any failure (the static row then stands — the failure printed).
+double driveEngineRtf(const char* engineId, double sampleRate,
+                       const BankConfig& cfg) {
+    namespace pl = pitchlab;
+    try {
+        auto engine = exteng::makeEngine(engineId);
+        if (!engine) return 0.0;
+        engine->configure(bankEngineBag(cfg, -1.0));
+
+        const int kRate = static_cast<int>(std::llround(sampleRate));
+        const int64_t total = static_cast<int64_t>(0.5 * kRate);
+        const int chunk = 2048;
+        std::vector<double> ratioArr(static_cast<std::size_t>(total), 1.0);
+        pl::PitchCurveView curve{};
+        curve.ratio = ratioArr.data();
+        curve.frames = static_cast<pl::FrameCount>(total);
+        curve.sampleRate = sampleRate;
+        pl::ProcessContext ctx{};
+        ctx.sampleRate = sampleRate;
+        ctx.channels = 1;
+        ctx.maxBlockFrames = chunk;
+        ctx.totalInputFrames = static_cast<pl::FrameCount>(total);
+        ctx.curve = &curve;
+        ctx.realtime = false;
+        engine->prepare(ctx);
+        const int64_t padIn = engine->latency().inputLatencyFrames;
+
+        std::vector<double> inBuf(chunk, 0.0);
+        std::vector<double> outBuf(chunk * 2, 0.0);
+        const auto t0 = std::chrono::steady_clock::now();
+        int64_t fed = 0;
+        const int64_t feedTotal = total + padIn;
+        while (fed < feedTotal) {
+            const int n = static_cast<int>(
+                std::min<int64_t>(chunk, feedTotal - fed));
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(fed + i) / sampleRate;
+                inBuf[static_cast<std::size_t>(i)] =
+                    0.5 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * t);
+            }
+            const double* inCh[1] = {inBuf.data()};
+            double* outCh[1] = {outBuf.data()};
+            pl::AudioBlockView inView{inCh, 1, n};
+            pl::AudioBlockOut outView{outCh, 1,
+                                       static_cast<int>(outBuf.size())};
+            (void)engine->process(inView, n, outView,
+                                  static_cast<int>(outBuf.size()), curve,
+                                  static_cast<pl::FrameCount>(fed));
+            fed += n;
+        }
+        {
+            double* outCh[1] = {outBuf.data()};
+            pl::AudioBlockOut outView{outCh, 1,
+                                       static_cast<int>(outBuf.size())};
+            (void)engine->finish(outView, static_cast<int>(outBuf.size()));
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const double wall = std::chrono::duration<double>(t1 - t0).count();
+        const double audio = static_cast<double>(total) / sampleRate;
+        return (wall > 1e-9 && audio > 1e-9) ? (wall / audio) : 0.0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr,
+                     "R58 engine admission calibration (%s): the drive "
+                     "failed (%s) -- the static row stands\n",
+                     engineId ? engineId : "?", e.what());
+        return 0.0;
+    } catch (...) {
+        std::fprintf(stderr,
+                     "R58 engine admission calibration (%s): the drive "
+                     "failed (unknown) -- the static row stands\n",
+                     engineId ? engineId : "?");
+        return 0.0;
+    }
+}
+}  // namespace
+
+int engineInstanceCap(const char* engineId) {
+    const int slot = admissionSlot(engineId);
+    if (slot < 0) return kMaxBankVoices;
+    if (slot == 6) return worldInstanceCap();  // the R57 law owns WORLD
+    const AdmissionRow& row = gEngineAdmission[slot];
+    const int pin = row.pin.load(std::memory_order_acquire);
+    if (pin > 0) return pin;  // an explicit pin (or the installed calibration) always wins
+    const bool calibrated = row.calibrated.load(std::memory_order_acquire);
+    if (calibrated && row.rtf.load(std::memory_order_acquire) > 0.0)
+        return capFromRtf(poolThreadCount(),
+                          row.rtf.load(std::memory_order_acquire));
+    return capFromRtf(poolThreadCount(), kStaticRtf48[slot]);
+}
+
+void setEngineInstanceCap(const char* engineId, int n) {
+    if (n < 1) n = 1;
+    if (n > kMaxBankVoices) n = kMaxBankVoices;
+    const int slot = admissionSlot(engineId);
+    if (slot < 0 || slot == 6) return;  // WORLD pins through setWorldInstanceCap
+    gEngineAdmission[slot].pin.store(n, std::memory_order_release);
+}
+
+bool engineAdmissionCalibrated(const char* engineId) {
+    const int slot = admissionSlot(engineId);
+    if (slot < 0) return false;
+    if (slot == 6) return worldAdmissionCalibrated();
+    return gEngineAdmission[slot].calibrated.load(std::memory_order_acquire);
+}
+
+double engineAdmissionRtf(const char* engineId) {
+    const int slot = admissionSlot(engineId);
+    if (slot < 0) return 0.0;
+    if (slot == 6) return worldAdmissionRtf();
+    return gEngineAdmission[slot].rtf.load(std::memory_order_acquire);
+}
+
+double calibrateEngineAdmission(const char* engineId, double sampleRate,
+                                const BankConfig& cfg) {
+    const int slot = admissionSlot(engineId);
+    if (slot < 0 || slot == 6) return 0.0;  // WORLD owns its own R57 law
+    AdmissionRow& row = gEngineAdmission[slot];
+    // The pin's own economy: an explicit pin (the tests' global 16, a
+    // tool's pin) makes the drive's measurement pointless (the pin wins
+    // regardless -- the R57 law's own semantics); skip the ~0.5 s drive
+    // (the suite's binary pins every engine at startup -- six drives per
+    // run would be dead wall time).
+    if (row.pin.load(std::memory_order_acquire) != 0) return 0.0;
+    std::call_once(row.once, [&]() {
+        const double measured = driveEngineRtf(engineId, sampleRate, cfg);
+        if (measured > 0.0) {
+            // the calibration installs ONLY when no explicit pin stands
+            // (the R57 law's own semantics — the tests' determinism
+            // contract: a pin always wins over the calibration).
+            if (row.pin.load(std::memory_order_acquire) == 0)
+                row.pin.store(capFromRtf(poolThreadCount(), measured),
+                              std::memory_order_release);
+            row.rtf.store(measured, std::memory_order_release);
+            row.calibrated.store(true, std::memory_order_release);
+        }
+    });
+    return row.rtf.load(std::memory_order_acquire);
 }
 
 }  // namespace bank

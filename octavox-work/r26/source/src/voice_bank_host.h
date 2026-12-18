@@ -180,6 +180,11 @@ public:
     /// Audio thread poll (acquire): the activation completed (prepare
     /// succeeded and the wet path is armed).
     virtual bool activationDone() const = 0;
+    /// R58: the ADMITTED instance count (the general admission law's
+    /// clamp result at prepare — == the requested count when this
+    /// machine's cap never bit; the banner/load line's N/16 numerator).
+    /// Read any time after the construction (0 before the activation).
+    virtual int instances() const = 0;
     /// Audio thread, block boundary: the active voice count.
     virtual void setVoices(int n) = 0;
     /// Audio thread, block boundary: a voice's surface (wait-free store).
@@ -311,6 +316,81 @@ double calibrateWorldAdmission(double sampleRate);
 /// measured RTF (0.0 when the static law stands).
 bool worldAdmissionCalibrated();
 double worldAdmissionRtf();
+
+//----------------------------------------------------------------------------
+// R58: THE GENERAL ADMISSION LAW (the owner's stutter report -- "ha a master
+// kapcsoló be van kapcsolva, akkor minden motor akad": the measured root
+// cause is the pool's saturation under the ALWAYS-16 instance count -- the
+// 2-core sandbox's probe row: pv.classic @96 k / 16 active voices = 84%
+// dry, 1170 starve events, RTF 1.02 -- the engine layer disintegrates and
+// the realtime lane's dry fallback IS the audible stutter; in ENGINE-VOICE
+// mode the muted core no longer masks the fallback, every band is heard).
+// THE LAW (the R55/R57 WORLD admission generalised to every engine):
+//
+//   * engineInstanceCap(engineId) -- THE SINGLE DEFINITION (the wrapper's
+//     banner, the kernel's prepare clamp, the tests' expectations). WORLD
+//     delegates to worldInstanceCap() (its own calibrated law, R57).
+//   * Every OTHER engine: a 1-instance calibration drive AT THE FIRST
+//     PREPARE of that engine (on the activation worker, inside prepare --
+//     the drive runs BEFORE the allocation, ~0.25 s of sine at the
+//     session's rate with the bank's OWN preset bag, wall-timed) measures
+//     THIS machine's true per-instance RTF (the bank's curve/materialisation
+//     overhead included -- the probe's honest class, not the engine-alone
+//     study row); the cap = the SAME 1.44x safety law (capFromRtf), the
+//     ceiling at the voice count (16).
+//   * The STATIC table (the R51 study's published per-instance rows,
+//     rate-scaled) stands when no calibration lands (the drive's failure
+//     prints -- never silent). An explicit pin (setEngineInstanceCap /
+//     setWorldInstanceCap -- tests/tools) ALWAYS wins: the determinism
+//     contract.
+//   * The kernel's prepare clamps EVERY bank's instance count to the cap
+//     (a voice over the cap stays on bank 0 -- the frozen core's path,
+//     never a fault); the wrapper's banner displays N/16 for any capped
+//     engine (the R57 WORLD display generalised -- "no silent fallback").
+//----------------------------------------------------------------------------
+
+/// The pure admission law (the R57 worldCapFromRtf's own formula, the
+/// general name): the cap granted for a measured 1-instance RTF on a
+/// `pool`-thread machine -- the 1.44x safety factor, the ceiling at the
+/// voice count, the floor 1.
+inline int capFromRtf(int pool, double rtf) {
+    if (pool < 1) pool = 1;
+    if (!(rtf > 0.0) || !std::isfinite(rtf)) return 1;
+    int n = static_cast<int>(std::floor(static_cast<double>(pool) /
+                                        (rtf * 1.44)));
+    if (n < 1) n = 1;
+    if (n > kMaxBankVoices) n = kMaxBankVoices;
+    return n;
+}
+
+/// R58: the admission cap of an engine id (the SINGLE DEFINITION).
+/// WORLD = worldInstanceCap() (the R57 calibrated law); every other
+/// engine = the process-wide calibrated table (the first prepare's
+/// measured row), the static R51-study row (rate-scaled) when no
+/// calibration landed, the explicit pin when one stands.
+int engineInstanceCap(const char* engineId);
+
+/// Pin an engine's admission cap (tests/tools; clamped [1, kMaxBankVoices]
+/// -- an explicit pin ALWAYS wins over the calibration and the static row,
+/// the WORLD law's own determinism contract).
+void setEngineInstanceCap(const char* engineId, int n);
+
+/// The engine's admission state (telemetry/tests): the calibrated flag +
+/// the measured RTF (0.0 when the static row stands) for the given id.
+bool engineAdmissionCalibrated(const char* engineId);
+double engineAdmissionRtf(const char* engineId);
+
+/// R58: the per-engine calibration drive (ONE PER ENGINE PER PROCESS, at
+/// the bank's FIRST prepare -- the activation worker; `cfg` is the bank's
+/// own config: the drive configures the engine with the bank's OWN preset
+/// bag, the honest class). Returns the measured per-instance RTF (the
+/// bank-class: the engine + the bank's per-voice overhead measured at the
+/// drive) or 0.0 on failure (the static row then stands -- the failure
+/// printed, never silent). The WORLD engine keeps its own
+/// calibrateWorldAdmission (the R57 setupProcessing law) -- this drive is
+/// a no-op for "native.world".
+double calibrateEngineAdmission(const char* engineId, double sampleRate,
+                                const BankConfig& cfg);
 
 /// Construct a bank for an engine id (nullptr for an unknown engine — the
 /// wrapper treats that as an inert bank slot). R53: the four spectral-bank

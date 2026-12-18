@@ -73,6 +73,7 @@
 #include "octavox_bag_surface.h"   // R56: the bank-bag vendor interface
 #include "octavox_bank_bag.h"     // R56: the bag descriptor table
 #include "octavox_engine_voice.h"  // R57: the engine-voice vendor interface
+#include "octavox_motor_load.h"   // R58: the motor-load vendor interface
 
 #include "octavox/dsp.hpp"
 #include "octavox/telemetry.hpp"
@@ -105,7 +106,8 @@ public:
     MinimalUiModel(Steinberg::Vst::EditController* owner,
                    IPitchTelemetry* telemetry, const char* variantLabel,
                    IBagSurface* bag = nullptr,
-                   IEngineVoiceControl* evc = nullptr);
+                   IEngineVoiceControl* evc = nullptr,
+                   IMotorLoad* motorLoad = nullptr);
 
     //--- input (from the platform layer's event source) -------------------
     /// Mouse button 1 pressed at view pixel (x, y). Starts a gesture (and
@@ -159,12 +161,25 @@ public:
     int evMode_ = 0;
     double evSavedWet_ = 1.0;
     int worldAdmitted_ = -1, worldRequested_ = -1;
+    /// R58: the motor-load caches (the load line's data — the admission
+    /// pair + the live dry/starve per bank; refreshed by tick()).
+    int motorAdmitted_[kBankCount] = {-1, -1, -1, -1};
+    int motorRequested_[kBankCount] = {-1, -1, -1, -1};
+    double motorDryPct_[kBankCount] = {};
+    int motorStarve_[kBankCount] = {};
     /// R57: the cached ENGINE-VOICE state (test access; -1 = the
     /// interface absent -- the OFF default renders).
     int cachedEvMode() const { return evMode_; }
     double cachedEvSavedWet() const { return evSavedWet_; }
     int cachedWorldAdmitted() const { return worldAdmitted_; }
     int cachedWorldRequested() const { return worldRequested_; }
+    /// R58: the cached MOTOR-LOAD state (test access; -1 = the interface
+    /// absent). The per-bank admission pair + the live dry/starve (the
+    /// load line's own data).
+    int cachedMotorAdmitted(int b) const { return motorAdmitted_[b]; }
+    int cachedMotorRequested(int b) const { return motorRequested_[b]; }
+    double cachedMotorDryPct(int b) const { return motorDryPct_[b]; }
+    int cachedMotorStarve(int b) const { return motorStarve_[b]; }
     /// R56: the cached bag slot (the model's own mirror of the vendor
     /// surface -- the canonical default when the surface is absent).
     double cachedBag(int bank, int key) const {
@@ -289,6 +304,7 @@ private:
     const char* variantLabel_;               ///< build identity line (header)
     IBagSurface* bagSurface_;               ///< R56: the processor (non-owning)
     IEngineVoiceControl* evc_ = nullptr;     ///< R57: the processor (non-owning)
+    IMotorLoad* motorLoad_ = nullptr;      ///< R58: the processor (non-owning)
 
     double plain_[kNumParams] = {};          ///< cached plain values
     VoiceTelemetryFrame tel_[kMaxVoices] = {};///< cached telemetry frames

@@ -12,7 +12,7 @@
 #                 (tools/get_vst3_sdk.sh: v3.7.12_build_20 + the four
 #                 component SHAs, fetch-verified) -> build (the SDK
 #                 validator runs automatically in the module post-build)
-#                 -> wrapper 64 + module-integration 19 + UI 19 tests
+#                 -> wrapper 65 + module-integration 19 + UI 20 tests
 #                 (real X11 under Xvfb) -> validator 47 -> machine-code
 #                 record -> editor screenshots -> artifact
 #   windows-vst3  the Windows x64 cross-build, Zig 0.13.0
@@ -74,7 +74,7 @@ env:
   # R40 versioned-build law: the bundle carries the delivery round tag
   # (mirrors OCTAVOX_BUILD_TAG_STR in octavox-work/r26/source/vst3/
   # octavox_build_config.h -- keep in sync when a round is bumped).
-  BUNDLE: PitchLab_Lagrange6_Balanced_R56
+  BUNDLE: PitchLab_Lagrange6_Balanced_R58
 
 jobs:
   # --------------------------------------------------------------------------
@@ -184,7 +184,7 @@ jobs:
   # The Linux VST3 bundle: build + the full verification battery
   # --------------------------------------------------------------------------
   linux-vst3:
-    name: Linux VST3 bundle - build + 55/19/17/47 verification
+    name: Linux VST3 bundle - build + 65/19/20/47 verification
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -231,7 +231,7 @@ jobs:
           echo "BUNDLE_DIR=$BUNDLE_DIR" >> "$GITHUB_ENV"
           echo "BIN_DIR=$BIN_DIR" >> "$GITHUB_ENV"
 
-      - name: Wrapper tests (the 50-case in-process suite, incl. the 14 bank laws)
+      - name: Wrapper tests (the 65-case in-process suite, incl. the 15 bank laws + the admission law)
         run: |
           set -euo pipefail
           mkdir -p evidence_ci
@@ -246,7 +246,7 @@ jobs:
             | tee evidence_ci/module_integration_stdout.txt
           grep -q "passed, 0 failed" evidence_ci/module_integration_stdout.txt
 
-      - name: UI tests (the 17-case suite, real X11 under Xvfb)
+      - name: UI tests (the 20-entry suite, real X11 under Xvfb)
         run: |
           set -euo pipefail
           "$BIN_DIR/octavox_ui_tests" 2>&1 | tee evidence_ci/ui_tests.txt

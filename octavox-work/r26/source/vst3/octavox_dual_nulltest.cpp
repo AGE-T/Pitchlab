@@ -103,12 +103,12 @@ constexpr uint32_t kPidWetDry = 5;    // [0,1] continuous
 //    the ROUND-TAGGED mints of this delivery round -- bump them together
 //    with octavox_build_config.h via tools/mint_round_fuids.sh; the
 //    R16-R39 lineage identities are retired with the older builds) -------
-//    Lagrange6 : {EB753197-B455F3A9-2B815477-F5A81ACE}  (R56 mint)
-constexpr uint32_t kLag6L1 = 0xEB753197u, kLag6L2 = 0xB455F3A9u;
-constexpr uint32_t kLag6L3 = 0x2B815477u, kLag6L4 = 0xF5A81ACEu;
-//    ObsKernel6: {E39884A9-C2137A9A-9318E33D-23C3EEF7}  (R56 mint)
-constexpr uint32_t kObs6L1 = 0xE39884A9u, kObs6L2 = 0xC2137A9Au;
-constexpr uint32_t kObs6L3 = 0x9318E33Du, kObs6L4 = 0x23C3EEF7u;
+//    Lagrange6 : {A6A9B312-10FE2A71-F2EA0FFC-723B5471}  (R58 mint)
+constexpr uint32_t kLag6L1 = 0xA6A9B312u, kLag6L2 = 0x10FE2A71u;
+constexpr uint32_t kLag6L3 = 0xF2EA0FFCu, kLag6L4 = 0x723B5471u;
+//    ObsKernel6: {9ADE2783-E911EA85-6F2BDD55-E6672149}  (R58 mint)
+constexpr uint32_t kObs6L1 = 0x9ADE2783u, kObs6L2 = 0xE911EA85u;
+constexpr uint32_t kObs6L3 = 0x6F2BDD55u, kObs6L4 = 0xE6672149u;
 
 const VST3::UID kCidLagrange6{kLag6L1, kLag6L2, kLag6L3, kLag6L4};
 const VST3::UID kCidObsKernel6{kObs6L1, kObs6L2, kObs6L3, kObs6L4};

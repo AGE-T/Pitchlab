@@ -3353,9 +3353,17 @@ static void caseIdentityRoundTagR40(CaseResult& c) {
     //     UNCHANGED at 80; the generated BANKS panel 784x952; the preset
     //     pack 32 -> 37 with the five curated bank recipes; the core stays
     //     16.15.0).
+    //     R58: 1.18.0 (the Load Governance; the general admission law -- the
+    //     R55/R57 WORLD admission cap generalised to EVERY engine [the
+    //     owner's stutter report's fix] + the motor-load vendor interface
+    //     [IMotorLoad: the N/16 load line, the dry/starve split] + the UI/UX
+    //     redesign [the chain sentence, the load line, the engine-name state
+    //     binding, the PITCH/MOTOR arrow]; NO new parameters -- the surface
+    //     stays 80, the blob stays v13 [the R57 ENGINE-VOICE section], the
+    //     core stays 16.15.0).
     {
-        check(c, std::strcmp(wrap::kPluginVersion, "1.17.0") == 0,
-              "the plugin version must be 1.17.0 (the R56 Surface Closure "
+        check(c, std::strcmp(wrap::kPluginVersion, "1.18.0") == 0,
+              "the plugin version must be 1.18.0 (the R58 Load Governance "
               "round; 80-param surface unchanged, 16.15.0 core)");
     }
 }
@@ -6766,6 +6774,95 @@ static void caseWorldAdmissionCalibrationLaw(CaseResult& c) {
           "measured the WORLD engine once)");
 }
 
+// [R58-1] THE GENERAL ADMISSION LAW (the owner's stutter report's fix):
+// every engine's bank admits only THIS machine's carried instance count
+// (the R55/R57 WORLD admission generalised -- the first prepare's
+// calibration drive measures the per-instance RTF, the cap = the 1.44x
+// safety law capFromRtf, the kernel's prepare clamp). The pure law's
+// rows, the single-definition + the pin override (the tests' determinism
+// contract -- the global 16 pin at main's start stands under this case's
+// local pins), the WORLD delegation, the unknown-engine pass-through,
+// and the KERNEL CLAMP itself: a pinned cap of 2 admits exactly 2
+// instances of a 16-instance ask (the rest stays on bank 0 -- the frozen
+// core's path, never a fault).
+static void caseEngineAdmissionLaw(CaseResult& c) {
+    namespace bk = octavox::bank;
+    // (1) the pure law (capFromRtf -- the R57 worldCapFromRtf's own
+    // formula, the general name): the same rows reproduce; the ceiling
+    // is the voice count (16); the floor 1.
+    check(c, bk::capFromRtf(1, 0.416) == 1,
+          "the law's 1-pool row at the reference RTF = 1");
+    check(c, bk::capFromRtf(2, 0.416) == 3,
+          "the law's 2-pool row = 3 (the R55 table's own rows)");
+    check(c, bk::capFromRtf(3, 0.416) == 5, "the 3-pool row = 5");
+    check(c, bk::capFromRtf(12, 0.416) == 16,
+          "a fast machine's cap EXCEEDS the old static ceiling (the voice "
+          "count is the ceiling)");
+    check(c, bk::capFromRtf(3, 0.0) == 1,
+          "a non-finite/zero RTF floors at 1 (the defensive law)");
+    // (2) the single definition + the pin override (the global 16 pin
+    // stands from main -- the local pins override + restore under it).
+    const int before = bk::engineInstanceCap("native.pv.classic");
+    bk::setEngineInstanceCap("native.pv.classic", 5);
+    check(c, bk::engineInstanceCap("native.pv.classic") == 5,
+          "the pin drives the single definition (the kernel clamp + the "
+          "load line read the same value)");
+    bk::setEngineInstanceCap("native.pv.classic", 99);
+    check(c, bk::engineInstanceCap("native.pv.classic") == 16,
+          "the pin clamps to [1,16] (upper)");
+    bk::setEngineInstanceCap("native.pv.classic", 0);
+    check(c, bk::engineInstanceCap("native.pv.classic") == 1,
+          "the pin clamps to [1,16] (lower)");
+    bk::setEngineInstanceCap("native.pv.classic", before);
+    check(c, bk::engineInstanceCap("native.pv.classic") == before,
+          "the pin restores (the other cases' expectations untouched)");
+    // (3) the delegation + the pass-through: WORLD reads the R57
+    // definition; an unknown engine is never gated by this law.
+    check(c, bk::engineInstanceCap("native.world") == bk::worldInstanceCap(),
+          "the WORLD engine delegates to the R57 single definition");
+    check(c, bk::engineInstanceCap("native.nonsense") == bk::kMaxBankVoices,
+          "an unknown engine passes ungated (makeBank rejects it anyway)");
+    // (4) THE KERNEL CLAMP: a pinned cap of 2 admits exactly 2 instances
+    // of a 16-instance ask (the measured 96k collapse's own fix: the
+    // always-16 ask clamps to what THIS machine carries; the rest of the
+    // voices stay on bank 0 -- never a fault). The offline lane (the
+    // deterministic prepare wait).
+    bk::setEngineInstanceCap("native.vardelay", 2);
+    {
+        auto host = bk::makeBank("native.vardelay");
+        check(c, host != nullptr, "the vardelay bank constructs");
+        bk::BankConfig cfg;
+        cfg.engineId = "native.vardelay";
+        cfg.instances = 16;  // the wrapper's constant ask
+        cfg.excursionSeconds = 0.10;
+        cfg.crossfadeFrames = 1024.0;
+        host->setRealtimeLane(false);  // offline: the deterministic wait
+        host->requestActivate(48000.0, 512, cfg);
+        for (int i = 0; i < 20000 && !host->activationDone(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        check(c, host->activationDone(),
+              "the pinned-cap prepare completes (the pin short-circuits "
+              "the calibration drive)");
+        const int admitted = host->instances();
+        addValue(c, "engine_admission_admitted", admitted);
+        check(c, admitted == 2,
+              "the kernel clamps the 16-instance ask to the pinned cap 2 "
+              "(the rest stays on bank 0 -- never a fault)");
+        check(c, host->latencySamples() > 0, "the clamped bank is prepared");
+    }
+    bk::setEngineInstanceCap("native.vardelay", before);
+    check(c, bk::engineInstanceCap("native.vardelay") == before,
+          "the vardelay pin restores");
+    // (5) the calibrated record on THIS machine (reported, never asserted
+    // -- the machine's own speed is not a law). The global pin means the
+    // drive is SKIPPED -- the reported rtf stays 0: the pin stands, the
+    // honest state.
+    addValue(c, "engine_admission_rtf_reported",
+             bk::engineAdmissionRtf("native.pv.classic"));
+    addValue(c, "engine_admission_calibrated",
+             bk::engineAdmissionCalibrated("native.pv.classic") ? 1.0 : 0.0);
+}
+
 //==========================================================================
 // main
 //==========================================================================
@@ -6796,6 +6893,21 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+
+    // R58: THE DETERMINISM CONTRACT (the general admission law's own):
+    // the suite's bank cases expect the 16-instance record -- pin every
+    // engine's admission cap at the voice count for the WHOLE binary (the
+    // R57 world pin's own precedent, globalised; the pin ALWAYS wins over
+    // the machine's calibration, and the calibration drive is SKIPPED
+    // under it -- the suite's wall time is not spent on measurements the
+    // pin overrides anyway). The admission law's own case overrides +
+    // restores locally under this pin.
+    octavox::bank::setEngineInstanceCap("native.vardelay", 16);
+    octavox::bank::setEngineInstanceCap("native.pv.classic", 16);
+    octavox::bank::setEngineInstanceCap("native.pv.phaselocked", 16);
+    octavox::bank::setEngineInstanceCap("native.varispeed", 16);
+    octavox::bank::setEngineInstanceCap("native.timepitch", 16);
+    octavox::bank::setEngineInstanceCap("native.signalsmith", 16);
 
     std::vector<std::pair<const char*, void (*)(CaseResult&)>> cases = {
         {"lifecycle_smoke", caseLifecycle},
@@ -6866,6 +6978,8 @@ int main(int argc, char** argv) {
         {"engine_voice_blob_v13_law", caseEngineVoiceBlobV13},
         {"bank_pan_live_law", caseBankPanLiveLaw},
         {"world_admission_calibration_law", caseWorldAdmissionCalibrationLaw},
+        // R58: the general admission law (the stutter fix's own case)
+        {"engine_admission_law", caseEngineAdmissionLaw},
     };
 
     const char* filter = argc > 1 ? argv[1] : nullptr;

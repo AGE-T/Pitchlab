@@ -118,6 +118,9 @@ tresult PLUGIN_API OctavoxNativeProcessor::queryInterface(const Steinberg::TUID 
     // R57: the ENGINE-VOICE mode's vendor interface answers the same way
     // (the mode flag is NOT a host parameter -- the 80 stays 80).
     QUERY_INTERFACE(iid, obj, IEngineVoiceControl::iid, IEngineVoiceControl)
+    // R58: the motor-load vendor interface (the admission caps + the live
+    // dry/starve meter -- the stutter made visible).
+    QUERY_INTERFACE(iid, obj, IMotorLoad::iid, IMotorLoad)
     return SingleComponentEffect::queryInterface(iid, obj);
 }
 
@@ -245,6 +248,40 @@ tresult PLUGIN_API OctavoxNativeProcessor::getWorldAdmission(
         return Steinberg::kResultFalse;
     *admittedOut = static_cast<int32>(bank::worldInstanceCap());
     *requestedOut = static_cast<int32>(bank::kMaxBankVoices);
+    return Steinberg::kResultTrue;
+}
+
+//==========================================================================
+// R58: the IMotorLoad vendor interface (see octavox_motor_load.h)
+//==========================================================================
+
+tresult PLUGIN_API OctavoxNativeProcessor::getBankAdmission(
+    int32 bank, int32* admittedOut, int32* requestedOut) {
+    // The general admission law's display pair: the ACTIVE host's admitted
+    // instance count (the kernel's prepare clamp -- == the ask when this
+    // machine's cap never bit) vs the wrapper's constant ask (16). The
+    // pair is the banner/load line's N/16 -- the no-silent-fallback law.
+    if (admittedOut == nullptr || requestedOut == nullptr)
+        return Steinberg::kResultFalse;
+    if (bank < 0 || bank >= kBankCount)
+        return Steinberg::kResultFalse;
+    *admittedOut = motorAdmitted_[bank].load(std::memory_order_acquire);
+    *requestedOut = static_cast<int32>(bank::kMaxBankVoices);
+    return Steinberg::kResultTrue;
+}
+
+tresult PLUGIN_API OctavoxNativeProcessor::getMotorLoad(
+    int32 bank, double* dryPercentOut, int32* starveEventsOut) {
+    // The LIVE motor load (the stutter made visible): the last poll
+    // window's served split (the realtime lane's dry-fallback fraction)
+    // + the window's starvation events. The 50 ms duty refreshes the
+    // cache (banksMainDuty's fourth duty); the getters read the atomics.
+    if (dryPercentOut == nullptr || starveEventsOut == nullptr)
+        return Steinberg::kResultFalse;
+    if (bank < 0 || bank >= kBankCount)
+        return Steinberg::kResultFalse;
+    *dryPercentOut = motorDryPct_[bank].load(std::memory_order_acquire);
+    *starveEventsOut = motorStarve_[bank].load(std::memory_order_acquire);
     return Steinberg::kResultTrue;
 }
 
@@ -1930,6 +1967,40 @@ void OctavoxNativeProcessor::banksMainDuty() {
         if (bankBlockCounter_.load(std::memory_order_acquire) <= park) break;
         if (bank::IVoiceBank* h = bankFreeRing_[slot].exchange(nullptr)) delete h;
         bankFreeTail_.store(tail + 1, std::memory_order_release);
+    }
+    // (4) R58: THE MOTOR-LOAD POLL (the stutter made visible): every
+    // window, the ACTIVE hosts' BankTelemetry deltas (wet/dry/lane-late)
+    // + the admitted instance counts are cached into the atomics the
+    // IMotorLoad getters serve — the load line's LIVE numbers (the dry
+    // percent of the LAST window, not the cumulative: the audible
+    // stutter's own meter). The telemetry read is the interface's own
+    // contract ("main thread, after process — counters only").
+    for (int b = 0; b < kBankCount; ++b) {
+        const bank::IVoiceBank* h = bankHosts_[b].get();
+        if (h == nullptr) {
+            motorAdmitted_[b].store(0, std::memory_order_release);
+            motorDryPct_[b].store(0.0, std::memory_order_release);
+            motorStarve_[b].store(0, std::memory_order_release);
+            motorPrevWet_[b] = motorPrevDry_[b] = motorPrevLate_[b] = 0;
+            continue;
+        }
+        const bank::BankTelemetry& t = h->telemetry();
+        const uint64_t wet = t.wetVoiceFrames;
+        const uint64_t dry = t.dryFallbackVoiceFrames;
+        const uint64_t late = t.jobsLate;
+        const uint64_t served = (wet - motorPrevWet_[b]) + (dry - motorPrevDry_[b]);
+        const double pct = served > 0
+                               ? 100.0 * static_cast<double>(dry - motorPrevDry_[b]) /
+                                     static_cast<double>(served)
+                               : 0.0;
+        motorAdmitted_[b].store(h->instances(), std::memory_order_release);
+        motorDryPct_[b].store(pct, std::memory_order_release);
+        motorStarve_[b].store(
+            static_cast<int>(late - motorPrevLate_[b]),
+            std::memory_order_release);
+        motorPrevWet_[b] = wet;
+        motorPrevDry_[b] = dry;
+        motorPrevLate_[b] = late;
     }
 }
 

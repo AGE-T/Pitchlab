@@ -460,6 +460,13 @@ endif()
 # (octavox_exteng); C++20 like the kernel (the pool's atomics); POSIX
 # clock_nanosleep/getrusage -- a LINUX/UNIX evidence tool (the CI leg).
 # ---------------------------------------------------------------------------
+# R58: the user-state probe (the owner's stutter report's own instrument)
+add_executable(octavox_r58_user_state
+    cli/r58_user_state_probe.cpp)
+target_link_libraries(octavox_r58_user_state PRIVATE octavox_exteng)
+target_include_directories(octavox_r58_user_state PRIVATE include src exteng)
+target_compile_options(octavox_r58_user_state PRIVATE -O2)
+
 add_executable(octavox_r52_capacity
     cli/r52_capacity.cpp
 )

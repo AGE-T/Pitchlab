@@ -1243,6 +1243,59 @@ static void caseBankBagFields(CaseResult& c) {
     p->setComponentHandler(nullptr);
 }
 
+// B11. R58: THE CHAIN STATES (the owner's "nem egyértelmű mikor melyik
+// motor van bekapcsolva" + "azoknál hol állítom a pitch értékeket" -- the
+// render-level laws): the singing chain (master + a bank) changes the
+// frame -- the ADDITIVE chain sentence, the LOAD LINE (the admission N/16
+// + the live dry/starve meter), the engine name's SINGING accent and the
+// PITCH row's "-> CORE + MOTOR" arrow all render; the ARMED chain (the
+// bank ON under a closed master) reads DIFFERENTLY from both the singing
+// and the OFF states (the name's dim-vs-faint-vs-accent binding -- the
+// "which motor is on" answer at the row's own place).
+static void caseChainStates(CaseResult& c) {
+    using namespace octavox::vst3wrap;
+    Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);
+    MinimalUiModel m(p, p, octavox::vst3wrap::build::kPluginDisplayName);
+    m.tick();
+    const auto h0 = fnv1a(renderModel(m).data(),
+                           static_cast<size_t>(MinimalUiModel::kWidth) *
+                               MinimalUiModel::kHeight);
+    // (a) the SINGING chain: master ON + B2 ON (the PV Classic row).
+    p->setParamNormalized(kBankMaster,
+                          octavox::vst3wrap::normalizedFromPlain(kBankMaster, 1.0));
+    p->setParamNormalized(bankEnableId(1),
+                          octavox::vst3wrap::normalizedFromPlain(bankEnableId(1), 1.0));
+    m.tick();
+    const auto hs = fnv1a(renderModel(m).data(),
+                          static_cast<size_t>(MinimalUiModel::kWidth) *
+                              MinimalUiModel::kHeight);
+    check(c, hs != h0,
+          "the singing chain changes the frame (the chain sentence + the "
+          "load line + the name's accent + the PITCH arrow)");
+    // (b) the ARMED chain: the bank ON under a CLOSED master -- the
+    // name's ARMED dim reads differently from BOTH the singing accent
+    // and the OFF faint (the state binding's own three colors).
+    p->setParamNormalized(kBankMaster,
+                          octavox::vst3wrap::normalizedFromPlain(kBankMaster, 0.0));
+    m.tick();
+    const auto ha = fnv1a(renderModel(m).data(),
+                          static_cast<size_t>(MinimalUiModel::kWidth) *
+                              MinimalUiModel::kHeight);
+    check(c, ha != h0,
+          "the armed bank's name reads differently from OFF (dim vs faint)");
+    check(c, ha != hs,
+          "the armed frame differs from the singing frame (the master "
+          "gate's own visual)");
+    // restore the default surface (the other cases' expectations).
+    p->setParamNormalized(bankEnableId(1),
+                          octavox::vst3wrap::normalizedFromPlain(bankEnableId(1), 0.0));
+    m.tick();
+    const auto hr = fnv1a(renderModel(m).data(),
+                          static_cast<size_t>(MinimalUiModel::kWidth) *
+                              MinimalUiModel::kHeight);
+    check(c, hr == h0, "the restore returns the default frame");
+}
+
 static void caseGoldenRender(CaseResult& c) {
     Steinberg::IPtr<OctavoxNativeProcessor> p(makeProcessor(), false);  // born-1 ownership
     // R40: the variant label comes from the build configuration (the
@@ -1371,7 +1424,7 @@ static void caseGoldenRender(CaseResult& c) {
     // to the value below (the golden frame recovered bit-exactly from the
     // round's own surviving screenshot r56_editor.png: the rebuilt
     // default render is pixel-identical to it, 0 diffs of 746,368).
-    const uint64_t kGolden = 0x7a060887e408f4bdULL;  // the R57 pin (the BANKS MOTOR switch + the Spread-0 pan dimming + the R57 round tag; the deliberate layout change of the round)
+    const uint64_t kGolden = 0xe595ada7da2acfd9ULL;  // the R58 pin (the chain sentence + the load line + the engine-name state binding + the PITCH/MOTOR arrow -- the deliberate layout change of the round)
     char note[96];
     std::snprintf(note, sizeof(note), "golden FNV-1a = 0x%016llx",
                   static_cast<unsigned long long>(h));
@@ -1914,6 +1967,7 @@ int main() {
         {"wander_row", caseWanderRow},
         {"bank_panel", caseBankPanel},
         {"bank_bag_fields", caseBankBagFields},
+        {"chain_states", caseChainStates},
         {"golden_render", caseGoldenRender},
         {"view_lifecycle", caseViewLifecycle},
 #if defined(__linux__)

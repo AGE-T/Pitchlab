@@ -138,7 +138,7 @@
 // Bump it EVERY delivery round, together with re-minting the FUID
 // matrix below (tools/mint_round_fuids.sh <TAG>).
 // ---------------------------------------------------------------------------
-#define OCTAVOX_BUILD_TAG_STR "R56"
+#define OCTAVOX_BUILD_TAG_STR "R58"
 
 namespace octavox {
 namespace vst3wrap {
@@ -203,10 +203,10 @@ constexpr const char* kBundleName =
 /// 3e1135f521e7}; the R16-R39 lineage identity {6F4E6258-9A31-42E1-8F3C-
 /// 5A971D2B4E60} is RETIRED with the installed older builds -- their
 /// sessions keep loading them by FUID).
-DECLARE_UID(OctavoxNativeProcessorUID, 0xEB753197, 0xB455F3A9, 0x2B815477, 0xF5A81ACE)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0xA6A9B312, 0x10FE2A71, 0xF2EA0FFC, 0x723B5471)  // R58 mint
 /// Module factory UID (R56 round-tagged mint {8e4b4b2b-fa22-1932-ec2c-
 /// 5eda3a5cfbbe}; the lineage {7C5F93E2-4B18-4D7A-9E6C-3A2B8F1D5C44} retired).
-DECLARE_UID(OctavoxNativeFactoryUID, 0x8E4B4B2B, 0xFA221932, 0xEC2C5EDA, 0x3A5CFBBE)  // R56 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0xDAEFCC95, 0x6D82774E, 0x91E35F9A, 0xEB09739B)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6) && defined(OCTAVOX_VST3_DET_HYBRID)
 
@@ -216,8 +216,8 @@ constexpr const char* kBundleName =
     "PitchLab_Lagrange6_Hybrid_" OCTAVOX_BUILD_TAG_STR;
 /// Processor class FUID (R44 round-tagged mint; the R21 deterministic mint
 /// {BD4A5DDF-24B1-2C39-DD2B-7F74A7A867CB} retired with the older builds).
-DECLARE_UID(OctavoxNativeProcessorUID, 0x3C1C91EE, 0xBBFC4985, 0x176DDB85, 0xBF57D2D1)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0xE9CB2E97, 0xEBE0D26C, 0x82B6DAAE, 0xD33DB2ED)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x1DF7BD6B, 0x75774A5C, 0x742115C9, 0xAD78F447)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x0265A31D, 0x38857984, 0x0A4ABD6C, 0xA173CAB3)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
@@ -226,8 +226,8 @@ constexpr const char* kPluginDisplayName =
 constexpr const char* kBundleName =
     "PitchLab_Lagrange6_FullRate_" OCTAVOX_BUILD_TAG_STR;
 /// OFFLINE/BENCHMARK ONLY (96.8% of CPU at 96 kHz) -- not a shipped mode.
-DECLARE_UID(OctavoxNativeProcessorUID, 0xDA9BCD2B, 0x24F3AACA, 0x2216575D, 0xF93A9ECE)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0xFE5E7186, 0xD999C0BE, 0x950B8566, 0x2FBFF73B)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x9D73CEB2, 0xB2542594, 0x95931843, 0x9A12BA45)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x43FBDE96, 0xC5B44818, 0x5FA48920, 0x8D2BE3CD)  // R58 mint
 
 // ---- LAGRANGE6Q (auxiliary kernel variant) -------------------------------
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_DECIMATED)
@@ -240,8 +240,8 @@ constexpr const char* kBundleName =
 /// SHARING the Lagrange6 Balanced class FUID: two build variants with one
 /// class identity could never coexist either; the shared R18-R39 lineage
 /// {6F4E6258-...} retired with the older builds).
-DECLARE_UID(OctavoxNativeProcessorUID, 0xBBE2E0AD, 0x8BE17063, 0xFCA0444A, 0x1739F0FA)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0x3B87C219, 0x86F4B651, 0xB3B8E155, 0xF155178A)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x9985C130, 0x59730210, 0x3BE3CADD, 0xC63FF268)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x4E433789, 0x7599ED4F, 0x03B6C944, 0x66C6DE98)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_HYBRID)
 
@@ -249,8 +249,8 @@ constexpr const char* kPluginDisplayName =
     "PitchLab Harmonizer Lagrange6Q Hybrid " OCTAVOX_BUILD_TAG_STR;
 constexpr const char* kBundleName =
     "PitchLab_Lagrange6Q_Hybrid_" OCTAVOX_BUILD_TAG_STR;
-DECLARE_UID(OctavoxNativeProcessorUID, 0xC45CE710, 0x2EA46E8E, 0x211A0E27, 0x70B6EF38)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0x4B01204B, 0xDAD75BF3, 0xE97DBC80, 0x2332186B)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x49A25D11, 0x916CA70F, 0xEA61F1FC, 0xED1D4BA6)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x57995498, 0x0E41CDA9, 0xB4180B40, 0xAC83F118)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_LAGRANGE6Q) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
@@ -258,8 +258,8 @@ constexpr const char* kPluginDisplayName =
     "PitchLab Harmonizer Lagrange6Q FullRate " OCTAVOX_BUILD_TAG_STR;
 constexpr const char* kBundleName =
     "PitchLab_Lagrange6Q_FullRate_" OCTAVOX_BUILD_TAG_STR;
-DECLARE_UID(OctavoxNativeProcessorUID, 0x89550C45, 0xF7131290, 0xFDFC3C91, 0xB90B5E30)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0x3CE3B615, 0x2ECAC65E, 0xC07365A1, 0xF28E0BB0)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x38EA42DA, 0xAAA3FCF4, 0x972C033F, 0xAEECC5B1)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0xF33095CD, 0x3B7FACB5, 0xE3F17E41, 0x98BA45C1)  // R58 mint
 
 // ---- OBSKERNEL6 ----------------------------------------------------------
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_DECIMATED)
@@ -270,8 +270,8 @@ constexpr const char* kBundleName =
     "PitchLab_ObsKernel6_Balanced_" OCTAVOX_BUILD_TAG_STR;
 /// Processor class FUID (R44 round-tagged mint; the R18-R39 identity
 /// {E3E7FA70-6A38-0D35-B05F-64B91F1E2689} retired with the older builds).
-DECLARE_UID(OctavoxNativeProcessorUID, 0xE39884A9, 0xC2137A9A, 0x9318E33D, 0x23C3EEF7)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0xCD19FDAD, 0x4C3103AF, 0xE9CFC896, 0xA681E903)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x9ADE2783, 0xE911EA85, 0x6F2BDD55, 0xE6672149)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x674642E8, 0xEA6F0C81, 0xC52C053D, 0x743D69B7)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_HYBRID)
 
@@ -279,8 +279,8 @@ constexpr const char* kPluginDisplayName =
     "PitchLab Harmonizer ObsKernel6 Hybrid " OCTAVOX_BUILD_TAG_STR;
 constexpr const char* kBundleName =
     "PitchLab_ObsKernel6_Hybrid_" OCTAVOX_BUILD_TAG_STR;
-DECLARE_UID(OctavoxNativeProcessorUID, 0xB4D00BE9, 0xB67A5699, 0xF2B19E63, 0xC50A8EBC)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0xC9D0F073, 0x10E5FFCA, 0xE0C6A111, 0x792F6EE2)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0x02C199EB, 0x09B03D70, 0x55382727, 0x940F0293)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0xB3F58A0F, 0x1ABF9478, 0x3F6D3DB3, 0x9CD6ACC3)  // R58 mint
 
 #elif defined(OCTAVOX_VST3_INTERP_OBSKERNEL6) && defined(OCTAVOX_VST3_DET_FULLRATE)
 
@@ -289,8 +289,8 @@ constexpr const char* kPluginDisplayName =
 constexpr const char* kBundleName =
     "PitchLab_ObsKernel6_FullRate_" OCTAVOX_BUILD_TAG_STR;
 /// OFFLINE/BENCHMARK ONLY -- not a shipped mode.
-DECLARE_UID(OctavoxNativeProcessorUID, 0x5148B4F3, 0x4244BC69, 0x52006411, 0x27289779)  // R56 mint
-DECLARE_UID(OctavoxNativeFactoryUID, 0x5B2607AF, 0xC74B5835, 0xB1F09297, 0x481CCBBC)  // R56 mint
+DECLARE_UID(OctavoxNativeProcessorUID, 0xBF901422, 0x13B69E07, 0x6379199E, 0xC71F918B)  // R58 mint
+DECLARE_UID(OctavoxNativeFactoryUID, 0x4DF700A1, 0xA25CD5EE, 0xE42D1BBF, 0x628F3A58)  // R58 mint
 
 #else
 #error "octavox_build_config.h: no (interpolation x detector) variant selected"
